@@ -12,7 +12,7 @@ from platform_common.clock import format_beijing, utcnow
 from platform_common.errors import ApiError, DependencyUnavailableError, ErrorCode, NotFoundError, VersionConflictError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.aitag.application.tagging import day_start, today
+from app.aitag.application.tagging import today
 from app.aitag.domain.contract import check_template
 from app.aitag.domain.models import PolicyAiRun, PolicyAiTask
 from app.aitag.domain.tasks import TASKS, job_code
@@ -68,8 +68,8 @@ async def list_tasks(session: AsyncSession) -> dict[str, Any]:
         items.append(
             {
                 **_task_out(task),
-                "spent_today": str(await repo.spent_since(session, code, day_start(today()))),
-                "spent_month": str(await repo.spent_since(session, code, day_start(first_of_month))),
+                "spent_today": str(await repo.spent_between(session, code, today())),
+                "spent_month": str(await repo.spent_between(session, code, first_of_month)),
                 "current": await _current(running.get(code)),
                 # 待办：类型判断是等着重新判断的，解读、市场机会是等着做的。
                 "pending": pending.get(code, 0),

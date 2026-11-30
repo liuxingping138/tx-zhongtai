@@ -25,8 +25,9 @@ from app.core.database import SessionLocal
 POLL_SECONDS = 10
 # 等 ai-service 跑完要一两个小时：中途它重建、某一次请求超时都很平常，连续这么多次问不到才算失败（约 5 分钟）。
 POLL_MISSES = 30
-# 沿用上一批答好的行之前，等那批 AI 任务停稳的最长时间。
-SETTLE_SECONDS = 300
+# 沿用上一批答好的行之前，等那批 AI 任务停稳的最长时间。要长过 ai-service 一次提问的总时限（20 分钟）：
+# 叫停后在途的几行答完才停稳，等不到就放弃沿用、整批重问，钱花两遍。
+SETTLE_SECONDS = 1500
 # 只沿用最近几天内失败的那批：再早的数据多半已经被后来的批次重新跑过了。
 REUSE_DAYS = 3
 REUSE_CANDIDATES = 5
@@ -78,6 +79,23 @@ async def update_run(run_id: uuid.UUID, **values: Any) -> None:
             await session.commit()
 
 
+async def book_progress(run_id: uuid.UUID, total: Decimal) -> None:
+    """轮询到这一批到目前为止花了 total：比上次记的多出来的部分记进今天的费用（每日上限按花钱那天算）。
+
+    批次上的 cost 同时就是「已经记进每日费用的部分」，两者在同一个事务里改，重启、补记都不会重复或漏记。
+    """
+
+    async with SessionLocal() as session:
+        run = await repo.get_run(session, run_id, lock=True)
+        if run is None:
+            return
+        delta = total - (run.cost or Decimal(0))
+        if delta > 0:
+            run.cost = total
+            await repo.add_daily_cost(session, run.task, today(), delta)
+            await session.commit()
+
+
 def cost_of(status: dict[str, Any]) -> Decimal:
     return Decimal(str(status.get("inference_cost") or 0)) + Decimal(str(status.get("search_cost") or 0))
 
@@ -102,7 +120,7 @@ async def _wait(run_id: uuid.UUID, ai_run_id: str, spend: Spend) -> dict[str, An
             await asyncio.sleep(POLL_SECONDS)
             continue
         misses = 0
-        await update_run(run_id, cost=spend.run + cost_of(status))
+        await book_progress(run_id, spend.run + cost_of(status))
         if status["status"] in FINISHED:
             return status
         await asyncio.sleep(POLL_SECONDS)
@@ -135,7 +153,8 @@ class BudgetExhaustedError(Exception):
 
 async def _book_final_cost(run_field: str, ai_run_id: str, final: Decimal) -> Decimal:
     """上一批失败收尾时只补记到最后一次轮询到的花费：之后问不到 ai-service 的那段、叫停前在途几行的钱没记上，
-    今日已花偏少、当天上限会被超过。那边停稳后按最终花费把差额补进那一批的步骤费用列，并返回落入今天的差额。"""
+    今日已花偏少、当天上限会被超过。那边停稳后按最终花费把差额补进那一批的步骤费用列，差额是现在才知道、
+    多半也是刚花的，记进今天的每日费用，并返回它（本批开始前的今日已花要加上）。"""
 
     column = STAGE_COST[run_field]
     async with SessionLocal() as session:
@@ -146,10 +165,8 @@ async def _book_final_cost(run_field: str, ai_run_id: str, final: Decimal) -> De
         delta = final - booked
         setattr(run, column, final)
         run.cost = (run.cost or Decimal(0)) + delta
-        started_at = getattr(run, "started_at", None)
+        await repo.add_daily_cost(session, run.task, today(), delta)
         await session.commit()
-        if started_at is not None and started_at < day_start(today()):
-            return Decimal(0)
         return delta
 
 

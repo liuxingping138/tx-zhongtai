@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from typing import Any
 
@@ -26,6 +27,7 @@ from app.policy.domain.candidates import (
     STATUS_REJECTED,
     Names,
     ScenarioCandidate,
+    renamed_path,
 )
 from app.policy.domain.fields import SCENARIO_NAME_FIELDS, SCENARIO_STATE_DUPLICATE
 from app.policy.repositories import interpretations as interpretations_repo
@@ -103,12 +105,40 @@ async def adopt(
     candidate = await _locked(session, candidate_id, version)
     _pending(candidate)
     name = name.strip()
+    wanted = ""
     if candidate.kind == KIND_NEW and name and name != candidate.path()[candidate.new_level - 1]:
         if len(name) > NAME_MAX:
             raise _error(f"场景名称最多 {NAME_MAX} 字")
-        candidate.adopted_name = name
+        wanted = name
+    previous = candidate.adopted_name
+    if previous != wanted:
+        if previous and await _written_before(session, candidate, previous):
+            raise ApiError(
+                f"上次采纳时已用「{previous}」写进行业场景码表（本地没保存成功），请沿用这个名称再采纳一次",
+                code=ErrorCode.BAD_REQUEST,
+                http_status=409,
+            )
+        # 码表写入和本地保存不在一个事务里：先把这次用的名称记下并提交，再去写码表。码表写好、本地没保存成功时，
+        # 下次采纳就知道码表里已经是哪个名字；原来换个名字重试，码表里会多出一条没人用的场景。
+        candidate.adopted_name = wanted
+        await session.commit()
+        session.expire(candidate)
+        candidate = await _locked(session, candidate_id, version)
+        _pending(candidate)
     _decided(candidate, actor, STATUS_ADOPTED)
     return await _apply(session, candidate, actor, "policy.scenario_candidate.adopted")
+
+
+async def _written_before(session: AsyncSession, candidate: ScenarioCandidate, name: str) -> bool:
+    """上次采纳用的名称是不是已经写进了码表（码表写好了、本地没保存成功）。"""
+
+    rows = await repo.rows_to_apply(session, candidate.id, "")
+    industries = list(dict.fromkeys(engine.row_names(row)[0] for row in rows)) or [
+        (candidate.industry_l1, candidate.industry_l2, candidate.industry_l3)
+    ]
+    path = renamed_path(candidate.path(), candidate.new_level, name)
+    verdicts = await engine.lookup([(industry, path) for industry in industries])
+    return any(verdict.get("kind") in ("exists", "association") for verdict in verdicts.values())
 
 
 async def merge(
@@ -147,19 +177,26 @@ async def merge(
     if callable(expire):
         for r in rows:
             expire(r)
+    original = tuple(n for n in path if n)
+    named = original
     if rename:
         named = await scenario_merging.rename_target(
-            session,
-            actor,
-            tuple(n for n in path if n),
-            scenario_merging.display_name(candidate),
-            exclude_id=candidate.id,
+            session, actor, original, scenario_merging.display_name(candidate), exclude_id=candidate.id
         )
         padded = [*named, "", "", ""]
         path = (padded[0], padded[1], padded[2])
-    candidate.target_l1, candidate.target_l2, candidate.target_l3 = path
-    _decided(candidate, actor, STATUS_MERGED)
-    return await _apply(session, candidate, actor, "policy.scenario_candidate.merged")
+    try:
+        candidate.target_l1, candidate.target_l2, candidate.target_l3 = path
+        _decided(candidate, actor, STATUS_MERGED)
+        out = await _apply(session, candidate, actor, "policy.scenario_candidate.merged")
+        # 码表那边的改名已经提交：本地也要在这里提交成功才算完，失败了下面把码表改回去。
+        # 原来本地回滚后码表已是新名字、解读行和候选还是旧名字，再点合并按旧路径查不到场景，卡住改不回来。
+        await session.commit()
+    except BaseException:
+        if named != original:
+            await asyncio.shield(scenario_merging.revert_rename(actor, named, original[-1]))
+        raise
+    return out
 
 
 async def reject(

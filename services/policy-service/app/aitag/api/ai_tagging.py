@@ -87,8 +87,13 @@ async def request_retag(
     body: RetagBody,
     session: AsyncSession = Depends(get_db_session, scope="function"),
     actor: Actor = Depends(require_policy_permission("policy.base_tags", "update")),
+    _cost: Actor = Depends(require_policy_permission(AI_TAGGING_RESOURCE, "update")),
 ) -> JSONResponse:
-    """基础标签列表上勾选政策重新打标：放回某个任务的待办，下次执行那个任务时处理。"""
+    """基础标签列表上勾选政策重新打标：放回某个任务的待办，下次执行那个任务时处理。
+
+    重打会让下一批强制重问已经打好的政策、要花钱：除了基础标签的编辑权，还要「政策AI打标」可管理，
+    和改打标设置、立即执行同一道授权（原来只要基础标签编辑权，就能反复勾选把每日额度耗在重复数据上）。
+    """
 
     return success_json(await retag.request(session, actor, body.ids, body.step))
 

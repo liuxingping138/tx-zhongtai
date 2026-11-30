@@ -244,7 +244,7 @@ FIRST_STAGE = {
 async def run_batch(run_id: uuid.UUID, task: str) -> None:
     async with SessionLocal() as session:
         config = await repo.task(session, task)
-        spent = await repo.spent_since(session, task, day_start(today()))
+        spent = await repo.spent_between(session, task, today())
         cursor = _cursor_text(config.cursor_date, config.cursor_content_id) if config.cursor_date else ""
         session.add(
             PolicyAiRun(

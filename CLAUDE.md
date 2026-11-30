@@ -248,11 +248,15 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 - 模板「上线」由 `ai.releases`（只给管理员，只有管理档：看上线记录跟着模板的查看权限）把提示词、输出字段、模型、码表冻结成 `ai_template_releases` 一版，模板 `release_id` 指向生效版本。
   上线后再改模板只改草稿，页面列出与上线版本不同的项；已上线的模板要先下线才能删，删模板连它的样本试跑记录和产物一起删，试跑没结束的先拦下。定时任务只用上线版本。
   上线请求带管理员核对时看到的草稿 `version`：核对期间草稿又被保存、换了文件就 409，免得上线一份没人核对过的内容
-- 主线是业务人员写模板、样本试跑 → 管理员上线 → 定时任务只跑上线版本（`releases.current`）。页面发起的批量任务（`app/application/batch_start.py`）用 `version` 选跑上线版本还是已保存的草稿：人自己传 Excel、当场看结果，不用等上线。只跑了前几行的任务可以「用同一份数据跑全部」（`app/application/batch_run_all.py`，`/batch-runs/{id}/run-all`）：复制那次的数据快照、码表和冻结的提示词 / 输出字段 / 模型新建任务，前面答好的行沿用不重问。单独上传本次 Excel，按要跑那一版引用的列检查（`input-preview` 预检不调模型；`input-template` 按同一份列给出只有表头的数据模板下载），把输入文件、那一版的提示词 / 输出字段 / 模型 / 码表冻结进任务目录和任务行（跑上线版本记 `release_no`，跑草稿记 `draft_saved_at`，以及 `input_name`）：之后改模板、重新上线、删模板都不影响排队中、运行中和已完成的任务
+- 主线是业务人员写模板、样本试跑 → 管理员上线 → 定时任务只跑上线版本（`releases.current`）。页面发起的批量任务（`app/application/batch_start.py`）用 `version` 选跑上线版本还是已保存的草稿：人自己传 Excel、当场看结果，不用等上线。只跑了前几行的任务可以「用同一份数据跑全部」（`app/application/batch_run_all.py`，`/batch-runs/{id}/run-all`）：复制那次的数据快照、码表和冻结的提示词 / 输出字段 / 模型新建任务，前面答好的行沿用不重问。单独上传本次 Excel，按要跑那一版引用的列检查（`input-preview` 预检不调模型；`input-template` 按同一份列给出只有表头的数据模板下载），把输入文件、那一版的提示词 / 输出字段 / 模型 / 码表冻结进任务目录和任务行（跑上线版本记 `release_no`，跑草稿记 `draft_saved_at`，以及 `input_name`）：之后改模板、重新上线、删模板都不影响排队中、运行中和已完成的任务。
+  发起请求带预检返回的 `release_no` / `draft_version`（`expected_release_no` / `expected_draft_version`），加锁后不是确认的那一版（重新上线、草稿又被保存）回 409；
+  加锁读模板、任务一律 `populate_existing`（`repositories/prompts.get`），否则同一会话里拿到的是锁之前的旧对象。心跳超时的纠正（`batch_runs.reconcile_stale`）只在请求开头、加任何锁之前调，纠正完立即提交，免得和发起任务互相等锁
 - 样本试跑（`app/application/sample_runs.py`，`/api/v1/ai/prompts/{id}/sample-run`，权限同试发 `ai.prompts:ask`）：草稿 × 模板测试样本前 N 条（最多 50），也是一条 `ai_batch_runs`，`source=sample`，不进批量任务列表（`repositories/batch_runs.TASK_SOURCES`），和正式任务互不阻挡；按先后叫「第 N 次」，`view` 默认看最近一次、和前一次逐行对比（`run_compare`：按发起时复制进任务目录的样本内容判断是不是同一份，同一份才按行号对上，标 fixed / broke / changed；changed 只比标签类短值，超过 `PROSE_CHARS` 字的说明文字措辞变了不算，前端 `sampleView.isProse` 同一规则），`run_id` / `compare_id` 能换着看最近 20 次；`/sample-run/{run_id}/retry` 只重问失败的行，用的是那次冻结的提示词；模板列表带最近一次试跑（`sample`，`current` 表示跑的就是现在的草稿）。逐行结果预览 `run_rows.preview` 样本试跑和批量详情共用，任务可能几十万行，只读要列的那几行：输入读逐行副本 `input.jsonl`（第一次打开时由快照生成，快照大小或修改时间变了就重建），原始返回不留提问原文；每写一行原始返回同步追加一条结果记录 `temp.outcomes.jsonl`（`batch_output.append_raw`，不带提问，几十万行也只有几 MB，记着这一行在原始返回里的字节位置 `at`，同一任务的几路并发写原始返回用 `Job.write_lock` 排队，位置才准）：前 N 行按记录定下最终结果、成功行按位置直接取，「只看失败」也读它。记录（或位置）功能上线前开始的任务没有它，才顺序读原始返回。跑完的结果 Excel 在模板页下载（`/sample-run/{run_id}/files/{kind}`），挂模板的导出档 `ai.prompts:export` 而不是批量任务的，只给这个模板自己 `source=sample` 的任务
 - `ai-worker` 持 Postgres 全局锁，用 `SKIP LOCKED` 认领排队任务，最多同时跑 `AI_BATCH_MAX_RUNNING` 个，其中留一个给样本试跑和定时打标（页面发起的批量任务最多占其余几个，`batch_queue.bulk_limit`），每个任务
   `AI_BATCH_CONCURRENCY` 路并发。leader 每 10 秒写 `ai_worker_heartbeat`，一分钟没写就算不在线：批量任务列表和样本试跑接口带 `worker_online`，页面据此提示排队的任务不会开始。提示词轮到哪行才拼哪行、成功行写完 CSV 就不再留提问原文、结果 Excel 用 `xlsx_writer` 流式写：10 万行乘上码表全文一次拼好要几个 G，worker 会被 OOM 杀掉。每行完成立即追加 `temp.csv`；进程被停时把已跑部分收尾成「中断」并生成结果。
   运行中超过 `AI_BATCH_STALE_SECONDS` 没心跳的任务，列表和进度接口会把它纠正为「中断」
+- 一次提问除了读超时（两段数据之间）还有总时限 `AI_LLM_TOTAL_TIMEOUT_SECONDS`（20 分钟，`row_asking.call_model_once`），到点记失败、不重问，免得服务端一直发心跳时一行永远答不完、停止也停不下来；
+  请求已被接收（2xx，事件里 `accepted`）后没拿到用量的，按字数估输入输出计费。错误响应体只读前 64KB，单行超过 16MB 放弃（`core/llm.py`）
 - 自动补救（`app/application/batch_execute.py`）分两层。当场（`ask_row`）：限流、5xx、超时、断连、空返回按 `RETRY_DELAYS` 退避重发，
  400、密钥错误、写到上限被截停不重发。按轮：批量任务和定时任务一次执行最多三轮（`ROUNDS`），一轮跑完隔 `ROUND_WAITS`（1 分钟、5 分钟）
  只重问网络失败和格式不对（解析不出输出字段，error 列以 `返回格式不对` 开头，原始返回 CSV 不加列）的行，哪轮全成功就提前结束，三轮后仍失败的留着失败原因；
@@ -270,7 +274,8 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 - 试发的内容不进审计，只记谁对哪个模板、哪个任务做了什么。多轮对话已删（资源 `ai.chat` 在 `RETIRED_RESOURCE_CODES`）
 - 费用账单（`ai.billing`，`/api/v1/ai/billing`）：批量任务、定时任务和样本试跑的费用在 `ai_batch_runs` 上（用途按 `source` 分成「批量任务」「样本试跑」，定时任务的用途是发起方名字，如「政策AI打标·类型判断」），
   试发答完时在 `ai_call_usages` 记一行（不记内容，`app/application/billing.py`；`kind = chat` 的是已删的多轮对话留下的，账单里照样算）。新增调模型的入口要么走批量任务，要么也记进 `ai_call_usages`，否则账单漏钱。
-  删除批量任务、删模板连带的样本试跑只打 `deleted_at`（用户定的：删了的钱照样算）：除账单外的查询都要带 `repositories.batch_runs.LIVE`
+  删除批量任务、删模板连带的样本试跑只打 `deleted_at`（用户定的：删了的钱照样算）：除账单外的查询都要带 `repositories.batch_runs.LIVE`。
+  定时任务的批次结束 3 天内不能删（`batch_runs.PIPELINE_KEEP`：政策服务可能还要取结果、沿用答好的行）
   账单每行带三级归属供页面联动筛选：业务分类 `scene`（`source=pipeline` 是「日常调度」，其余都是「测试」）→ 一级业务板块 `category`（模板类型；试发记在 `ai_call_usages.prompt_category`，没保存的新模板取编辑页选的类型）→ 二级业务板块 `purpose`。
   AI 的审计事件经 `audit_emit.enqueue_event(category=…)` / `audit_template` 带模板类型，审计服务入库时据此算业务线；新加模板、任务相关的事件要带上
 
@@ -361,6 +366,7 @@ worker 必须连接可出站的 gateway 网络以访问外部 MySQL，只有 int
 - 类型判断结果用系统政策类型码表核对（缺「类」字的旧写法补上能对上就算），写进基础标签：按 `source_content_id` 更新，
   人工在打标后改过的行不覆盖；失败和没对上码表的写进备注。含「信息化建设类」的标「是否解读 = 是」
 - 重新打标（`app/aitag/application/retag.py`，`POST /api/v1/policy/ai-tagging/retag`）：基础标签勾选后放回某个任务的待办，不当场调模型。
+  会让下一批强制重问、要花钱，所以除了 `policy.base_tags:update` 还要 `policy.ai_tagging:update`（前端按钮同一条件）。
   重新判断类型记 `type_retag_at`（已在队里的不重记，入队时去掉上次的类型失败说明；排着队的不算「类型判断失败」），类型判断下一批先按源政策 ID 重打这些、强制覆盖（人填的穿透三列和人写的备注保留，只换 AI 写的几段；重打后内容和另一条基础标签相同的不写、出队并在备注注明（带本条源政策ID，几条副本彼此不撞哈希），否则撞内容哈希整批回滚）、不动读取进度；类型和「是否解读」都没变就不重做解读（用户定的），改成非信息化的删掉没人核对过的 AI 解读行；重新解读 / 补机会清掉完成时间，补机会还清空没人改过的 AI 解读行上的市场机会（市场机会只问空着的组，不清会整条跳过）。失败说明前缀在 `policy.domain.fields.AI_NOTE_*`，列表「打标状态」按它筛；表格里的「打标状态」列由 `policy.domain.fields.ai_status` 按同一套条件算，改筛选条件要一起改。源库标题是 `document.write(...)` 脚本残留的，`rules.policy_title` 取出其中文字写进基础标签和提示词，备注注明
 - 模板和任务的约定在 `app/aitag/domain/contract.py`：每个任务给模板哪些列、要哪些输出字段，`check_template` 分必须改（errors）和提醒（warnings）。
   任务设置换模板时后端按它拦下；提示词模板编辑页按草稿实时提示（前端 `modules/ai/prompts/taskFit.ts` 同一套规则，两边改要一起改）
@@ -391,9 +397,12 @@ worker 必须连接可出站的 gateway 网络以访问外部 MySQL，只有 int
   采纳、合并经 codebook `/internal/v1/scenarios/sync` 写码表（按编码规则 `app/domain/scenario_codes.py`：各级号全局最大 + 1，已有上级沿用，行业只查不建；合并到没挂在这个行业下的场景只新建关联行），合并前先确认目标码表里有；
   回填编码后关联主键换成编码形式，撞上同一政策同场景、同机会类型的另一行时这行标「重复」、留原主键，不删（用户定的）。码表里新建的行标「是否新增场景 = 是」、记「来源政策」（不进 Excel 导入列和内容哈希）。
   采纳进码表的新场景只有名称：码表行带「补充状态」`enrich_status`（新建为待补充，原有的为空，不进 Excel 导入和内容哈希）。打标任务「新增场景补描述」（`app/aitag/application/scenario_describing.py`，`policy_ai_enrich`，默认停用）经 codebook `/internal/v1/scenarios/enrich-backlog` 按场景路径取待补充的（带上级描述、同级范文），用上线模板写 90 字 / 130 字 / PEST / 本级描述，经 `/scenarios/enrich` 写回标待确认（没写出来的也标待确认、描述空着，免得天天重问）；业务人员在新增场景审核的「补充待确认」页签核对、改好后确认（codebook `POST /scenarios/enrich-confirm`，要码表管理档），各行业、各客群的行一起写。
-  两个待审场景是同一个时并成一个（`scenario_merging.absorb`）：被并入的候选记 `merged_into`，行改成目标的说法搬过去，归集时顺着 `merged_into` 找到最后归到的场景（`scenario_rows.final_candidate`）。合并时可让原场景改用新说法：codebook `/internal/v1/scenarios/rename`（同一上级下已有同名就 409，`dry_run` 只数行数）改码表各行，再整批改解读行名称、挂在它下面的待审候选的路径和 key。
+  两个待审场景是同一个时并成一个（`scenario_merging.absorb`）：被并入的候选记 `merged_into`，行改成目标的说法搬过去，归集时顺着 `merged_into` 找到最后归到的场景（`scenario_rows.final_candidate`）。合并时可让原场景改用新说法：codebook `/internal/v1/scenarios/rename`（同一上级下已有同名就 409，`dry_run` 只数行数）改码表各行，再整批改解读行名称、挂在它下面的待审候选的路径和 key；本地没保存成功就把码表名字改回去（`scenario_merging.revert_rename`），合并在函数里自己提交。
+  采纳时改了名字的，先把名字记在候选的 `adopted_name` 上提交、再写码表：码表写好、本地没保存成功后换个名字重试，会让码表多一条没人用的场景，所以码表里已有上次那个名字时回 409 要求沿用。
   审核在列表行上做（没有单个场景的页面），展开一行时「同一位置已有」「码表里像它的」现取 codebook `/internal/v1/scenarios/context`（字符二元组相似度，`app/domain/scenario_similarity.py`），名称相似只看字面，意思近、说法不同的找不出来，所以另有打标任务「新增场景找相似」（`app/aitag/application/scenario_similar.py`，`policy_ai_scenario`，默认停用）：待审、还没看过的场景一个只问一次，把码表里同一个一级行业下的全部场景（context 的 `with_paths`）交给上线模板，要它输出「判断」「最像的已有场景」「理由」，结论归成同一个场景 / 新场景 / 归到已有场景下，AI 说的场景码表里对得上才记 `ai_target`（点这一行的「合并」时预选成目标），系统建议先看 AI 的判断。别的一级行业下的已有场景字面再像也最多算「中」（不据此建议合并，「智慧机场工程建设管理」≠ 工会的「工程建设管理」）；新候选建好时缓存最像的一个给列表用，口径改了用 `classify_scenarios --resimilar` 重算待审的；选场景用 codebook `GET /scenarios/paths?q=`
-- 费用：批次记 `task` 和各步费用列（`type_cost` 等），任务列表的「今日已花」按费用列（`tasks.TASK_COST`）算，拆分前三步合跑的旧批次也能各归各的任务；
+- 费用：批次记 `task` 和各步费用列（`type_cost` 等）；每日上限、任务列表的「今日已花」「本月已花」读 `policy_ai_daily_costs`（任务 × 北京日期），按花钱那天记：
+  `pipeline.book_progress` 每次轮询把比批次 `cost` 多出的部分记进当天（`cost` 就是已记进每日费用的部分，同一事务改），失败批次停稳后补出的尾款（`_book_final_cost`）也记今天。
+  原来按批次开始那天记，跨零点的批次零点后花的钱不算今天，单日能花到上限的两倍左右；
   `/tasks` 的 `current` 给出每个任务正在跑的那批和 AI 已答条数。按天账单不在政策服务里做，统一看 AI提问 → 费用账单
 - 内部调用密钥：`AI_POLICY_CALLER_SECRET`（政策→AI）、`CODEBOOK_POLICY_CALLER_SECRET`（政策→码表），compose 把同一个值传给两边
 

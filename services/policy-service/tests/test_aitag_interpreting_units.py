@@ -136,7 +136,12 @@ def _stub_scenario_engine(state: SimpleNamespace, monkeypatch: pytest.MonkeyPatc
 def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     session = Session()
     run = SimpleNamespace(
-        cost=Decimal(0), interpret_rows=0, interpret_failed=0, opportunity_rows=0, opportunity_failed=0
+        task="interpret",
+        cost=Decimal(0),
+        interpret_rows=0,
+        interpret_failed=0,
+        opportunity_rows=0,
+        opportunity_failed=0,
     )
     ai = FakeAi()
     state = SimpleNamespace(
@@ -158,7 +163,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     async def delete(_session: Any, rows: list[Any]) -> None:
         state.deleted.extend(rows)
 
-    async def get_run(*_: Any) -> Any:
+    async def get_run(*_: Any, **__: Any) -> Any:
         return run
 
     async def record(_session: Any, **kwargs: Any) -> None:
@@ -177,6 +182,7 @@ def world(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(repo, "taken_relation_keys", none)
     monkeypatch.setattr(repo, "delete_rows", delete)
     monkeypatch.setattr(repo, "get_run", get_run)
+    monkeypatch.setattr(repo, "add_daily_cost", none)
     monkeypatch.setattr(interpreting, "enqueue_event", record)
     _stub_scenario_engine(state, monkeypatch)
     return state

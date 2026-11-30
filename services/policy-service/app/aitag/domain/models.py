@@ -120,3 +120,18 @@ class SkippedSource(Base):
     source_content_id: Mapped[str] = mapped_column(String(200), primary_key=True, comment="源政策ID")
     reason: Mapped[str] = mapped_column(String(64), nullable=False, default="", server_default="", comment="跳过原因")
     skipped_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="跳过时间")
+
+
+class PolicyAiDailyCost(Base):
+    """每个任务每个北京日期实际花了多少钱。每日上限、「今日已花」读它。
+
+    原来按批次开始时间把整批的钱记到开始那天：昨晚开始、跨过零点的批次零点后花的钱不算今天，
+    今天第一批额度还是满的，一个自然日能花到上限的两倍左右。现在每次轮询到 AI 任务的花费，就把增量记到当天。
+    """
+
+    __tablename__ = "policy_ai_daily_costs"
+    __table_args__ = {"comment": "政策AI打标每日费用"}
+
+    task: Mapped[str] = mapped_column(String(16), primary_key=True, comment="任务编码")
+    day: Mapped[date] = mapped_column(Date, primary_key=True, comment="日期（北京时间）")
+    cost: Mapped[Decimal] = mapped_column(Numeric(14, 6), nullable=False, default=Decimal(0), comment="费用(元)")

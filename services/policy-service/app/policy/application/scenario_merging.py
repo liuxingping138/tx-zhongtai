@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import logging
 import uuid
 from typing import Any
 
@@ -22,6 +23,8 @@ from app.policy.application import scenario_engine as engine
 from app.policy.application.scenario_candidates import candidate_out
 from app.policy.domain.candidates import KIND_NEW, STATUS_MERGED, STATUS_PENDING, ScenarioCandidate, candidate_key
 from app.policy.repositories import scenario_candidates as repo
+
+logger = logging.getLogger("policy.scenario_merging")
 
 PEER_LIMIT = 5
 
@@ -142,6 +145,19 @@ async def rename_impact(session: AsyncSession, target: tuple[str, ...]) -> dict[
         "codebook_rows": int(preview.get("rows") or 0),
         "interpretation_rows": await repo.count_rows_with_prefix(session, target),
     }
+
+
+async def revert_rename(actor: Actor, renamed: tuple[str, ...], old_name: str) -> None:
+    """合并没落库时把码表里的改名改回去（rename_target 的补偿）。改不回去只记日志：原来的错误照样抛给用户。"""
+
+    try:
+        await internal_clients.codebook(
+            "POST",
+            "/internal/v1/scenarios/rename",
+            json={"path": list(renamed), "new_name": old_name, "caller_name": actor.name, "caller_id": actor.id},
+        )
+    except Exception:
+        logger.exception("scenario_rename_revert_failed path=%s old=%s", " > ".join(renamed), old_name)
 
 
 async def rename_target(

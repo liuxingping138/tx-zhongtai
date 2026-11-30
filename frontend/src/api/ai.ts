@@ -260,8 +260,8 @@ export function batchOptions(): Promise<{ templates: PromptTemplate[]; models: A
 /** release：跑模板的上线版本；draft：跑已保存的草稿（批量任务不用等上线，定时任务只跑上线版本） */
 export type RunVersion = 'release' | 'draft'
 
-/** 选好数据文件后的检查结果：按哪一版、哪个模型跑多少行 */
-export interface BatchInputSummary { name: string; rows: number; headers: string[]; version: RunVersion; release_no: number | null; model_name: string }
+/** 选好数据文件后的检查结果：按哪一版、哪个模型跑多少行。draft_version 是跑草稿时预检看到的模板版本号 */
+export interface BatchInputSummary { name: string; rows: number; headers: string[]; version: RunVersion; release_no: number | null; draft_version?: number | null; model_name: string }
 
 export function previewBatchInput(promptId: string, version: RunVersion, file: File): Promise<BatchInputSummary> {
   const form = new FormData()
@@ -269,8 +269,8 @@ export function previewBatchInput(promptId: string, version: RunVersion, file: F
   return request(http.post(`${BASE}/batch-runs/input-preview`, form, { params: { prompt_id: promptId, version }, timeout: 300_000 }))
 }
 
-/** limit 为 0 跑全部；其余参数放 query，文件放 multipart。 */
-export function startBatchRun(payload: { prompt_id: string; version: RunVersion; thinking: boolean; limit: number }, file: File): Promise<BatchRun> {
+/** limit 为 0 跑全部；其余参数放 query，文件放 multipart。expected_*：确认框里那一版，发起时已不是这一版后端回 409 */
+export function startBatchRun(payload: { prompt_id: string; version: RunVersion; thinking: boolean; limit: number; expected_release_no?: number; expected_draft_version?: number }, file: File): Promise<BatchRun> {
   const form = new FormData()
   form.append('file', file)
   return request(http.post(`${BASE}/batch-runs`, form, { params: payload, timeout: 300_000 }))

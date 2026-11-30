@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { CircleCheckFilled, Download, Upload } from '@element-plus/icons-vue'
 
 import { previewBatchInput, startBatchRun, type AiModel, type PromptTemplate, type RunVersion } from '@/api/ai'
-import { startBatchRunFromRows, type BatchRowsPayload, type BatchRowsSummary } from '@/api/aiSamples'
+import { startBatchRunFromRows, type BatchRowsPayload, type BatchStartPayload, type BatchRowsSummary } from '@/api/aiSamples'
 import { errorMessage } from '@/api/errors'
 import { useUnsavedForm } from '@/composables/useUnsavedForm'
 import { estimateCost } from '../prompts/sampleView'
@@ -156,6 +156,18 @@ function confirmText(title: string, data: NonNullable<typeof summary.value>, row
   return `用「${model.value!.name}」按「${title}」${confirmedLabel(spec.value!, data)}处理「${data.name}」${rows === data.rows ? '全部' : '前'} ${rows} 条，会产生模型费用${cost}。${warn}`
 }
 
+/** 带上确认框里那一版：发起前管理员重新上线、同事保存了草稿，后端回 409，不会换一版、换个模型去跑。 */
+function startPayload(promptId: string, data: NonNullable<typeof summary.value>, rows: number): BatchStartPayload {
+  return {
+    prompt_id: promptId,
+    version: version.value,
+    thinking: thinking.value && Boolean(model.value?.supports_thinking),
+    limit: rows === data.rows ? 0 : rows,
+    expected_release_no: data.release_no ?? undefined,
+    expected_draft_version: data.draft_version ?? undefined,
+  }
+}
+
 async function start(): Promise<void> {
   if (blocker.value || starting.value) return
   const selected = template.value!
@@ -169,8 +181,7 @@ async function start(): Promise<void> {
   if (!ok) return
   starting.value = true
   try {
-    const useThinking = thinking.value && Boolean(model.value?.supports_thinking)
-    const req = { prompt_id: selected.id, version: version.value, thinking: useThinking, limit: rows === data.rows ? 0 : rows }
+    const req = startPayload(selected.id, data, rows)
     if (dbPayload.value) await startBatchRunFromRows(req, dbPayload.value)
     else await startBatchRun(req, file.value!)
     ElMessage.success(`已加入队列，共 ${rows} 条`)

@@ -17,7 +17,9 @@ const POLL_MS = 2000
 export function useSampleRun(template: Ref<PromptTemplate | null>, changed: (run: BatchRun) => void) {
   const state = ref<SampleRunState>(EMPTY)
   const loading = ref(false)
-  const busy = ref(false)
+  /** 正在开始、停止或重跑的是哪个模板：请求没回来就切到别的模板，别的模板的按钮不该跟着转圈 */
+  const busyFor = ref<string[]>([])
+  const busy = computed(() => Boolean(template.value && busyFor.value.includes(template.value.id)))
   /** 看哪一次、和哪一次比；空串是默认（最近一次、它的前一次），比较对象 'none' 是不比 */
   const runId = ref('')
   const compareId = ref('')
@@ -59,18 +61,27 @@ export function useSampleRun(template: Ref<PromptTemplate | null>, changed: (run
     return load()
   }
 
+  /** 请求回来时还停在发起它的那个模板上（没切走、没离开页面）：结果和报错才属于当前页面 */
+  function still(id: string): boolean {
+    return !disposed && template.value?.id === id
+  }
+
   async function act(work: () => Promise<SampleRunState>, failure: string): Promise<boolean> {
-    if (busy.value) return false
-    busy.value = true
+    const id = template.value?.id
+    if (!id || busyFor.value.includes(id)) return false
+    busyFor.value = [...busyFor.value, id]
     try {
-      state.value = await work()
+      const next = await work()
+      // 已切到别的模板：这份结果不是当前模板的，不能盖掉它的试跑状态。
+      if (!still(id)) return true
+      state.value = next
       await load(true)
       return true
     } catch (error) {
-      ElMessage.error(errorMessage(error, failure))
+      if (still(id)) ElMessage.error(errorMessage(error, failure))
       return false
     } finally {
-      busy.value = false
+      busyFor.value = busyFor.value.filter(item => item !== id)
     }
   }
 

@@ -1,4 +1,4 @@
-import { AI_BASE as BASE, type BatchInputSummary, type BatchRun, type RunRows, type RunStatus, type RunVersion } from './ai'
+import { AI_BASE as BASE, type BatchInputSummary, type BatchRun, type startBatchRun, type RunRows, type RunStatus, type RunVersion } from './ai'
 import { http, request } from './http'
 
 /** 模板页的样本试跑和试发选行：第几次试跑、和哪一次比、测试样本的逐行数据。 */
@@ -78,8 +78,11 @@ export function previewBatchRows(promptId: string, version: RunVersion, data: Ba
   return request(http.post(`${BASE}/batch-runs/from-rows/preview`, { prompt_id: promptId, version, ...data }, { timeout: 300_000 }))
 }
 
+/** 发起批量任务的参数（上传文件、从政策库取数共用），带确认框里那一版的版本号 */
+export type BatchStartPayload = Parameters<typeof startBatchRun>[0]
+
 export function startBatchRunFromRows(
-  payload: { prompt_id: string; version: RunVersion; thinking: boolean; limit: number },
+  payload: BatchStartPayload,
   data: BatchRowsPayload,
 ): Promise<BatchRun> {
   return request(http.post(`${BASE}/batch-runs/from-rows`, { ...payload, ...data }, { timeout: 300_000 }))

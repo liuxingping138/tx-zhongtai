@@ -170,8 +170,12 @@ def run_store(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     store: dict[str, Any] = {}
     session = FakeSession()
 
-    async def get_run(_session: Any, run_id: uuid.UUID) -> Any:
+    async def get_run(_session: Any, run_id: uuid.UUID, **_: Any) -> Any:
         return store.get(str(run_id))
+
+    async def add_daily_cost(_session: Any, code: str, day: Any, amount: Decimal) -> None:
+        daily = store.setdefault("daily", {})
+        daily[(code, day)] = daily.get((code, day), Decimal(0)) + amount
 
     async def run_of_ai_task(_session: Any, run_field: str, ai_run_id: str) -> Any:
         return next((run for run in store.values() if getattr(run, run_field, "") == ai_run_id), None)
@@ -187,6 +191,7 @@ def run_store(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(pipeline, "SessionLocal", lambda: session)
     monkeypatch.setattr(repo, "get_run", get_run)
     monkeypatch.setattr(repo, "run_of_ai_task", run_of_ai_task)
+    monkeypatch.setattr(repo, "add_daily_cost", add_daily_cost)
     return store
 
 
@@ -209,14 +214,14 @@ def _use_config(monkeypatch: pytest.MonkeyPatch, config: Any, spent: Decimal = D
     async def get_config(*_: Any, **__: Any) -> Any:
         return config
 
-    async def spent_since(*_: Any) -> Decimal:
+    async def spent_between(*_: Any) -> Decimal:
         return spent
 
     async def no_queue(*_: Any) -> list[str]:
         return []
 
     monkeypatch.setattr(repo, "task", get_config)
-    monkeypatch.setattr(repo, "spent_since", spent_since)
+    monkeypatch.setattr(repo, "spent_between", spent_between)
     monkeypatch.setattr(tagging.retag, "type_queue", no_queue)
 
 
@@ -480,7 +485,7 @@ async def test_task_list_still_shows_progress_when_ai_service_is_down(monkeypatc
         return {"interpret": running}
 
     monkeypatch.setattr(repo, "tasks", tasks)
-    monkeypatch.setattr(repo, "spent_since", spent)
+    monkeypatch.setattr(repo, "spent_between", spent)
     monkeypatch.setattr(repo, "running_runs", runs)
 
     async def pending(*_: Any) -> dict[str, int]:
@@ -521,7 +526,9 @@ async def test_running_batch_shows_how_far_the_ai_run_has_got(monkeypatch: pytes
 
 async def test_each_stage_records_its_own_cost(monkeypatch: pytest.MonkeyPatch, run_store: dict[str, Any]) -> None:
     run_id = uuid.uuid4()
-    run_store[str(run_id)] = SimpleNamespace(cost=Decimal(0), interpret_run_id="", interpret_cost=Decimal(0))
+    run_store[str(run_id)] = SimpleNamespace(
+        task="interpret", cost=Decimal(0), interpret_run_id="", interpret_cost=Decimal(0)
+    )
 
     async def ai(method: str, path: str, **_: Any) -> Any:
         if method == "POST":
@@ -724,6 +731,7 @@ async def test_abandon_books_the_interrupted_stage_cost(
 
 def _run_row(**values: Any) -> SimpleNamespace:
     base = {
+        "task": "interpret",
         "status": "running",
         "stage": "interpreting",
         "cost": Decimal(0),
@@ -987,17 +995,31 @@ async def test_budget_exhausted_after_booking_final_cost_stops_without_creating_
     assert failed.type_cost == Decimal("52")
 
 
-async def test_yesterday_failed_run_cost_delta_does_not_reduce_todays_budget(
+async def test_money_found_today_counts_today_even_for_yesterdays_batch(
     monkeypatch: pytest.MonkeyPatch, run_store: dict[str, Any]
 ) -> None:
-    """跨天补记昨天失败任务的尾款，只补到那条旧记录上，不扣减今天的预算。"""
+    """昨天失败的批次今天才停稳、补出 20 元尾款：钱是现在才知道、多半是刚花的，记进今天的每日费用、扣今天的额度。
+    原来按批次开始那天记，跨零点的钱不算今天，一个自然日能花到上限的两倍左右。"""
 
     old = "o" * 32
     yesterday = pipeline.day_start(pipeline.today()) - timedelta(hours=1)
-    failed = _run_row(type_run_id=old, type_cost=Decimal("10"), cost=Decimal("10"), started_at=yesterday)
+    failed = _run_row(task="type", type_run_id=old, type_cost=Decimal("10"), cost=Decimal("10"), started_at=yesterday)
     run_store["previous"] = failed
     delta = await pipeline._book_final_cost("type_run_id", old, Decimal("30"))
-    assert failed.type_cost == Decimal("30") and delta == Decimal(0)
+    assert (failed.type_cost, failed.cost, delta) == (Decimal("30"), Decimal("30"), Decimal("20"))
+    assert run_store["daily"] == {("type", pipeline.today()): Decimal("20")}
+
+
+async def test_polling_books_only_the_new_spend_into_today(run_store: dict[str, Any]) -> None:
+    """昨晚开始的批次跨过零点：每次轮询把比上次多花的记进当天，批次上的 cost 就是已记的部分，不重复也不漏。"""
+
+    run_id = uuid.uuid4()
+    run_store[str(run_id)] = _run_row(task="type", cost=Decimal("4"))
+    await pipeline.book_progress(run_id, Decimal("4"))
+    await pipeline.book_progress(run_id, Decimal("6.5"))
+    await pipeline.book_progress(run_id, Decimal("6"))  # 读到旧值不倒扣
+    assert run_store[str(run_id)].cost == Decimal("6.5")
+    assert run_store["daily"] == {("type", pipeline.today()): Decimal("2.5")}
 
 
 async def test_an_ai_run_that_never_started_fails_the_batch(
@@ -1237,3 +1259,17 @@ async def test_new_copies_of_an_existing_policy_are_remembered_so_a_rescan_does_
     results = [{"error": "", "items": [{"政策类型名称": "信息化建设类"}]}]
     await tagging._save_types(uuid.uuid4(), rows, results, ["信息化建设类"], retag=False)
     assert marked == [["c9"]]
+
+
+def test_retag_needs_the_ai_tagging_permission_too() -> None:
+    """重打会让下一批强制重问、要花钱：除了基础标签编辑权，还要「政策AI打标」可管理（和改设置、立即执行同一道授权）。"""
+
+    from app.aitag.api import ai_tagging
+    from app.aitag.domain.tasks import AI_TAGGING_RESOURCE
+
+    route = next(item for item in ai_tagging.router.routes if getattr(item, "path", "").endswith("/retag"))
+    marks = {
+        getattr(dep.call, "__authz_permission__", None)
+        for dep in route.dependant.dependencies  # type: ignore[attr-defined]
+    }
+    assert {("policy.base_tags", "update"), (AI_TAGGING_RESOURCE, "update")} <= marks

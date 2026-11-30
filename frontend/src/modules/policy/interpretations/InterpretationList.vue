@@ -36,7 +36,8 @@ import { EDITOR_GROUPS, mergeInterpretAiColumns, SUMMARY_KEYS, TABLE_COLUMNS } f
 const RESOURCE = 'policy.interpretations'
 const auth = useAuthStore()
 const canWrite = computed(() => auth.canFull(RESOURCE))
-const canRetag = computed(() => auth.canFull('policy.base_tags'))
+// 重打要花钱：后端同时要基础标签编辑权和「政策AI打标」可管理，没有就不给按钮。
+const canRetag = computed(() => auth.canFull('policy.base_tags') && auth.canFull('policy.ai_tagging'))
 
 const query = reactive({
   policy_title: [] as string[],

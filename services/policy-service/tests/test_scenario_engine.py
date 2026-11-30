@@ -82,6 +82,12 @@ class Session:
     async def flush(self) -> None:
         return None
 
+    async def commit(self) -> None:
+        return None
+
+    def expire(self, _item: Any) -> None:
+        return None
+
 
 def _row(industry: tuple[str, str, str], scenario: tuple[str, str, str], **extra: Any) -> Interpretation:
     values: dict[str, Any] = {
@@ -267,6 +273,25 @@ async def test_adopt_renames_the_new_level_and_is_safe_to_repeat(world: SimpleNa
     synced = len(world.codebook.synced)
     assert await scenario_engine.apply_decision(Session(), candidate, None, NOW) == []  # type: ignore[arg-type]
     assert len(world.codebook.synced) == synced  # 处理过的行不再动，也不再写码表
+
+
+async def test_a_name_already_written_to_the_codebook_must_be_reused(world: SimpleNamespace) -> None:
+    """上次采纳用「智慧机场建设管理」写进了码表、本地没保存成功：这次换个名字会让码表多一条没人用的场景，要求沿用。"""
+
+    row = _row(AIR, ("智慧航空", "智慧机场工程建设管理", ""))
+    world.rows = [row]
+    await scenario_engine.classify_rows(Session(), [row], NOW)  # type: ignore[arg-type]
+    candidate = world.candidates["新|智慧航空>智慧机场工程建设管理"]
+    candidate.adopted_name = "智慧机场建设管理"
+    CODEBOOK[(AIR, ("智慧航空", "智慧机场建设管理", ""))] = "010106009999"
+    try:
+        with pytest.raises(ApiError, match="请沿用这个名称") as caught:
+            await scenario_decisions.adopt(Session(), ACTOR, candidate.id, version=1, name="机场建设")  # type: ignore[arg-type]
+        assert caught.value.http_status == 409 and candidate.status == "待审"
+        await scenario_decisions.adopt(Session(), ACTOR, candidate.id, version=1, name="智慧机场建设管理")  # type: ignore[arg-type]
+    finally:
+        CODEBOOK.pop((AIR, ("智慧航空", "智慧机场建设管理", "")), None)
+    assert candidate.status == "已采纳" and row.scenario_l2_name == "智慧机场建设管理"
 
 
 async def test_a_merged_row_that_duplicates_another_row_of_the_same_policy_is_marked(world: SimpleNamespace) -> None:
@@ -507,6 +532,43 @@ async def test_merge_can_rename_the_existing_scenario_to_the_new_wording(
         "智慧机场工程建设管理",
         "已合并",
     )
+
+
+async def test_a_merge_that_cannot_be_saved_puts_the_codebook_name_back(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """码表那边已经改了名，本地却没保存成功：把码表的名字改回去，不然解读行、候选还是旧名字，再点合并按旧路径找不到场景。"""
+
+    _merging_fakes(world, monkeypatch)
+    calls: list[dict[str, Any]] = []
+    original = world.codebook
+
+    async def codebook(method: str, path: str, **kwargs: Any) -> Any:
+        if path.endswith("/rename"):
+            calls.append(kwargs["json"])
+            return {"rows": 3}
+        return await original(method, path, **kwargs)
+
+    class Broken(Session):
+        async def commit(self) -> None:
+            raise RuntimeError("库断了")
+
+    monkeypatch.setattr(internal_clients, "codebook", codebook)
+    row = _row(AIR, ("智慧航空", "智慧机场工程建设管理", ""))
+    world.rows = [row]
+    await scenario_engine.classify_rows(Session(), [row], NOW)  # type: ignore[arg-type]
+    candidate = world.candidates["新|智慧航空>智慧机场工程建设管理"]
+    with pytest.raises(RuntimeError, match="库断了"):
+        await scenario_decisions.merge(
+            Broken(),  # type: ignore[arg-type]
+            ACTOR,
+            candidate.id,
+            version=1,
+            target=list(TARGET[:2]),
+            rename=True,
+        )
+    renamed = [*TARGET[:1], "智慧机场工程建设管理"]
+    assert calls[-1]["path"] == renamed and calls[-1]["new_name"] == TARGET[1]
 
 
 async def test_batch_reject_skips_ones_already_decided(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:

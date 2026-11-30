@@ -84,7 +84,11 @@ describe('NewBatchTask 从政策库取数', () => {
     expect(startButton(wrapper).attributes('disabled')).toBe('false')
     fire(startButton(wrapper), 'click')
     await flushPromises()
-    expect(api.fromRows).toHaveBeenCalledWith({ prompt_id: 't1', version: 'release', thinking: false, limit: 0 }, ROWS)
+    // 带上确认框里那一版的版本号：发起前已重新上线，后端回 409，不会换一版跑
+    expect(api.fromRows).toHaveBeenCalledWith(
+      { prompt_id: 't1', version: 'release', thinking: false, limit: 0, expected_release_no: 1, expected_draft_version: undefined },
+      ROWS,
+    )
     expect(api.upload).not.toHaveBeenCalled()
   })
 

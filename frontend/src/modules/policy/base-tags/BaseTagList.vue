@@ -30,6 +30,8 @@ import RetagDialog from './RetagDialog.vue'
 const RESOURCE = 'policy.base_tags'
 const auth = useAuthStore()
 const canWrite = computed(() => auth.canFull(RESOURCE))
+// 重打要花钱：后端同时要基础标签编辑权和「政策AI打标」可管理，没有就不给按钮。
+const canRetag = computed(() => canWrite.value && auth.canFull('policy.ai_tagging'))
 // 上传要先经省市区编码表补地区编码（codebook.area_codes:resolve 是它的查看档）：没这项权限的角色点了只会报「没有权限」，提前说清。
 const importBlocked = computed(() =>
   auth.canRead('codebook.area_codes') ? '' : '上传要靠省市区编码表补地区编码，当前角色没有它的查看权限，请找管理员开通',
@@ -135,7 +137,7 @@ onMounted(() => {
         />
         <!-- 勾选了才出现，平时不摆灰按钮 -->
         <el-button
-          v-if="canWrite && (checked.length || retagging)"
+          v-if="canRetag && (checked.length || retagging)"
           :loading="retagging"
           @click="retagOpen = true"
         >

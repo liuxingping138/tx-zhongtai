@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from collections.abc import Collection
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from platform_common.filters import contains_ilike
@@ -11,8 +11,7 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from app.aitag.domain.models import PolicyAiRun, PolicyAiTask, SkippedSource
-from app.aitag.domain.tasks import TASK_COST
+from app.aitag.domain.models import PolicyAiDailyCost, PolicyAiRun, PolicyAiTask, SkippedSource
 from app.policy.domain.candidates import STATUS_PENDING, ScenarioCandidate
 from app.policy.domain.models import BaseTag, Interpretation, awaiting_interpretation, awaiting_opportunity
 
@@ -31,21 +30,32 @@ async def tasks(session: AsyncSession) -> dict[str, PolicyAiTask]:
     return {row.code: row for row in await session.scalars(select(PolicyAiTask))}
 
 
-def _cost_column(code: str) -> InstrumentedAttribute[Decimal]:
-    column: InstrumentedAttribute[Decimal] = getattr(PolicyAiRun, TASK_COST[code])
-    return column
+async def spent_between(session: AsyncSession, code: str, first: date, last: date | None = None) -> Decimal:
+    """这个任务从 first 到 last（含，北京日期；last 为空不限）实际花的钱，按花钱那天记（见 PolicyAiDailyCost）。"""
 
-
-async def spent_since(session: AsyncSession, code: str, since: datetime) -> Decimal:
-    """这个任务从 since 起已花的钱。按各步费用列算，旧批次的三步费用也能各归各的任务。"""
-
-    value = await session.scalar(
-        select(func.coalesce(func.sum(_cost_column(code)), 0)).where(PolicyAiRun.started_at >= since)
+    statement = select(func.coalesce(func.sum(PolicyAiDailyCost.cost), 0)).where(
+        PolicyAiDailyCost.task == code, PolicyAiDailyCost.day >= first
     )
-    return Decimal(value or 0)
+    if last is not None:
+        statement = statement.where(PolicyAiDailyCost.day <= last)
+    return Decimal(await session.scalar(statement) or 0)
 
 
-async def get_run(session: AsyncSession, run_id: uuid.UUID) -> PolicyAiRun | None:
+async def add_daily_cost(session: AsyncSession, code: str, day: date, amount: Decimal) -> None:
+    """把一笔新花的钱加到这个任务当天的合计上。"""
+
+    if amount <= 0:
+        return
+    await session.execute(
+        insert(PolicyAiDailyCost)
+        .values(task=code, day=day, cost=amount)
+        .on_conflict_do_update(index_elements=["task", "day"], set_={"cost": PolicyAiDailyCost.cost + amount})
+    )
+
+
+async def get_run(session: AsyncSession, run_id: uuid.UUID, *, lock: bool = False) -> PolicyAiRun | None:
+    if lock:
+        return await session.get(PolicyAiRun, run_id, with_for_update=True, populate_existing=True)
     return await session.get(PolicyAiRun, run_id)
 
 
