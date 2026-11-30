@@ -408,3 +408,21 @@ async def test_trial_uses_the_code_table_chosen_on_the_page_even_before_saving(m
     with pytest.raises(ApiError, match="码表是空的"):
         service.require_code("问：@【上传码表】", None)
     service.require_code("问：@【名称】", None)  # 没引用码表的不管
+
+
+async def test_replacing_a_code_table_puts_the_old_file_back_when_saving_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """替换已有码表时提交失败：库里还是旧文件名和摘要，盘上也得是旧内容，不然之后上线冻结的是对不上的码表。"""
+
+    item = template()
+    _use(monkeypatch, item)
+    storage.write_atomic(storage.prompt_file(PROMPT_ID, "code"), "旧码表".encode())
+
+    class Failing(FakeSession):
+        async def commit(self) -> None:
+            raise RuntimeError("库断了")
+
+    with pytest.raises(RuntimeError):
+        await service.upload_file(Failing(), ACTOR, FULL_ACCESS, PROMPT_ID, "code", ("新.txt", "新码表".encode()))  # type: ignore[arg-type]
+    folder = storage.prompt_file(PROMPT_ID, "code").parent
+    assert storage.prompt_file(PROMPT_ID, "code").read_text(encoding="utf-8") == "旧码表"
+    assert not list(folder.glob("*.bak"))

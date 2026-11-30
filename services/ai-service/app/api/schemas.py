@@ -47,6 +47,9 @@ class BatchRowsStartBody(BatchRowsPreviewBody):
 
     thinking: bool = False
     limit: int = Field(default=0, ge=0, le=100_000)
+    # 确认框里看到的那一版：发起时已不是这一版就回 409（管理员刚重新上线、同事刚保存了草稿）。
+    expected_release_no: int | None = Field(default=None, ge=1)
+    expected_draft_version: int | None = Field(default=None, ge=1)
 
 
 class PromptBody(_Body):

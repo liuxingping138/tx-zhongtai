@@ -510,3 +510,45 @@ async def test_retention_prunes_expired_pipeline_and_excess_sample_dirs_only(mon
     assert storage.run_dir(running_pipe.id).exists()
     assert storage.run_dir(old_sample_kept.id).exists()
     assert storage.run_dir(untracked_id).exists()
+
+
+async def test_an_accepted_request_that_died_silently_is_still_charged_for_the_prompt(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """请求已被接收（2xx）后一个字没出就断了：厂商照收读进去的提示词（常带码表全文），按字数估输入，不记 0。"""
+
+    accepted = [{"error": "模型未返回任何内容", "retryable": True, "accepted": True}]
+    monkeypatch.setattr(row_asking, "stream_responses", fake_stream(accepted))
+    result = await row_asking.call_model_once(_model(), "问" * 100, False, None)  # type: ignore[arg-type]
+    assert (result.input_tokens, result.output_tokens) == (60, 0)
+
+
+async def test_a_row_that_never_finishes_gives_up_at_the_total_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """服务端一直发心跳、读超时永远不触发：到总时限放弃这一行，记成不再重问的失败并按字数估费，停止不会被它挡住。"""
+
+    async def endless(*_: Any, **__: Any) -> Any:
+        yield {"text": "答"}
+        while True:
+            await asyncio.sleep(0.01)
+            yield {"tool_event": {"stage": "ping"}}
+
+    monkeypatch.setattr(row_asking, "stream_responses", endless)
+    monkeypatch.setattr(get_settings(), "llm_total_timeout_seconds", 0.05)
+    result = await row_asking.call_model_once(_model(), "问" * 100, False, None)  # type: ignore[arg-type]
+    assert "还没答完" in result.error and not result.retryable
+    assert (result.input_tokens, result.output_tokens) == (60, 1)
+
+
+async def test_a_recent_pipeline_batch_cannot_be_deleted(monkeypatch: pytest.MonkeyPatch) -> None:
+    """政策服务可能还要取结果、沿用答好的行：定时任务的批次结束 3 天内不能删，删了只能整批重问、钱再花一遍。"""
+    from platform_common.clock import utcnow
+
+    recent = run(status="done", source="pipeline", finished_at=utcnow() - timedelta(days=1))
+    _returns(repo, "get", recent, monkeypatch)
+    assert service.to_dict(recent, files={}, has_input=True)["can_delete"] is False
+    with pytest.raises(ApiError, match="3 天后才能删除"):
+        await service.delete_run(FakeSession(), ACTOR, FULL_ACCESS, RUN_ID)  # type: ignore[arg-type]
+    old = run(status="done", source="pipeline", finished_at=utcnow() - timedelta(days=4))
+    _returns(repo, "get", old, monkeypatch)
+    await service.delete_run(FakeSession(), ACTOR, FULL_ACCESS, RUN_ID)  # type: ignore[arg-type]
+    assert old.deleted_at is not None

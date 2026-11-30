@@ -1224,6 +1224,44 @@
               "title": "Version"
             },
             "description": "跑上线版本还是已保存的草稿"
+          },
+          {
+            "name": "expected_release_no",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "确认时看到的上线版本号",
+              "title": "Expected Release No"
+            },
+            "description": "确认时看到的上线版本号"
+          },
+          {
+            "name": "expected_draft_version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "确认时看到的草稿版本号",
+              "title": "Expected Draft Version"
+            },
+            "description": "确认时看到的草稿版本号"
           }
         ],
         "responses": {
@@ -2361,6 +2399,30 @@
             "minimum": 0.0,
             "title": "Limit",
             "default": 0
+          },
+          "expected_release_no": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Release No"
+          },
+          "expected_draft_version": {
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 1.0
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expected Draft Version"
           }
         },
         "additionalProperties": false,

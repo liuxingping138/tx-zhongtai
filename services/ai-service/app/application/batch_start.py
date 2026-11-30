@@ -84,10 +84,33 @@ async def _code(template: PromptTemplate, spec: _Spec) -> str | None:
     return code
 
 
-async def ensure_idle(session: AsyncSession, template: PromptTemplate) -> None:
-    """同一模板同时只跑一个正式任务。调用方已锁模板行，两个人同时点运行只有一个能建出任务。"""
+_CHANGED = "模板刚刚被修改或重新上线，和你确认的不是同一版，请刷新后重新发起"
 
-    await reconcile_stale(session)
+
+def _fingerprint(spec: _Spec, template: PromptTemplate) -> tuple[str, int]:
+    """要跑的是哪一版：上线版本看版本 ID，草稿看模板版本号（保存、换附件都会加一）。"""
+
+    if spec.release is not None:
+        return spec.release.id, 0
+    return "draft", template.version
+
+
+def _require_confirmed(spec: _Spec, template: PromptTemplate, values: dict[str, Any]) -> None:
+    """页面确认框里写的是预检时的那一版（第几版、什么模型、预计多少钱）：发起时管理员已重新上线、
+    或同事保存了草稿，就不是用户确认的那一版，回 409 让他刷新再看，不能悄悄换成另一版、另一个模型去跑。"""
+
+    expected_release = values.get("expected_release_no")
+    expected_draft = values.get("expected_draft_version")
+    if spec.release is not None and expected_release is not None and int(expected_release) != spec.release.release_no:
+        raise ApiError(_CHANGED, code=ErrorCode.VERSION_CONFLICT, http_status=409)
+    if spec.release is None and expected_draft is not None and int(expected_draft) != template.version:
+        raise ApiError(_CHANGED, code=ErrorCode.VERSION_CONFLICT, http_status=409)
+
+
+async def ensure_idle(session: AsyncSession, template: PromptTemplate) -> None:
+    """同一模板同时只跑一个正式任务。调用方已锁模板行，两个人同时点运行只有一个能建出任务。
+    心跳超时的纠正（reconcile_stale）由 _check_ready 在加锁之前做，这里拿着模板锁时不能再改任务行。"""
+
     running = await repo.active_for_prompt(session, template.id)
     if running is not None:
         raise ApiError(
@@ -107,6 +130,8 @@ async def _check_ready(
 ) -> tuple[PromptTemplate, _Spec]:
     """发起前的库内检查：版本、模型、类型编辑权与是否空闲。lock=False 无锁预检，lock=True 写库前加行锁防并发。"""
 
+    if not lock:
+        await reconcile_stale(session)
     template = await require_editable_prompt(session, access, prompt_id, lock=lock)
     spec = await _spec(session, template, version)
     # 任务记在跑的那一版的类型下（上线后改了模板类型、没重新上线时，和模板现在的类型不一样）：
@@ -126,12 +151,20 @@ async def preview_input(
 ) -> dict[str, Any]:
     """只检查不发起：不调用模型、不建任务、不动模板的测试样本。"""
 
-    _, spec = await _check_ready(session, access, prompt_id, version=version, lock=False)
+    template, spec = await _check_ready(session, access, prompt_id, version=version, lock=False)
+    draft_version = None if spec.release else template.version
     # 先释放只读事务再解析 Excel，避免大表格解析期间占着数据库连接。
     await session.commit()
     summary = await inspect_upload(spec.content, upload)
     release_no = spec.release.release_no if spec.release else None
-    return {**summary, "version": version, "release_no": release_no, "model_name": spec.model.name}
+    # 发起时原样带回 release_no / draft_version：确认的是哪一版就跑哪一版（见 _require_confirmed）。
+    return {
+        **summary,
+        "version": version,
+        "release_no": release_no,
+        "draft_version": draft_version,
+        "model_name": spec.model.name,
+    }
 
 
 async def input_template(
@@ -163,19 +196,18 @@ async def start_run(
     template, spec = await _check_ready(session, access, prompt_id, version=version, lock=False)
     if upload is None:
         raise invalid("请选择本次任务的数据文件")
+    _require_confirmed(spec, template, values)
+    seen = _fingerprint(spec, template)
     # 放掉只读事务后再解析 Excel 与请求码表服务（对齐 pipeline_runs），不在 FOR UPDATE 锁内做长耗时外部 I/O。
     await session.commit()
     summary = await inspect_upload(spec.content, upload)
     # 先取码表：码表服务不可用就不建任务，免得排进队列才发现没有码表。
     code = await _code(template, spec)
-    template, locked_spec = await _check_ready(session, access, prompt_id, version=version, lock=True)
-    if locked_spec.content != spec.content or (
-        locked_spec.release is not None and spec.release is not None and locked_spec.release.id != spec.release.id
-    ):
-        raise ApiError(
-            "模板内容或上线版本刚刚被修改，请刷新后重新发起", code=ErrorCode.VERSION_CONFLICT, http_status=409
-        )
-    spec = locked_spec
+    template, spec = await _check_ready(session, access, prompt_id, version=version, lock=True)
+    # 解析、取码表期间模板被保存（提示词、字段、模型、码表任一项都会换版本号）或重新上线：
+    # 上面检查的列、取的码表都是旧的那份，不能拿来配新内容跑。
+    if _fingerprint(spec, template) != seen:
+        raise ApiError(_CHANGED, code=ErrorCode.VERSION_CONFLICT, http_status=409)
     limit = max(int(values.get("limit") or 0), 0)
     model = spec.model
     run = BatchRun(

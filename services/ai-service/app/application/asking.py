@@ -91,7 +91,11 @@ async def resolve_model(session: AsyncSession, model_id: str, *, frozen: str = "
 def llm_request(model: LlmModel, body: dict[str, Any]) -> LlmRequest:
     settings = get_settings()
     return LlmRequest(
-        settings.llm_base_url or model.base_url, api_key_for(model), body, settings.llm_read_timeout_seconds
+        settings.llm_base_url or model.base_url,
+        api_key_for(model),
+        body,
+        settings.llm_read_timeout_seconds,
+        total_timeout=settings.llm_total_timeout_seconds,
     )
 
 

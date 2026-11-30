@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import shutil
@@ -79,6 +80,32 @@ def write_atomic(path: Path, content: bytes) -> None:
     except BaseException:
         temporary.unlink(missing_ok=True)
         raise
+
+
+def replace_keeping_backup(target: Path, payload: bytes) -> Path | None:
+    """换上新文件，原来有文件的先留一份备份，返回备份路径（原来没有文件时为 None）。"""
+
+    backup = None
+    if target.is_file():
+        backup = target.with_name(f"{target.name}.{uuid.uuid4().hex}.bak")
+        shutil.copyfile(target, backup)
+    try:
+        write_atomic(target, payload)
+    except BaseException:
+        if backup is not None:
+            backup.unlink(missing_ok=True)
+        raise
+    return backup
+
+
+def restore_backup(target: Path, backup: Path | None) -> None:
+    try:
+        if backup is None:
+            target.unlink(missing_ok=True)
+        else:
+            os.replace(backup, target)
+    except OSError:
+        logging.getLogger("ai.storage").warning("file_restore_failed path=%s", target, exc_info=True)
 
 
 def remove_tree(path: Path) -> None:

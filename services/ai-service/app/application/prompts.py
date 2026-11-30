@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from pathlib import Path, PureWindowsPath
 from typing import Any
@@ -286,18 +287,19 @@ async def upload_file(
         payload = (await _code_table_text(name, content)).encode("utf-8")
         template.code_name, template.code_digest = name, code_digest(payload)
     target = storage.prompt_file(prompt_id, kind)
-    had_file = await anyio.Path(target).is_file()
     _touch(template, actor)
     await audit_template(session, "ai.prompt.file_uploaded", actor, template, {"kind": kind})
     await session.flush()
-    await anyio.to_thread.run_sync(storage.write_atomic, target, payload)
+    backup = await anyio.to_thread.run_sync(storage.replace_keeping_backup, target, payload)
     try:
         out = await to_out(session, template, access)
         await session.commit()
-    except Exception:
-        if not had_file:
-            await _cleanup_path(target)
+    except BaseException:
+        # 库里还是原来的文件名和摘要，盘上也换回原来的文件：不然旧名字下放着新内容，之后上线冻结的就是对不上的码表。
+        await asyncio.shield(anyio.to_thread.run_sync(storage.restore_backup, target, backup))
         raise
+    if backup is not None:
+        await _cleanup_path(backup)
     return out
 
 

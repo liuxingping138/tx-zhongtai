@@ -51,6 +51,8 @@ async def start(
 ) -> dict[str, Any]:
     """跑的是已保存的草稿；页面上有没保存的修改时先保存再试跑。"""
 
+    # 在锁模板行之前纠正心跳超时的任务（见 batch_runs.reconcile_stale）。
+    await batch_runs.reconcile_stale(session)
     template = await require_editable(session, access, prompt_id, lock=True)
     if not template.excel_name or not await anyio.Path(storage.prompt_file(template.id, "excel")).is_file():
         raise ApiError("先上传测试样本，再试跑", code=ErrorCode.VALIDATION_ERROR, http_status=422)
@@ -60,7 +62,6 @@ async def start(
     if not template.model_id:
         raise ApiError("先在模板上选好模型并保存，再试跑", code=ErrorCode.VALIDATION_ERROR, http_status=422)
     model = await resolve_model(session, template.model_id)
-    await batch_runs.reconcile_stale(session)
     running = await repo.active_for_prompt(session, template.id, sources=(RUN_SOURCE_SAMPLE,))
     if running is not None:
         raise ApiError(

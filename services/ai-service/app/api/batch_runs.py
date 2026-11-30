@@ -134,6 +134,8 @@ async def start_run(
     thinking: bool = Query(default=False),
     limit: int = Query(default=0, ge=0, le=100_000),
     version: RunVersion = Query(default="release", description="跑上线版本还是已保存的草稿"),
+    expected_release_no: int | None = Query(default=None, ge=1, description="确认时看到的上线版本号"),
+    expected_draft_version: int | None = Query(default=None, ge=1, description="确认时看到的草稿版本号"),
     session: AsyncSession = Depends(get_db_session, scope="function"),
     actor: Actor = Depends(require_ai_permission(RESOURCE, "run")),
     access: CategoryAccess = Depends(get_category_access),
@@ -141,7 +143,14 @@ async def start_run(
     """带文件的 multipart，其余参数在 query 里。0 条表示跑全部。"""
 
     content, filename = await read_named_upload(request, get_settings().upload_max_bytes, missing=_MISSING_FILE)
-    values = {"prompt_id": prompt_id, "thinking": thinking, "limit": limit, "version": version}
+    values = {
+        "prompt_id": prompt_id,
+        "thinking": thinking,
+        "limit": limit,
+        "version": version,
+        "expected_release_no": expected_release_no,
+        "expected_draft_version": expected_draft_version,
+    }
     return success_json(
         await batch_start.start_run(session, actor, access, values, upload=(filename, content)), status_code=201
     )
@@ -183,6 +192,8 @@ async def start_run_from_rows(
         "thinking": body.thinking,
         "limit": body.limit,
         "version": body.version,
+        "expected_release_no": body.expected_release_no,
+        "expected_draft_version": body.expected_draft_version,
     }
     data = {"file_name": body.file_name, "headers": body.headers, "rows": body.rows}
     return success_json(await batch_start.start_run_from_rows(session, actor, access, values, data), status_code=201)

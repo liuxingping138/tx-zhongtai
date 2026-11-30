@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,6 +19,10 @@ import httpx
 
 _CONNECT_TIMEOUT = 10.0
 _ERROR_BODY_LIMIT = 300
+# 非 2xx 时最多读这么多字节的响应体找错误说明：网关偶尔回一整页 HTML 甚至更大，整份读进内存没有意义。
+_ERROR_READ_LIMIT = 64 * 1024
+# 一条事件（一行）最长这么多字符。完成事件带着整段回答，正常远小于它；没有换行的异常响应不能一直攒在内存里。
+_LINE_LIMIT = 16 * 1024 * 1024
 _RATE_LIMITED = 429
 _SERVER_ERROR = 500
 _COMPLETED = ("response.completed", "response.done")
@@ -64,6 +68,28 @@ class LlmRequest:
     api_key: str
     body: dict[str, Any]
     read_timeout: float
+    # 一次提问从发出到答完最多多久（秒），由调用方套在整条流外面（见 row_asking.call_model_once）。
+    # 读超时是两段数据之间的间隔：服务端一直发心跳行时，只靠它一行可以永远答不完、任务停不下来。
+    total_timeout: float | None = None
+
+
+class _LineTooLongError(Exception):
+    pass
+
+
+async def _lines(response: httpx.Response) -> AsyncIterator[str]:
+    """按行切响应流，一行超过 _LINE_LIMIT 就放弃（httpx 的 aiter_lines 不限长度）。"""
+
+    buffer = ""
+    async for chunk in response.aiter_text():
+        buffer += chunk
+        while (index := buffer.find("\n")) >= 0:
+            line, buffer = buffer[:index], buffer[index + 1 :]
+            yield line.rstrip("\r")
+        if len(buffer) > _LINE_LIMIT:
+            raise _LineTooLongError
+    if buffer:
+        yield buffer.rstrip("\r")
 
 
 def _pick(source: Any, *keys: str) -> Any:
@@ -151,7 +177,8 @@ def _is_retryable_event(event: dict[str, Any]) -> bool:
 
 
 def _error_event(event: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {"error": f"模型未正常完成：{error_message(event)}"}
+    # 流里的失败事件都在 2xx 之后：请求已被接收。
+    out: dict[str, Any] = {"error": f"模型未正常完成：{error_message(event)}", "accepted": True}
     if _is_retryable_event(event):
         out["retryable"] = True
     return out
@@ -203,11 +230,12 @@ class _StreamState:
         return out
 
     def finish(self) -> list[dict[str, Any]]:
+        # accepted：请求已被接收（2xx），厂商多半已按读进去的提示词收费，调用方没拿到用量时要按字数估。
         if self.completed:
             return []
         if self.emitted_text:
-            return [{"error": "回答被提前截断，未收到完成事件，请稍后重试", "retryable": True}]
-        return [{"error": "模型未返回任何内容，请稍后重试", "retryable": True}]
+            return [{"error": "回答被提前截断，未收到完成事件，请稍后重试", "retryable": True, "accepted": True}]
+        return [{"error": "模型未返回任何内容，请稍后重试", "retryable": True, "accepted": True}]
 
 
 def parse_sse_line(line: str) -> dict[str, Any] | None:
@@ -224,7 +252,14 @@ def parse_sse_line(line: str) -> dict[str, Any] | None:
 
 
 async def _http_error(response: httpx.Response) -> str:
-    body = (await response.aread()).decode("utf-8", "replace")
+    chunks: list[bytes] = []
+    size = 0
+    async for chunk in response.aiter_bytes():
+        chunks.append(chunk)
+        size += len(chunk)
+        if size >= _ERROR_READ_LIMIT:
+            break
+    body = b"".join(chunks)[:_ERROR_READ_LIMIT].decode("utf-8", "replace")
     try:
         detail = error_message(json.loads(body))
     except json.JSONDecodeError:
@@ -234,7 +269,7 @@ async def _http_error(response: httpx.Response) -> str:
 
 async def stream_responses(
     request: LlmRequest, client: httpx.AsyncClient | None = None
-) -> AsyncIterator[dict[str, Any]]:
+) -> AsyncGenerator[dict[str, Any]]:
     """发起一次流式调用。网络异常、非 2xx 都转成 {"error": ...} 产出，不抛给调用方，批量里一条失败不拖垮整批。"""
 
     timeout = httpx.Timeout(request.read_timeout, connect=_CONNECT_TIMEOUT)
@@ -247,13 +282,15 @@ async def stream_responses(
         "Accept": "text/event-stream",
     }
     url = request.base_url.rstrip("/") + "/responses"
+    accepted = False
     try:
         async with http.stream("POST", url, json=request.body, headers=headers, timeout=timeout) as response:
             if response.status_code // 100 != 2:  # noqa: PLR2004  2xx 判断
                 retryable = response.status_code == _RATE_LIMITED or response.status_code >= _SERVER_ERROR
                 yield {"error": await _http_error(response), "retryable": retryable}
                 return
-            async for line in response.aiter_lines():
+            accepted = True
+            async for line in _lines(response):
                 event = parse_sse_line(line)
                 if event is None:
                     continue
@@ -261,10 +298,13 @@ async def stream_responses(
                     yield item
         for item in state.finish():
             yield item
+    except _LineTooLongError:
+        yield {"error": "模型接口返回的单条数据过大，已放弃这次回答", "accepted": True}
     except httpx.TimeoutException:
-        yield {"error": "模型接口响应超时，请稍后重试", "retryable": True}
+        yield {"error": "模型接口响应超时，请稍后重试", "retryable": True, "accepted": accepted}
     except httpx.HTTPError as exc:
-        yield {"error": f"无法连接模型接口（{type(exc).__name__}），请稍后重试", "retryable": True}
+        message = f"无法连接模型接口（{type(exc).__name__}），请稍后重试"
+        yield {"error": message, "retryable": True, "accepted": accepted}
     finally:
         if owned:
             await http.aclose()

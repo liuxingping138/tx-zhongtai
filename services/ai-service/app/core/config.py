@@ -45,6 +45,8 @@ class Settings(BaseServiceSettings):
     llm_base_url: str = ""
     # 单条流式回答的读超时：联网搜索单条要几十秒，深度思考更久。
     llm_read_timeout_seconds: float = 600.0
+    # 批量任务里一次提问从发出到答完的总时限：读超时只管两段数据的间隔，服务端一直发心跳行时一行可以永远答不完。
+    llm_total_timeout_seconds: float = 1200.0
 
     # 批量：同一个任务内的并发请求数，以及 worker 同时跑几个任务。并发过高会触发厂商限流。
     batch_concurrency: int = 20

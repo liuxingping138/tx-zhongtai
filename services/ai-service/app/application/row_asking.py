@@ -32,21 +32,34 @@ async def call_model_once(model: LlmModel, prompt: str, thinking: bool, client: 
     errors: list[dict[str, Any]] = []
     search_events = 0
     reasoning_chars = 0
-    async for event in stream_responses(llm_request(model, build_body(model, prompt, thinking=thinking)), client):
-        if "text" in event:
-            parts.append(event["text"])
-        elif "reasoning" in event:
-            reasoning_chars += len(str(event["reasoning"] or ""))
-        elif "usage" in event:
-            usage = event["usage"]
-        elif "error" in event:
-            errors.append(event)
-        elif event.get("tool_event", {}).get("stage") == "web_search_in_progress":
-            search_events += 1
+    request = llm_request(model, build_body(model, prompt, thinking=thinking))
+    try:
+        async with (
+            asyncio.timeout(request.total_timeout),
+            contextlib.aclosing(stream_responses(request, client)) as events,
+        ):
+            async for event in events:
+                if "text" in event:
+                    parts.append(event["text"])
+                elif "reasoning" in event:
+                    reasoning_chars += len(str(event["reasoning"] or ""))
+                elif "usage" in event:
+                    usage = event["usage"]
+                elif "error" in event:
+                    errors.append(event)
+                elif event.get("tool_event", {}).get("stage") == "web_search_in_progress":
+                    search_events += 1
+    except TimeoutError:
+        # 到了总时限还没答完：不当场重发、也不进下一轮（再等同样久、再付一次钱），记失败；停止也不会被这一行一直挡着。
+        minutes = int((request.total_timeout or 0) // 60)
+        message = f"模型接口 {minutes} 分钟还没答完，已放弃这次提问"
+        errors.append({"error": message, "retryable": False, "accepted": True})
     text = "".join(parts)
-    if errors and not usage and (text or reasoning_chars):
-        # 写出一部分后断了（截断、读超时）：厂商照收读进去的提示词和写出来的部分，没等到用量就按字数估，
-        # 和试发、对话中途断开同一口径（billing.CallTally.estimate）。原来记 0 再重发，账单和打标的费用上限都少算。
+    accepted = bool(errors and errors[-1].get("accepted"))
+    if errors and not usage and (text or reasoning_chars or accepted):
+        # 请求已被接收后断了（截断、读超时、总时限）：厂商照收读进去的提示词和写出来的部分，没等到用量就按字数估，
+        # 和试发、对话中途断开同一口径（billing.CallTally.estimate）。原来一个字没出时记 0 再重发，
+        # 每次都带着码表全文，账单和打标的费用上限都少算。
         usage = {
             "input_tokens": math.ceil(len(prompt) * TOKENS_PER_CHAR),
             "output_tokens": math.ceil((len(text) + reasoning_chars) * TOKENS_PER_CHAR),

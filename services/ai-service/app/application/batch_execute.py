@@ -27,6 +27,7 @@ from app.application.batch_output import (
     write_failed,
 )
 from app.application.row_asking import FORMAT_RETRIES, ask_row, needs_retry, round_retry
+from app.application.run_booking import final_write
 from app.application.run_costs import Ledger, Spend, book
 from app.application.run_heartbeat import beating
 from app.application.sheets import read_run_input
@@ -306,11 +307,7 @@ async def _finish(job: Job, status: str, message: str = "") -> None:
         "cancel_requested": False,
         "round_starts_at": None,
     }
-    # 钱已经花出去了：任务被纠正成「中断」、这次的进度写不上，流水照样记。
-    async with SessionLocal() as session:
-        written = await repo.update_if_running(session, job.run.id, values, also=(RUN_INTERRUPTED,))
-        await book(session, job.run.id, job.ledger.take())
-        await session.commit()
+    written = await final_write(job.run.id, job.ledger, values)
     if not written:
         # 被纠正成「中断」后又被人点了重跑：排队中的任务下次会沿用这次已跑好的行，不拿这次的结果盖掉排队状态。
         logger.warning("batch_run_finish_skipped run=%s status=%s", job.run.id, status)

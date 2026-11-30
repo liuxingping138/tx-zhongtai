@@ -73,6 +73,19 @@ def pending_rows(run: BatchRun) -> int:
     return max(run.total_count - run.done_count, 0) + run.failed_count
 
 
+# 定时任务的批次结束后这么久内不让删：政策服务可能还没取走结果，失败的批次下一批还要沿用其中答好的行
+# （政策服务只找最近 3 天的失败批次）。删了这批就只能整批重问、钱再花一遍。
+PIPELINE_KEEP = timedelta(days=3)
+
+
+def _deletable(run: BatchRun) -> bool:
+    if run.status in ACTIVE_STATUSES:
+        return False
+    if run.source != RUN_SOURCE_PIPELINE:
+        return True
+    return run.finished_at is not None and utcnow() - run.finished_at >= PIPELINE_KEEP
+
+
 _PIPELINE_NO_RETRY = "定时任务的批次由政策服务取结果，重跑没人消费、只会再花钱；要补跑的政策在基础标签里「重新打标」"
 
 
@@ -137,7 +150,7 @@ def to_dict(run: BatchRun, *, files: dict[str, bool] | None = None, has_input: b
         "error_message": run.error_message,
         "cancel_requested": run.cancel_requested,
         "can_stop": active,
-        "can_delete": not active,
+        "can_delete": _deletable(run),
         "files": files if files is not None else _files(run),
         "created_at": format_beijing(run.created_at),
         "created_by_name": run.created_by_name,
@@ -155,7 +168,11 @@ async def reconcile_stale(session: AsyncSession) -> None:
     """worker 被强杀时来不及收尾，运行中的记录会一直停在 running。按心跳超时纠正，哪个请求先到都能纠正。"""
 
     cutoff = utcnow() - timedelta(seconds=get_settings().batch_stale_seconds)
-    await repo.mark_stale_interrupted(session, cutoff=cutoff, message=STALE_MESSAGE)
+    if await repo.mark_stale_interrupted(session, cutoff=cutoff, message=STALE_MESSAGE):
+        # 纠正完马上提交，放掉这些任务行上的锁，之后再去锁任务、模板：不然这个请求拿着任务行等模板锁，
+        # 另一个请求（发起任务）拿着模板锁又要纠正同一行，两边互等，PostgreSQL 杀掉其中一个、用户看到 500。
+        # 所以也只能在请求开头、还没加任何锁的时候调用。
+        await session.commit()
 
 
 async def list_runs(
@@ -302,6 +319,12 @@ async def delete_run(session: AsyncSession, actor: Actor, access: CategoryAccess
     run = await require_editable(session, access, run_id, lock=True)
     if run.status in ACTIVE_STATUSES:
         raise ApiError("任务仍在运行，请先停止或等它结束再删除", code=ErrorCode.VALIDATION_ERROR, http_status=422)
+    if not _deletable(run):
+        raise ApiError(
+            "定时任务的批次结束 3 天后才能删除：政策服务可能还要取它的结果、沿用其中已答好的行",
+            code=ErrorCode.VALIDATION_ERROR,
+            http_status=422,
+        )
     repo.mark_deleted(run, utcnow())
     await enqueue_event(
         session, event_type="ai.batch_run.deleted", actor=actor, category=run.prompt_category, target_id=run_id

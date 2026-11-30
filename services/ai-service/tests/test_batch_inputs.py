@@ -91,6 +91,7 @@ async def test_preview_reports_release_and_model_without_creating_anything(monke
         "headers": ["名称", "备注"],
         "version": "release",
         "release_no": 3,
+        "draft_version": None,
         "model_name": "百度-DeepSeek-V3.2",
     }
     assert added == []
@@ -263,3 +264,32 @@ async def test_preview_and_start_run_from_db_rows(monkeypatch: pytest.MonkeyPatc
     assert len(added) == 1 and created["source"] == "manual" and created["total_count"] == 2
     headers, rows = read_sheet((storage.run_dir(created["id"]) / "source.xlsx").read_bytes())
     assert headers == ["名称", "一级行业"] and [row["名称"] for row in rows] == ["甲", "乙"]
+
+
+async def test_start_refuses_a_release_other_than_the_one_confirmed(monkeypatch: pytest.MonkeyPatch) -> None:
+    """确认框里是第 2 版，发起时管理员已上线第 3 版（可能换了模型、单价）：回 409，不悄悄跑另一版。"""
+
+    added = _online(monkeypatch, release())
+    values = {"prompt_id": PROMPT_ID, "expected_release_no": 2}
+    with pytest.raises(ApiError, match="不是同一版") as caught:
+        await batch_start.start_run(
+            FakeSession(), ACTOR, FULL_ACCESS, values, upload=("a.xlsx", xlsx([["名称"], ["甲"]]))
+        )  # type: ignore[arg-type]
+    assert caught.value.http_status == 409 and added == []
+
+
+async def test_start_refuses_a_draft_saved_while_the_file_was_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """检查文件、取码表期间同事保存了草稿（换了码表或模型也会换版本号）：加锁后看到的版本号不同就 409。"""
+
+    added = _online(monkeypatch, None)
+
+    async def get(*_: Any, lock: bool = False, **__: Any) -> Any:
+        return template(content="草稿：@【草稿列】", version=6 if lock else 5)
+
+    monkeypatch.setattr(prompt_repo, "get", get)
+    values = {"prompt_id": PROMPT_ID, "version": "draft", "expected_draft_version": 5}
+    with pytest.raises(ApiError, match="不是同一版") as caught:
+        await batch_start.start_run(
+            FakeSession(), ACTOR, FULL_ACCESS, values, upload=("a.xlsx", xlsx([["草稿列"], ["甲"]]))
+        )  # type: ignore[arg-type]
+    assert caught.value.http_status == 409 and added == []

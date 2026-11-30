@@ -91,7 +91,8 @@ async def get(session: AsyncSession, run_id: str, *, lock: bool = False, deleted
     if not deleted:
         statement = statement.where(LIVE)
     if lock:
-        statement = statement.with_for_update()
+        # 加锁读拿库里的最新值，不用会话里之前读到的旧对象（见 prompts.get）。
+        statement = statement.with_for_update().execution_options(populate_existing=True)
     return (await session.scalars(statement)).first()
 
 
