@@ -38,7 +38,7 @@ export function buildLibraryDonutOption(
     },
     series: [
       {
-        name: '三库资产构成',
+        name: '三库文件分布',
         type: 'pie',
         radius: ['60%', '84%'],
         center: ['50%', '50%'],
@@ -127,7 +127,7 @@ export function buildProduceTrendOption(
     series: [
       ...baseSeries,
       {
-        name: '标签治理 / 编辑',
+        name: '上传标签 / 编辑',
         type: 'line',
         smooth: 0.35,
         symbolSize: 6,
@@ -193,7 +193,7 @@ export function buildConsumeTrendOption(
         data: points.map(p => p.downloads),
       },
       {
-        name: '去重活跃人数',
+        name: '活跃人数',
         type: 'line',
         yAxisIndex: 1,
         smooth: 0.35,

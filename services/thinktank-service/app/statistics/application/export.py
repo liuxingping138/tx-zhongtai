@@ -50,9 +50,9 @@ def _build_workbook_bytes(data: dict[str, Any]) -> bytes:
     def_note = f"已定义 {assets['defined_files']} / 未定义 {assets['undefined_files']}"
     lib_rows = [
         [
-            f"子库 · {lib['label']}",
+            lib["label"],
             lib["files"],
-            f"占比 {lib['share_pct']}% · 存储 {lib['size_display']} · 打标率 {lib['defined_rate']}%",
+            f"占比 {lib['share_pct']}% · 占用空间 {lib['size_display']} · 标签完善率 {lib['defined_rate']}%",
         ]
         for lib in assets["libraries"]
     ]
@@ -61,10 +61,10 @@ def _build_workbook_bytes(data: dict[str, Any]) -> bytes:
         ["指标项", "数值", "补充说明"],
         [
             ["统计时间", data["as_of"], f"库范围：{_SCOPE_LABEL.get(data['library'], data['library'])}"],
-            ["统计窗口", f"{win['date_from'] or '全部历史'} 至 {win['date_to']}", f"聚合粒度：{data['granularity']}"],
-            ["累计资产总量", assets["total_files"], f"占用存储 {assets['total_size_display']}"],
+            ["统计窗口", f"{win['date_from'] or '全部历史'} 至 {win['date_to']}", f"统计周期：{data['granularity']}"],
+            ["累计文件总数", assets["total_files"], f"占用空间 {assets['total_size_display']}"],
             ["标签完善率", f"{assets['defined_rate']}%", def_note],
-            ["周期新增上传", beh["uploads"], f"标签治理/编辑 {beh['governance']} 次"],
+            ["周期新增上传", beh["uploads"], f"上传标签/编辑 {beh['governance']} 次"],
             ["周期在线预览", beh["previews"], f"原文件下载 {beh['downloads']} 次"],
             ["周期活跃人数", beh["active_users"], f"新增收藏 {beh['favorites_added']} 次"],
             ["", "", ""],
@@ -97,7 +97,17 @@ def _build_workbook_bytes(data: dict[str, Any]) -> bytes:
     ]
     _write_table(
         ws_trend,
-        ["周期", "资料库上传", "报告库上传", "方案库上传", "上传合计", "治理/编辑", "预览量", "下载量", "活跃人数"],
+        [
+            "周期",
+            "资料库上传",
+            "报告库上传",
+            "方案库上传",
+            "上传合计",
+            "上传标签/编辑",
+            "预览次数",
+            "下载次数",
+            "活跃人数",
+        ],
         trend_rows,
     )
 
@@ -127,15 +137,15 @@ def _build_workbook_bytes(data: dict[str, Any]) -> bytes:
 
     ws_people = wb.create_sheet("贡献排行")
     people_rows = [
-        ["上传贡献榜", idx, a["name"], a["uploads"], a["governance"], a["previews"], a["downloads"], a["active_days"]]
+        ["上传排行", idx, a["name"], a["uploads"], a["governance"], a["previews"], a["downloads"], a["active_days"]]
         for idx, a in enumerate(data["top_contributors"]["upload"], start=1)
     ] + [
-        ["高频使用榜", idx, a["name"], a["uploads"], a["governance"], a["previews"], a["downloads"], a["active_days"]]
+        ["查阅排行", idx, a["name"], a["uploads"], a["governance"], a["previews"], a["downloads"], a["active_days"]]
         for idx, a in enumerate(data["top_contributors"]["active"], start=1)
     ]
     _write_table(
         ws_people,
-        ["榜单", "排名", "姓名", "上传份数", "治理次数", "预览次数", "下载次数", "活跃天数"],
+        ["榜单", "排名", "姓名", "上传份数", "上传标签/编辑", "预览次数", "下载次数", "活跃天数"],
         people_rows,
     )
 

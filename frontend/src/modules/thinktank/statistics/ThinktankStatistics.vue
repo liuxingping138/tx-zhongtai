@@ -21,7 +21,7 @@ import ThinktankStructurePanel from './ThinktankStructurePanel.vue'
 import ThinktankTrendPanel from './ThinktankTrendPanel.vue'
 
 const LIBRARIES: { key: ThinktankStatsLibrary; label: string; dot?: string }[] = [
-  { key: 'all', label: '全部三库' },
+  { key: 'all', label: '全部' },
   { key: 'knowledge', label: '资料库', dot: 'knowledge' },
   { key: 'reports', label: '报告库', dot: 'reports' },
   { key: 'proposals', label: '方案库', dot: 'proposals' },
@@ -66,7 +66,10 @@ const windowLabel = computed(() => {
   return PRESETS.find(p => p.key === preset.value)?.prose ?? '本周期'
 })
 
-const scopeLabel = computed(() => LIBRARIES.find(l => l.key === library.value)?.label ?? '智库三库')
+const scopeLabel = computed(() => {
+  if (library.value === 'all') return '智库三库'
+  return LIBRARIES.find(l => l.key === library.value)?.label ?? '智库三库'
+})
 const topCategory = computed(() => data.value?.dimensions[0]?.items[0] ?? null)
 
 function buildQueryParams(): Record<string, string> {
@@ -239,7 +242,7 @@ onMounted(() => { void load() })
           :loading="exporting"
           @click="onExport"
         >
-          导出简报
+          导出报表
         </el-button>
       </div>
     </header>
@@ -272,18 +275,18 @@ onMounted(() => { void load() })
         </span>
         <div class="tt-insight__body">
           <template v-if="data.assets.total_files > 0">
-            {{ scopeLabel }}累计沉淀
-            <strong class="tt-hl tabular">{{ fmt(data.assets.total_files) }}</strong> 份资产（<strong class="tabular">{{ data.assets.total_size_display }}</strong>），标签完善率
+            {{ scopeLabel }}累计入库
+            <strong class="tt-hl tabular">{{ fmt(data.assets.total_files) }}</strong> 份文件（<strong class="tabular">{{ data.assets.total_size_display }}</strong>），标签完善率
             <strong class="tt-good tabular">{{ data.assets.defined_rate.toFixed(1) }}%</strong>；
-            {{ windowLabel }}新增入库 <strong class="tt-hl tabular">{{ fmt(data.behavior.uploads) }}</strong> 份，累计产生
-            <strong class="tt-hl tabular">{{ fmt(data.behavior.previews) }}</strong> 次预览与
-            <strong class="tt-hl tabular">{{ fmt(data.behavior.downloads) }}</strong> 次下载
+            {{ windowLabel }}新增上传 <strong class="tt-hl tabular">{{ fmt(data.behavior.uploads) }}</strong> 份，预览
+            <strong class="tt-hl tabular">{{ fmt(data.behavior.previews) }}</strong> 次、下载
+            <strong class="tt-hl tabular">{{ fmt(data.behavior.downloads) }}</strong> 次
             <template v-if="topCategory">
-              ，其中「<strong>{{ topCategory.name }}</strong>」体量居首（{{ fmt(topCategory.count) }} 份）
+              ，其中「<strong>{{ topCategory.name }}</strong>」最多（{{ fmt(topCategory.count) }} 份）
             </template>。
           </template>
           <template v-else>
-            当前 <strong class="tt-hl">{{ scopeLabel }}</strong> 尚未入库文件，完成首批上传与打标后将自动纳入全盘大盘统计。
+            当前 <strong class="tt-hl">{{ scopeLabel }}</strong> 暂无入库文件，上传并填写标签后会自动统计。
           </template>
         </div>
         <span class="tt-insight__meta tabular">

@@ -44,6 +44,12 @@ function openPreview() {
   void router.push({ name: routeName, params: { id: doc.id } })
 }
 
+const FIELD_LABELS = {
+  knowledge: { category: '文件类型', industry: '行业类型', dept: '部门归属' },
+  reports: { category: '报告类型', industry: '行业赛道标签', dept: '交付部门' },
+  proposals: { category: '方案类型', industry: '行业赛道标签', dept: '方案负责部门' },
+} as const
+
 const fmt = (n?: number) => (n ?? 0).toLocaleString('zh-CN')
 </script>
 
@@ -72,7 +78,7 @@ const fmt = (n?: number) => (n ?? 0).toLocaleString('zh-CN')
         </div>
 
         <dl class="tt-peek-meta">
-          <dt>所属子库</dt>
+          <dt>所属库</dt>
           <dd>
             <span
               class="tt-lib-chip"
@@ -81,11 +87,11 @@ const fmt = (n?: number) => (n ?? 0).toLocaleString('zh-CN')
               {{ (detail?.document ?? target)!.library_label }}
             </span>
           </dd>
-          <dt>核心分类</dt>
+          <dt>{{ FIELD_LABELS[(detail?.document ?? target)!.library].category }}</dt>
           <dd>{{ (detail?.document ?? target)!.category }}</dd>
-          <dt>行业赛道</dt>
+          <dt>{{ FIELD_LABELS[(detail?.document ?? target)!.library].industry }}</dt>
           <dd>{{ (detail?.document ?? target)!.industry || '—' }}</dd>
-          <dt>归属部门</dt>
+          <dt>{{ FIELD_LABELS[(detail?.document ?? target)!.library].dept }}</dt>
           <dd>{{ (detail?.document ?? target)!.dept || '—' }}</dd>
           <dt>上传人</dt>
           <dd>{{ (detail?.document ?? target)!.uploader || '—' }}</dd>
@@ -93,7 +99,7 @@ const fmt = (n?: number) => (n ?? 0).toLocaleString('zh-CN')
           <dd class="tabular">
             {{ (detail?.document ?? target)!.uploaded_at }}
           </dd>
-          <dt>文件体积</dt>
+          <dt>文件大小</dt>
           <dd class="tabular">
             {{ (detail?.document ?? target)!.file_size_display }}
             <span v-if="(detail?.document ?? target)!.file_suffix">
@@ -114,7 +120,7 @@ const fmt = (n?: number) => (n ?? 0).toLocaleString('zh-CN')
 
         <div v-if="detail">
           <h4 class="tt-panel__title">
-            近期查阅与操作动态
+            近期操作记录
           </h4>
           <div
             v-if="detail.recent_logs.length > 0"

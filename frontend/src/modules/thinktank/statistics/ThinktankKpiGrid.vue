@@ -58,7 +58,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
   >
     <article class="tt-kpi tt-kpi--hero">
       <div class="tt-kpi__head">
-        <span class="tt-kpi__label">累计资产总量</span>
+        <span class="tt-kpi__label">累计文件总数</span>
         <span class="tt-delta tt-delta--flat">{{ LIB_LABELS[library] }}</span>
       </div>
       <div class="tt-kpi__val-row">
@@ -83,19 +83,19 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
         />
       </div>
       <div class="tt-kpi__foot tabular">
-        <span>占用存储 <strong>{{ assets.total_size_display }}</strong></span>
-        <span>3 个子库</span>
+        <span>占用空间 <strong>{{ assets.total_size_display }}</strong></span>
+        <span>3 个库</span>
       </div>
     </article>
 
     <article class="tt-kpi">
       <div class="tt-kpi__head">
-        <span class="tt-kpi__label">标签治理完善率</span>
+        <span class="tt-kpi__label">标签完善率</span>
         <span
           class="tt-delta tabular"
           :class="assets.undefined_files > 0 ? 'tt-delta--down' : 'tt-delta--up'"
         >
-          {{ assets.undefined_files > 0 ? `待补 ${fmt(assets.undefined_files)} 份` : '全量达标' }}
+          {{ assets.undefined_files > 0 ? `未定义 ${fmt(assets.undefined_files)} 份` : '全部已定义' }}
         </span>
       </div>
       <div class="tt-kpi__val-row">
@@ -115,15 +115,15 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
           class="tt-kpi__link"
           @click="$emit('go-undefined')"
         >
-          去治理 →
+          去补标签 →
         </button>
-        <span v-else>治理健康</span>
+        <span v-else>全部已定义</span>
       </div>
     </article>
 
     <article class="tt-kpi">
       <div class="tt-kpi__head">
-        <span class="tt-kpi__label">{{ windowLabel }}新增入库</span>
+        <span class="tt-kpi__label">{{ windowLabel }}新增上传</span>
         <span
           class="tt-delta tabular"
           :class="`tt-delta--${uploadDelta.tone}`"
@@ -136,14 +136,14 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
         <span class="tt-kpi__unit">份</span>
       </div>
       <div class="tt-kpi__foot tabular">
-        <span>打标/编辑 {{ fmt(behavior.governance) }} 次</span>
+        <span>上传标签/编辑 {{ fmt(behavior.governance) }} 次</span>
         <span v-if="windowDays > 0">日均 {{ dailyAvgUploads }} 份</span>
       </div>
     </article>
 
     <article class="tt-kpi">
       <div class="tt-kpi__head">
-        <span class="tt-kpi__label">{{ windowLabel }}知识消费</span>
+        <span class="tt-kpi__label">{{ windowLabel }}预览与下载</span>
         <span
           class="tt-delta tabular"
           :class="`tt-delta--${previewDelta.tone}`"
@@ -157,7 +157,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
       </div>
       <div class="tt-kpi__foot tabular">
         <span>下载 <strong>{{ fmt(behavior.downloads) }}</strong> · 收藏 +{{ fmt(behavior.favorites_added) }}</span>
-        <span>转化 {{ dlRatio }}</span>
+        <span>下载率 {{ dlRatio }}</span>
       </div>
     </article>
 
@@ -177,7 +177,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
       </div>
       <div class="tt-kpi__foot tabular">
         <span>人均预览 {{ perUserViews }} 次</span>
-        <span>去重参与成员</span>
+        <span>参与上传或查阅</span>
       </div>
     </article>
   </section>

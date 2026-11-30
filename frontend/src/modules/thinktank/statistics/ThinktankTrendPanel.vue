@@ -49,10 +49,10 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
     <div class="tt-panel__head">
       <div>
         <h2 class="tt-panel__title">
-          知识生产与消费行为趋势
+          上传与使用趋势
         </h2>
         <p class="tt-panel__sub">
-          {{ GRAN_TEXT[granularity] }}聚合（{{ windowLabel }}）· 鼠标悬停查看各库拆解与治理/消费明细
+          {{ GRAN_TEXT[granularity] }}统计（{{ windowLabel }}）· 鼠标悬停查看明细
         </p>
       </div>
       <div class="tt-ctrl__group">
@@ -67,7 +67,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             :class="{ 'is-active': activeTab === 'produce' }"
             @click="activeTab = 'produce'"
           >
-            内容生产与治理
+            上传与打标
           </button>
           <button
             type="button"
@@ -75,7 +75,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             :class="{ 'is-active': activeTab === 'consume' }"
             @click="activeTab = 'consume'"
           >
-            知识使用与消费
+            预览与下载
           </button>
         </div>
         <div
@@ -89,7 +89,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             :class="{ 'is-active': chartStyle === 'bar' }"
             @click="chartStyle = 'bar'"
           >
-            柱线组合
+            柱线图
           </button>
           <button
             type="button"
@@ -97,7 +97,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             :class="{ 'is-active': chartStyle === 'line' }"
             @click="chartStyle = 'line'"
           >
-            平滑趋势
+            折线图
           </button>
         </div>
       </div>
@@ -108,15 +108,15 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
         <span class="tt-legend-item"><span class="tt-dot tt-dot--knowledge" />资料库上传</span>
         <span class="tt-legend-item"><span class="tt-dot tt-dot--reports" />报告库上传</span>
         <span class="tt-legend-item"><span class="tt-dot tt-dot--proposals" />方案库上传</span>
-        <span class="tt-legend-item"><span class="tt-dot tt-dot--gov" />标签治理 / 编辑</span>
+        <span class="tt-legend-item"><span class="tt-dot tt-dot--gov" />上传标签 / 编辑</span>
         <span class="tt-legend-total tabular">
-          区间上传 <strong>{{ fmt(totals.uploads) }}</strong> 份 · 治理 <strong>{{ fmt(totals.governance) }}</strong> 次
+          区间上传 <strong>{{ fmt(totals.uploads) }}</strong> 份 · 上传标签/编辑 <strong>{{ fmt(totals.governance) }}</strong> 次
         </span>
       </template>
       <template v-else>
         <span class="tt-legend-item"><span class="tt-dot tt-dot--knowledge" />在线预览</span>
         <span class="tt-legend-item"><span class="tt-dot tt-dot--reports" />原文件下载</span>
-        <span class="tt-legend-item"><span class="tt-dot tt-dot--active" />去重活跃人数（右轴）</span>
+        <span class="tt-legend-item"><span class="tt-dot tt-dot--active" />活跃人数（右轴）</span>
         <span class="tt-legend-total tabular">
           区间预览 <strong>{{ fmt(totals.previews) }}</strong> 次 · 下载 <strong>{{ fmt(totals.downloads) }}</strong> 次
         </span>
@@ -126,15 +126,15 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
     <BaseChart
       v-if="trend.length > 0"
       :option="option"
-      label="智库生产与消费行为趋势图"
+      label="智库上传与使用趋势图"
       height="268px"
     />
     <div
       v-else
       class="tt-empty"
     >
-      <strong>该时间范围内暂无行为记录</strong>
-      <p>尝试切换为「本季度」「今年以来」或「全部」查看更长时间跨度的上传、治理与查阅趋势。</p>
+      <strong>该时间范围内暂无操作记录</strong>
+      <p>可切换为「本季」「今年」或「全部」查看更长时间范围的上传与查阅趋势。</p>
     </div>
   </section>
 </template>

@@ -68,10 +68,10 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
       <div class="tt-panel__head">
         <div>
           <h2 class="tt-panel__title">
-            热门文档 TOP 10
+            热门文件 TOP 10
           </h2>
           <p class="tt-panel__sub">
-            点击任意文档行可速览详情与近期下载/预览动态
+            点击任意文件可查看详情与近期操作记录
           </p>
         </div>
         <div
@@ -167,16 +167,16 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
       <div class="tt-panel__head">
         <div>
           <h2 class="tt-panel__title">
-            人员与部门贡献 TOP 10
+            人员与部门排行 TOP 10
           </h2>
           <p class="tt-panel__sub">
-            呈现核心知识沉淀者、高频学习者与部门资产归属
+            统计上传最多、查阅最活跃的成员及各部门文件数
           </p>
         </div>
         <div
           class="tt-seg"
           role="tablist"
-          aria-label="贡献榜单类型"
+          aria-label="排行类型"
         >
           <button
             type="button"
@@ -184,7 +184,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             :class="{ 'is-active': userTab === 'upload' }"
             @click="userTab = 'upload'"
           >
-            上传贡献榜
+            上传排行
           </button>
           <button
             type="button"
@@ -192,7 +192,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             :class="{ 'is-active': userTab === 'active' }"
             @click="userTab = 'active'"
           >
-            高频使用榜
+            查阅排行
           </button>
           <button
             type="button"
@@ -200,7 +200,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             :class="{ 'is-active': userTab === 'dept' }"
             @click="userTab = 'dept'"
           >
-            部门沉淀榜
+            部门排行
           </button>
         </div>
       </div>
@@ -230,7 +230,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
               {{ dept.name }}
             </div>
             <div class="tt-rank-sub tabular">
-              <span>已定义 {{ fmt(dept.defined) }} 份 · 打标率 {{ dept.defined_rate.toFixed(1) }}%</span>
+              <span>已定义 {{ fmt(dept.defined) }} 份 · 标签完善率 {{ dept.defined_rate.toFixed(1) }}%</span>
             </div>
           </div>
           <div class="tt-bar-track">
@@ -270,7 +270,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
               {{ actor.name }}
             </div>
             <div class="tt-rank-sub tabular">
-              <span v-if="userTab === 'upload'">治理打标 {{ fmt(actor.governance) }} 次</span>
+              <span v-if="userTab === 'upload'">上传标签/编辑 {{ fmt(actor.governance) }} 次</span>
               <span v-else>下载 {{ fmt(actor.downloads) }} 次 · 活跃 {{ actor.active_days }} 天</span>
             </div>
           </div>

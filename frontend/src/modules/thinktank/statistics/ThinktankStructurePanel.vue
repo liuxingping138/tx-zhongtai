@@ -41,14 +41,14 @@ const activeDim = computed(() => props.dimensions.find(d => d.key === activeDimK
 const donutOption = computed(() => buildLibraryDonutOption(props.assets.libraries, props.library, palette.value))
 
 const centerLabel = computed(() => {
-  if (props.library === 'all') return '三库累计资产'
-  return `${props.assets.libraries.find(l => l.key === props.library)?.label ?? ''}资产`
+  if (props.library === 'all') return '累计文件总数'
+  return `${props.assets.libraries.find(l => l.key === props.library)?.label ?? ''}文件数`
 })
 
 const scopeTitle = computed(() => {
-  if (props.library === 'all') return '全库 · 核心分类分布'
+  if (props.library === 'all') return '全库 · 分类统计'
   const label = props.assets.libraries.find(l => l.key === props.library)?.label ?? ''
-  return `${label} · 核心分类分布`
+  return `${label} · 分类统计`
 })
 
 const maxItemCount = computed(() => {
@@ -83,17 +83,17 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
       <div class="tt-panel__head">
         <div>
           <h2 class="tt-panel__title">
-            三库资产构成
+            三库文件分布
           </h2>
           <p class="tt-panel__sub">
-            点击任意子库卡片可一键联动筛选整页指标
+            点击任意库可联动筛选整页数据
           </p>
         </div>
       </div>
       <div class="tt-donut-wrap">
         <BaseChart
           :option="donutOption"
-          label="资料库、报告库、方案库资产构成"
+          label="资料库、报告库、方案库文件分布"
           height="186px"
         />
         <div
@@ -127,8 +127,8 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             </span>
           </div>
           <div class="tt-lib-card__meta tabular">
-            <span>存储 {{ lib.size_display }}</span>
-            <span class="tt-lib-pill">打标率 {{ lib.files ? `${lib.defined_rate.toFixed(1)}%` : '—' }}</span>
+            <span>占用 {{ lib.size_display }}</span>
+            <span class="tt-lib-pill">标签完善 {{ lib.files ? `${lib.defined_rate.toFixed(1)}%` : '—' }}</span>
           </div>
         </button>
       </div>
@@ -144,7 +144,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             {{ scopeTitle }}
           </h2>
           <p class="tt-panel__sub">
-            {{ activeDim?.note || '点击任意分类条可下钻跳转对应库并自动带入该筛选条件' }}
+            {{ activeDim?.note || '点击任意条目可直接跳转到对应库并带入筛选条件' }}
           </p>
         </div>
         <div class="tt-dim-tabs">
@@ -166,19 +166,19 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
         class="tt-win-banner tabular"
       >
         <div class="tt-win-stat">
-          <span>累计方案数</span>
+          <span>方案总数</span>
           <strong>{{ fmt(proposalWin.total) }} 份</strong>
         </div>
         <div class="tt-win-stat">
-          <span>已中标方案</span>
+          <span>中标</span>
           <strong class="is-good">{{ fmt(proposalWin.won) }} 份</strong>
         </div>
         <div class="tt-win-stat">
-          <span>结项中标率</span>
+          <span>中标率</span>
           <strong class="is-primary">{{ proposalWin.win_rate.toFixed(1) }}%</strong>
         </div>
         <div class="tt-win-stat">
-          <span>累计中标金额</span>
+          <span>中标金额(万元)</span>
           <strong class="is-warn">{{ proposalWin.win_amount_wan.toLocaleString('zh-CN') }} 万</strong>
         </div>
       </div>
