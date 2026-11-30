@@ -53,6 +53,16 @@ class _Session:
         row.id = row.id or uuid.uuid4()
         self.added.append(row)
 
+    def begin_nested(self) -> Any:
+        class _Savepoint:
+            async def __aenter__(self) -> None:
+                return None
+
+            async def __aexit__(self, *_exc: Any) -> bool:
+                return False
+
+        return _Savepoint()
+
     async def delete(self, row: Any) -> None:
         self.deleted.append(row)
 
@@ -453,3 +463,17 @@ def test_internal_thinktank_dicts_endpoint(monkeypatch: pytest.MonkeyPatch) -> N
         assert set(ok.json()["data"]) == set(THINKTANK_DICT_BY_TYPE)
     finally:
         app.dependency_overrides.clear()
+
+
+async def test_concurrent_duplicate_name_is_409_not_500(monkeypatch: pytest.MonkeyPatch) -> None:
+    # 两人同时新增同名：先查重都没查到，后到的在 flush 时撞唯一约束，要按 409 退回
+    from sqlalchemy.exc import IntegrityError
+
+    monkeypatch.setattr(service.repo, "get_by_name", AsyncMock(return_value=None))
+    session = _Session()
+    session.flush = AsyncMock(
+        side_effect=IntegrityError("insert", {}, Exception("uq_codebook_thinktank_dicts_type_name"))
+    )
+    with pytest.raises(ApiError) as caught:
+        await service.create_dict(session, ACTOR, "file_types", {"name": "专项报告"})  # type: ignore[arg-type]
+    assert caught.value.http_status == 409

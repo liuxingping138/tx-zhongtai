@@ -11,6 +11,7 @@ from platform_common.columns import overlong_reasons, string_lengths
 from platform_common.errors import ApiError, ErrorCode, NotFoundError, VersionConflictError
 from platform_common.excel import build_workbook_async, encode_skipped_file_async, parse_sheet_async
 from platform_common.filters import Filters, FilterValue
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.audit_emit import enqueue_event
@@ -26,6 +27,21 @@ from app.repositories import options as options_repo
 from app.repositories import thinktank_dicts as repo
 
 THINKTANK_DICT_LENGTHS = string_lengths(ThinktankDict)
+
+
+def _duplicate(spec: ThinktankDictSpec) -> ApiError:
+    return ApiError(f"{spec.label}已存在", code=ErrorCode.DUPLICATE, http_status=409)
+
+
+async def _flush_or_duplicate(session: AsyncSession, spec: ThinktankDictSpec) -> None:
+    """先查重只挡得住先后到的请求：两人同时新增 / 改成同一个名称，后到的撞 (dict_type, name) 唯一约束。
+    在保存点里 flush，撞了只回滚这一步并按 409 退回，而不是让整个请求变成「服务器内部错误」。"""
+
+    try:
+        async with session.begin_nested():
+            await session.flush()
+    except IntegrityError as exc:
+        raise _duplicate(spec) from exc
 
 
 def _spec_for(dict_type: str) -> ThinktankDictSpec:
@@ -91,7 +107,7 @@ async def create_dict(session: AsyncSession, actor: Actor, dict_type: str, data:
     spec = _spec_for(dict_type)
     name = _validate_name(spec, data.get("name"))
     if await repo.get_by_name(session, dict_type, name):
-        raise ApiError(f"{spec.label}已存在", code=ErrorCode.DUPLICATE, http_status=409)
+        raise _duplicate(spec)
     raw_order = data.get("sort_order")
     sort_order = int(raw_order) if raw_order is not None else 0
     now = utcnow()
@@ -108,7 +124,7 @@ async def create_dict(session: AsyncSession, actor: Actor, dict_type: str, data:
         updated_by_name=actor.name,
     )
     session.add(row)
-    await session.flush()
+    await _flush_or_duplicate(session, spec)
     await enqueue_event(
         session,
         event_type=f"codebook.thinktank.{dict_type}.created",
@@ -135,7 +151,7 @@ async def update_dict(
         if name != row.name:
             existing = await repo.get_by_name(session, dict_type, name)
             if existing and existing.id != row.id:
-                raise ApiError(f"{spec.label}已存在", code=ErrorCode.DUPLICATE, http_status=409)
+                raise _duplicate(spec)
             changes["name"] = {"from": row.name, "to": name}
             row.name = name
 
@@ -152,6 +168,8 @@ async def update_dict(
     row.updated_at = utcnow()
     row.updated_by_id = actor.id
     row.updated_by_name = actor.name
+    if "name" in changes:
+        await _flush_or_duplicate(session, spec)
     await enqueue_event(
         session,
         event_type=f"codebook.thinktank.{dict_type}.updated",

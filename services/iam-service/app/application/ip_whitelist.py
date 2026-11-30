@@ -8,10 +8,11 @@ from datetime import datetime, timedelta
 from typing import Any
 
 from platform_common.clock import assume_beijing, format_beijing, utcnow
-from platform_common.errors import ApiError, ErrorCode, NotFoundError
+from platform_common.errors import ApiError, ErrorCode, NotFoundError, PermissionDeniedError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application import network_access
+from app.application.user_guard import assert_can_manage_target
 from app.core.config import Settings
 from app.domain.enums import UserStatus
 from app.domain.models import IpWhitelistEntry, User
@@ -82,6 +83,15 @@ async def _require_user(session: AsyncSession, user_id: uuid.UUID) -> User:
     return user
 
 
+async def _guard_target(session: AsyncSession, actor: User, target: User) -> None:
+    """白名单等于放开「只能在公司网络用」的限制：不是超级管理员的不能给自己开，也不能动超级管理员和权限比自己大的人，
+    口径同用户管理（assert_can_manage_target）。"""
+
+    if actor.id == target.id and not await user_repo.user_has_builtin_superadmin(session, actor.id):
+        raise PermissionDeniedError("不能给自己开通或修改访问白名单，请让另一位管理员操作")
+    await assert_can_manage_target(session, actor, target)
+
+
 def _clean(settings: Settings, data: WhitelistInput, now: datetime) -> WhitelistInput:
     try:
         ip_range = normalize_network(data.ip_range)
@@ -125,6 +135,7 @@ async def create_entry(
 ) -> dict[str, Any]:
     now = utcnow()
     user = await _require_user(session, data.user_id)
+    await _guard_target(session, actor, user)
     clean = _clean(settings, data, now)
     await _reject_duplicate(session, clean, user, now)
     entry = IpWhitelistEntry(
@@ -169,6 +180,9 @@ async def update_entry(
     entry = await _require_entry(session, entry_id)
     before_user = await _require_user(session, entry.user_id)
     user = await _require_user(session, data.user_id)
+    await _guard_target(session, actor, before_user)
+    if user.id != before_user.id:
+        await _guard_target(session, actor, user)
     clean = _clean(settings, data, now)
     await _reject_duplicate(session, clean, user, now, exclude_id=entry.id)
     before = _audit_fields(entry, before_user)
@@ -199,6 +213,8 @@ async def update_entry(
 async def delete_entry(session: AsyncSession, *, actor: User, entry_id: uuid.UUID) -> None:
     entry = await _require_entry(session, entry_id)
     user = await user_repo.get_user_by_id(session, entry.user_id)
+    if user is not None and user.status != UserStatus.DELETED:
+        await _guard_target(session, actor, user)
     fields = _audit_fields(entry, user) if user is not None else {"ip_range": entry.ip_range}
     await repo.remove(session, entry)
     await outbox_repo.enqueue(

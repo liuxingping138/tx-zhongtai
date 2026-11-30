@@ -68,7 +68,9 @@ async def test_list_user_directory_aggregates_roles_admin_and_sessions(monkeypat
 def test_internal_authenticate_and_directory_http(monkeypatch: pytest.MonkeyPatch) -> None:
     uid = uuid.uuid4()
     sid = uuid.uuid4()
-    fake_settings = SimpleNamespace(internal_caller_secrets={"audit-service": "test-secret"})
+    fake_settings = SimpleNamespace(
+        internal_caller_secrets={"audit-service": "test-secret", "policy-service": "policy-secret"}
+    )
 
     async def fake_session():
         yield AsyncMock()
@@ -105,5 +107,9 @@ def test_internal_authenticate_and_directory_http(monkeypatch: pytest.MonkeyPatc
         resp_dir = client.get("/internal/v1/users/directory", headers=headers)
         assert resp_dir.status_code == 200
         assert resp_dir.json()["data"]["items"][0]["username"] == "mali"
+
+        # 其他服务带着自己合法的内部密钥也拿不到全员名录
+        other = {"X-Internal-Service": "policy-service", "X-Internal-Token": "policy-secret"}
+        assert client.get("/internal/v1/users/directory", headers=other).status_code == 403
     finally:
         app.dependency_overrides.clear()

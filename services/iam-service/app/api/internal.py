@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from platform_common.errors import PermissionDeniedError
 from platform_common.internal_calls import verify_internal_caller
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -76,6 +77,9 @@ async def authenticate(
     )
 
 
+DIRECTORY_CALLERS = frozenset({"audit-service"})
+
+
 @router.get("/users/directory")
 @classified(SecurityClass.INTERNAL)
 async def users_directory(
@@ -83,7 +87,9 @@ async def users_directory(
     session: AsyncSession = Depends(get_db_session, scope="function"),
     settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
-    require_internal_caller(request, settings)
+    # 全员名录（角色、是否超管、最近登录）只给平台概览用，其他服务即使带着合法内部密钥也不给
+    if require_internal_caller(request, settings) not in DIRECTORY_CALLERS:
+        raise PermissionDeniedError("这个服务不能读取用户名录")
     return success_json({"items": await directory.list_user_directory(session)})
 
 

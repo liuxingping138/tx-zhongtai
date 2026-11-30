@@ -10,7 +10,7 @@ from typing import Any
 from unittest.mock import AsyncMock
 
 import pytest
-from platform_common.errors import ApiError, NetworkDeniedError
+from platform_common.errors import ApiError, NetworkDeniedError, PermissionDeniedError
 
 from app.application import ip_whitelist as service
 from app.application import network_access
@@ -161,6 +161,8 @@ def audit(monkeypatch: pytest.MonkeyPatch) -> AsyncMock:
     monkeypatch.setattr(service.outbox_repo, "enqueue", mock)
     monkeypatch.setattr(service.repo, "find_active_duplicate", AsyncMock(return_value=None))
     monkeypatch.setattr(service.user_repo, "get_user_by_id", AsyncMock(return_value=TARGET))
+    monkeypatch.setattr(service.user_repo, "user_has_builtin_superadmin", AsyncMock(return_value=False))
+    monkeypatch.setattr(service, "assert_can_manage_target", AsyncMock())
     return mock
 
 
@@ -208,3 +210,22 @@ async def test_missing_entry_is_404(monkeypatch: pytest.MonkeyPatch, audit: Asyn
     with pytest.raises(ApiError) as info:
         await service.delete_entry(_Session(), actor=ACTOR, entry_id=uuid.uuid4())  # type: ignore[arg-type]
     assert info.value.http_status == 404
+
+
+async def test_admin_cannot_whitelist_themselves(monkeypatch: pytest.MonkeyPatch, audit: AsyncMock) -> None:
+    # 白名单等于放开「只能在公司网络用」：不是超管的管理员不能给自己开
+    me = SimpleNamespace(id=ACTOR.id, username="admin2", display_name="管理员", status=UserStatus.ACTIVE)
+    monkeypatch.setattr(service.user_repo, "get_user_by_id", AsyncMock(return_value=me))
+    with pytest.raises(PermissionDeniedError):
+        await service.create_entry(_Session(), _settings(), actor=ACTOR, data=_input(user_id=ACTOR.id))  # type: ignore[arg-type]
+    audit.assert_not_awaited()
+
+
+async def test_whitelist_target_goes_through_user_management_guard(
+    monkeypatch: pytest.MonkeyPatch, audit: AsyncMock
+) -> None:
+    guard = AsyncMock(side_effect=PermissionDeniedError("不能管理受保护的超级管理员账号"))
+    monkeypatch.setattr(service, "assert_can_manage_target", guard)
+    with pytest.raises(PermissionDeniedError):
+        await service.create_entry(_Session(), _settings(), actor=ACTOR, data=_input())  # type: ignore[arg-type]
+    assert guard.await_args is not None and guard.await_args.args[2] is TARGET

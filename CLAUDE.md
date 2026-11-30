@@ -175,6 +175,8 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
   LibreOffice、Ghostscript 让镜像变大，转码、压缩时占内存，默认 `THINKTANK_MEM_LIMIT` 是 1536m
 - 预览、下载、编辑等写知识库自己的操作记录（`/{id}/logs`），同时经 Outbox 上报审计（投递循环在服务 lifespan 里，没有单独 worker）。
   省份候选值经 codebook `/internal/v1/provinces` 取，取不到用内置列表（密钥 `CODEBOOK_THINKTANK_CALLER_SECRET`，compose 传给两边）
+- 智库统计（`app/statistics/`，资源 `thinktank.statistics`）：总数、分布、趋势这类聚合数字照全库算；落到具体文档的（热门文档榜、单文档动态速览、导出的「热门文档」页）按这个人在三个子库上的档位和资料库二维范围过滤（`statistics.document_visibility`），看不到的跳过、按名次往下补满。
+  资料库的文件类型、行业类型同时是数据权限范围，只认 `scopes.py` 里有范围资源对应的值：码表里新加、还没配范围的写不进资料库（校验提示要先配范围），产品类别、市场类别等不受此限
 - **只能在公司网络用（用户要求）**：规则在 IAM（见「系统管理」一节的访问白名单），智库这边只是 `require_thinktank_permission` 开了 `send_client_ip`，
   每次鉴权（含 PDF 每一段 Range、范围档位查询）把来源 IP 带给 IAM，不通过回 403 `NETWORK_DENIED`。新加智库路由照常挂 `require_thinktank_permission` 就自动受限
 - 历史资料、操作记录和收藏用 `python -m app.cli.seed_knowledge`（`make seed-knowledge`）从 `services/thinktank-service/data` 导入
@@ -293,7 +295,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 IAM 在权限通过后由 `application/network_access.py` 核对：在 `IAM_OFFICE_NETWORKS`（公司出口 1.119.196.74）里直接放行；否则查 `iam_ip_whitelist` 里**这个人**没到期的（单个 IP 或不宽于 /24 的网段，每次现查、不缓存），
 都不中回 403 `NETWORK_DENIED`（`platform_common.errors.NetworkDeniedError`，故意不继承 `PermissionDeniedError`，免得范围查询把它吞成空结果），提示里带当前 IP；没带 IP 按拒绝。
 前端 `api/networkDenied.ts` + `main.ts` 的 403 回调跳 `/network-denied` 说明页。管理员在「系统管理 → 访问白名单」`/system/ip-whitelist`（资源 `system.ip_whitelist`：查看档看，完整档开通、修改 / 续期、删除，写操作进审计）
-选人、填 IP、定有效期（常用时长、自定义 N 小时 / 天或指定到期时间；最短 10 分钟、最长 `IAM_WHITELIST_MAX_DAYS`），这一页本身不受网络限制。删除的账号鉴权直接不通过、列表也不显示他的白名单，行留着不删（和操作日志对得上）。P6 关掉（`IAM_NETWORK_GUARD_ENABLED=false`）。
+选人、填 IP、定有效期（常用时长、自定义 N 小时 / 天或指定到期时间；最短 10 分钟、最长 `IAM_WHITELIST_MAX_DAYS`），这一页本身不受网络限制。开通、修改、删除按用户管理的口径（`assert_can_manage_target`）：不是超级管理员的不能给自己开，也动不了超级管理员和权限比自己大的人。删除的账号鉴权直接不通过、列表也不显示他的白名单，行留着不删（和操作日志对得上）。P6 关掉（`IAM_NETWORK_GUARD_ENABLED=false`）。
 
 删除用户是逻辑删除：`status` 置 `UserStatus.DELETED`，同时吊销会话、清空角色，行保留以便操作日志对得上人。
 新写的用户查询（登录、列表、按名查找、改人前的存在性检查）都要排除 `DELETED`，
@@ -317,7 +319,7 @@ policy / codebook / ai / thinktank 走公共 Outbox（投递循环在各服务 l
 审计库（库、public schema、全部表）归超级用户所有，`audit_events` 对应用账号只有 SELECT/INSERT：属主是应用账号时
 「收回删改权」防不住被攻破的应用账号（属主能把权限授回给自己、直接删表删库）。所以审计迁移用超级用户跑（生产环境超级用户口令为空或还是示例值时 `migrate_audit` 拒绝执行），
 跑完由 `deploy/compose/scripts/secure-audit-db.sh` 收紧权限，两步都在 `make migrate-audit`（服务器上 `make SERVER=1 migrate-audit`）里，
-新表靠默认权限给应用账号增删改查。到期清理（`AUDIT_RETENTION_DAYS`，180 天）是审计服务自己的定时任务 `audit_cleanup`（每天 04:30），
+新表靠默认权限给应用账号增删改查。到期清理（`AUDIT_RETENTION_DAYS`，180 天）是审计服务自己的定时任务 `audit_cleanup`（每天 04:30，同一保留期一并删平台概览的页面访问记录 `audit_user_page_visits`），
 在单独的 `audit-worker` 容器里用清理账号分批删：清理账号的连接串只给它，对外提供接口的 audit-service 拿不到。
 新的审计写入逻辑不能依赖 UPDATE/DELETE。操作日志的「类型」存在 `audit_events.business_line`（policy / customer / tender），入库时由审计服务按模块编码和 `changes.category` 算好（`app/domain/business_lines.py`），列表可按它和「业务模块」（`module_root`，模块编码第一段）筛；2026-11-11 前的 AI 事件用一次性脚本 `deploy/compose/scripts/backfill-audit-business-line.sh`（超级用户）按目标ID 从 ai 库补过，只补分类标签、不动事件内容。已投递的出站记录各服务自己每小时清一次，保留 30 天（`audit_emit.OUTBOX_RETENTION`、IAM 的 `outbox_delivery.OUTBOX_RETENTION`）。
 
