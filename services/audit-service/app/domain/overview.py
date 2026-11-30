@@ -105,20 +105,28 @@ class OverviewWindow:
     prev_start_utc: datetime
     prev_end_utc: datetime
     bucket_labels: tuple[str, ...]
+    # 日桶的写法：窗口跨年时带上年份，否则 366 天的窗口里两个「11-30」会并成一个桶
+    day_format: str = "%m-%d"
 
 
 def _bj_start_utc(day: date) -> datetime:
     return datetime(day.year, day.month, day.day, 0, 0, 0, tzinfo=BEIJING_TZ).astimezone(UTC)
 
 
+def _day_format(start_day: date, end_day: date) -> str:
+    return "%m-%d" if start_day.year == end_day.year else "%Y-%m-%d"
+
+
 def _build_buckets(start_day: date, end_day: date, granularity: GranularityKey, now_bj: datetime) -> tuple[str, ...]:
     if granularity == "hour":
-        max_hour = max(now_bj.hour, 8)
+        # 只有今天才截到当前小时（至少画到 8 点）；查过去的某一天要 24 个小时都在，否则晚上的访问被丢掉
+        max_hour = max(now_bj.hour, 8) if start_day == now_bj.date() else 23
         return tuple(f"{h:02d}时" for h in range(0, max_hour + 1))
+    fmt = _day_format(start_day, end_day)
     days: list[str] = []
     cur = start_day
     while cur <= end_day:
-        days.append(cur.strftime("%m-%d"))
+        days.append(cur.strftime(fmt))
         cur += timedelta(days=1)
     return tuple(days)
 
@@ -167,12 +175,13 @@ def resolve_overview_window(
         prev_start_utc=prev_start_utc,
         prev_end_utc=prev_end_utc,
         bucket_labels=_build_buckets(start_day, end_day, granularity, now_bj),
+        day_format=_day_format(start_day, end_day),
     )
 
 
-def bucket_label_for_utc(ts_utc: datetime, granularity: GranularityKey) -> str:
+def bucket_label_for_utc(ts_utc: datetime, granularity: GranularityKey, day_format: str = "%m-%d") -> str:
     bj = ts_utc.astimezone(BEIJING_TZ)
-    return f"{bj.hour:02d}时" if granularity == "hour" else bj.strftime("%m-%d")
+    return f"{bj.hour:02d}时" if granularity == "hour" else bj.strftime(day_format)
 
 
 def normalize_module_key(raw: str | None, page_path: str | None = None) -> str:

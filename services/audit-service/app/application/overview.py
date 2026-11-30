@@ -37,6 +37,8 @@ from app.domain.overview import (
 from app.repositories import visits as visits_repo
 
 IGNORED_PATH_PREFIXES = ("/login", "/service-unavailable", "/change-password", "/forbidden", "/no-modules")
+# 不属于任何一级模块、又不是这几个公共页面的路径不记：路径是前端报的，不收的话可以任意造页面刷 PV。
+OTHER_MODULE_PATHS = frozenset({"/profile"})
 
 __all__ = [
     "OverviewQuery",
@@ -67,19 +69,26 @@ async def record_page_visit(
     clean_path = (payload.page_path or "/").strip()[:255]
     if clean_path.startswith(IGNORED_PATH_PREFIXES):
         return {"recorded": False}
+    module_key = normalize_module_key(None, clean_path)
+    if module_key == "other" and clean_path not in OTHER_MODULE_PATHS:
+        return {"recorded": False}
     record = VisitRecordInput(
         visit_key=payload.visit_key.strip()[:64],
         user_id=actor.user_id,
         username=actor.username,
         display_name=actor.display_name,
         session_id=actor.session_id,
-        module_key=normalize_module_key(payload.module_key, clean_path),
+        # 模块按路径第一段算，不信前端另报的 module_key：两者不一致时会把访问记到别的模块
+        module_key=module_key,
         page_path=clean_path,
         page_title=(payload.page_title or clean_path).strip()[:128],
         duration_seconds=max(0, min(int(payload.duration_seconds), MAX_VISIT_DURATION_SECONDS)),
         now_utc=ensure_utc(now_utc or utcnow()),
     )
     row = await visits_repo.upsert_page_visit(session, record)
+    if row is None:
+        await session.rollback()
+        return {"recorded": False}
     await session.commit()
     return {"recorded": True, "visit_key": row.visit_key, "duration_seconds": row.duration_seconds}
 
@@ -97,13 +106,13 @@ def _build_trend(window: OverviewWindow, visits: list[UserPageVisit], events: li
     act_map: dict[str, int] = dict.fromkeys(window.bucket_labels, 0)
 
     for v in visits:
-        lbl = bucket_label_for_utc(ensure_utc(v.entered_at), window.granularity)
+        lbl = bucket_label_for_utc(ensure_utc(v.entered_at), window.granularity, window.day_format)
         if lbl in pv_map:
             uv_sets[lbl].add(v.user_id)
             pv_map[lbl] += 1
             dur_map[lbl] += v.duration_seconds
     for ev in events:
-        lbl = bucket_label_for_utc(ensure_utc(ev.occurred_at), window.granularity)
+        lbl = bucket_label_for_utc(ensure_utc(ev.occurred_at), window.granularity, window.day_format)
         if lbl in act_map and ev.actor_id:
             uv_sets[lbl].add(ev.actor_id)
             act_map[lbl] += 1
@@ -199,24 +208,19 @@ async def build_overview_dashboard(
         ),
         allowed_user_ids=allowed_ids,
     )
-    prev_visits = _filter_visits(
-        await visits_repo.list_visits_in_range(
-            session, start_utc=window.prev_start_utc, end_utc=window.prev_end_utc, module_key=mod_filter
-        ),
-        allowed_user_ids=allowed_ids,
-    )
     events = filter_events(
-        await visits_repo.list_business_events_in_range(session, start_utc=window.start_utc, end_utc=window.end_utc),
-        allowed_user_ids=allowed_ids,
-        module_key=mod_filter,
-    )
-    prev_events = filter_events(
         await visits_repo.list_business_events_in_range(
-            session, start_utc=window.prev_start_utc, end_utc=window.prev_end_utc
+            session, start_utc=window.start_utc, end_utc=window.end_utc, module_key=mod_filter
         ),
         allowed_user_ids=allowed_ids,
         module_key=mod_filter,
     )
+    # 上一期只用于环比，按人在库里汇总即可，不读明细。
+    prev = (
+        await visits_repo.period_totals(
+            session, start_utc=window.prev_start_utc, end_utc=window.prev_end_utc, module_key=mod_filter
+        )
+    ).restricted(allowed_ids)
     recent_online = await visits_repo.list_recent_online_visits(
         session, since_utc=now - timedelta(seconds=ONLINE_WINDOW_SECONDS), module_key=mod_filter
     )
@@ -224,9 +228,9 @@ async def build_overview_dashboard(
     latest_visit_map = await visits_repo.list_latest_visit_time_by_user(session)
 
     uv_set = {v.user_id for v in visits} | {ev.actor_id for ev in events if ev.actor_id}
-    prev_uv_set = {v.user_id for v in prev_visits} | {ev.actor_id for ev in prev_events if ev.actor_id}
+    prev_uv_set = prev.users
     total_dur = sum(v.duration_seconds for v in visits)
-    prev_dur = sum(v.duration_seconds for v in prev_visits)
+    prev_dur = prev.duration_seconds
     total_accounts = len(users)
     active_sessions = sum(u.active_sessions for u in users if u.id in online_map)
 
@@ -246,12 +250,12 @@ async def build_overview_dashboard(
             "active_rate": round((len(uv_set) / total_accounts) * 100.0, 1) if total_accounts else 0.0,
             "uv_delta": len(uv_set) - len(prev_uv_set),
             "pv": len(visits),
-            "pv_delta_pct": compute_delta_pct(len(visits), len(prev_visits)),
+            "pv_delta_pct": compute_delta_pct(len(visits), prev.pv),
             "duration_seconds": total_dur,
             "avg_daily_duration_seconds": round(total_dur / max(1, len(uv_set)) / max(1, window.days)) if uv_set else 0,
             "duration_delta_pct": compute_delta_pct(total_dur, prev_dur),
             "action_count": len(events),
-            "action_delta_pct": compute_delta_pct(len(events), len(prev_events)),
+            "action_delta_pct": compute_delta_pct(len(events), prev.actions),
         },
         "trend": _build_trend(window, visits, events),
         "modules": _build_modules(visits, events, module_filter=mod_filter),

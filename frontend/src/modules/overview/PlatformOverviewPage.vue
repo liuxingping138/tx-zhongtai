@@ -117,34 +117,40 @@ function onFilterChange(): void {
   void load()
 }
 
+// 抽屉里的在线列表、员工足迹共用一个序号：先点 A 再点 B，A 后回来的结果不能盖掉 B。
+let drawerSeq = 0
+
 async function openOnlineDrawer(): Promise<void> {
+  const seq = ++drawerSeq
   drawerMode.value = 'online'
   drawerVisible.value = true
   drawerLoading.value = true
   try {
     const resp = await getOnlineUsers({ module_key: moduleKey.value, hide_admin: hideAdmin.value })
-    onlineUsers.value = resp.items
+    if (seq === drawerSeq) onlineUsers.value = resp.items
   } catch (cause) {
-    ElMessage.error(errorMessage(cause, '加载实时在线列表失败'))
+    if (seq === drawerSeq) ElMessage.error(errorMessage(cause, '加载实时在线列表失败'))
   } finally {
-    drawerLoading.value = false
+    if (seq === drawerSeq) drawerLoading.value = false
   }
 }
 
 async function openUserDrawer(userId: string): Promise<void> {
+  const seq = ++drawerSeq
   drawerMode.value = 'user'
   drawerVisible.value = true
   drawerLoading.value = true
   footprint.value = null
   try {
-    footprint.value = await getEmployeeFootprint(userId, {
+    const resp = await getEmployeeFootprint(userId, {
       preset: preset.value,
       module_key: moduleKey.value,
     })
+    if (seq === drawerSeq) footprint.value = resp
   } catch (cause) {
-    ElMessage.error(errorMessage(cause, '加载员工足迹失败'))
+    if (seq === drawerSeq) ElMessage.error(errorMessage(cause, '加载员工足迹失败'))
   } finally {
-    drawerLoading.value = false
+    if (seq === drawerSeq) drawerLoading.value = false
   }
 }
 

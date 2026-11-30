@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from typing import Literal
 from urllib.parse import quote
@@ -147,7 +148,8 @@ async def export_platform_overview(
         hide_admin=hide_admin,
     )
     dashboard = await overview_app.build_overview_dashboard(session, directory, query)
-    content, filename = overview_export.export_overview_xlsx(dashboard)
+    # openpyxl 是同步 CPU 计算，放线程池：本服务只有一个 worker，直接跑会卡住操作日志等所有接口
+    content, filename = await asyncio.to_thread(overview_export.export_overview_xlsx, dashboard)
     encoded = quote(filename)
     return Response(
         content=content,

@@ -60,13 +60,19 @@ class TestCleanup:
         delete = AsyncMock(return_value=17)
         record = AsyncMock()
         monkeypatch.setattr(cleanup, "delete_expired", delete)
+        monkeypatch.setattr(cleanup, "delete_expired_visits", AsyncMock(return_value=5))
         monkeypatch.setattr(cleanup, "record_cleanup", record)
 
         await cleanup.main()
 
         delete.assert_awaited_once_with(cleanup_session, retention_days=365)
         assert record.await_args.args[0] is app_session
-        assert record.await_args.kwargs == {"deleted": 17, "retention_days": 365, "max_bytes": 65536}
+        assert record.await_args.kwargs == {
+            "deleted": 17,
+            "deleted_visits": 5,
+            "retention_days": 365,
+            "max_bytes": 65536,
+        }
         engine.dispose.assert_awaited_once()
 
     async def test_the_cleanup_engine_is_released_even_when_deletion_fails(

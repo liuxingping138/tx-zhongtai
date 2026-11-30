@@ -47,6 +47,15 @@ REVOKE UPDATE, DELETE, TRUNCATE, REFERENCES, TRIGGER ON TABLE audit_events FROM 
 GRANT SELECT, INSERT ON TABLE audit_events TO "${AUDIT_DB_USER}";
 REVOKE ALL ON TABLE audit_events FROM "${AUDIT_CLEANUP_DB_USER}";
 GRANT SELECT, DELETE ON TABLE audit_events TO "${AUDIT_CLEANUP_DB_USER}";
+
+-- 页面访问记录与审计事件同一保留期，由清理账号按期删除（audit_cleanup 任务）。表由迁移建，没建时跳过。
+DO \$\$
+BEGIN
+  IF to_regclass('public.audit_user_page_visits') IS NOT NULL THEN
+    EXECUTE format('GRANT SELECT, DELETE ON TABLE audit_user_page_visits TO %I', '${AUDIT_CLEANUP_DB_USER}');
+  END IF;
+END
+\$\$;
 SQL
 
 echo "audit_db_secured db=${AUDIT_DB_NAME} owner=${POSTGRES_USER}"

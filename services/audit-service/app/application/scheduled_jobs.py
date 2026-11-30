@@ -14,7 +14,7 @@ from platform_common.clock import utcnow
 from platform_common.scheduler import Job, Scheduler, UserFacingError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
-from app.application.cleanup import delete_expired, record_cleanup
+from app.application.cleanup import delete_expired, delete_expired_visits, record_cleanup
 from app.application.ingest import build_event
 from app.application.schemas import IngestRequest
 from app.core.config import get_settings
@@ -39,13 +39,18 @@ async def run_cleanup(_batch: uuid.UUID) -> dict[str, Any]:
     try:
         async with async_sessionmaker(engine, expire_on_commit=False)() as cleanup_session:
             deleted = await delete_expired(cleanup_session, retention_days=settings.retention_days)
+            deleted_visits = await delete_expired_visits(cleanup_session, retention_days=settings.retention_days)
     finally:
         await engine.dispose()
     async with SessionLocal() as session:
         await record_cleanup(
-            session, deleted=deleted, retention_days=settings.retention_days, max_bytes=settings.max_event_bytes
+            session,
+            deleted=deleted,
+            deleted_visits=deleted_visits,
+            retention_days=settings.retention_days,
+            max_bytes=settings.max_event_bytes,
         )
-    return {"deleted": deleted, "retention_days": settings.retention_days}
+    return {"deleted": deleted, "deleted_visits": deleted_visits, "retention_days": settings.retention_days}
 
 
 async def record_schedule_change(

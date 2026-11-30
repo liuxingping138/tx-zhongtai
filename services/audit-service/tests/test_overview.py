@@ -240,19 +240,21 @@ async def test_visits_repository_upsert_and_queries() -> None:
     sess_update.execute = AsyncMock(return_value=_FakeResult(scalar_one=created))
     rec2 = VisitRecordInput(**(rec.__dict__ | {"duration_seconds": 360, "now_utc": now + timedelta(minutes=1)}))
     updated = await visits_repo.upsert_page_visit(sess_update, rec2)
-    assert updated.duration_seconds == 360
+    # 隔了 60 秒只能涨 60 秒（+5 秒余量）：前端报 360 被按真实流逝时间封顶
+    assert updated is not None and updated.duration_seconds == 120 + 60 + visits_repo.DURATION_SLACK_SECONDS
 
-    # 3. 异用户不覆盖
+    # 3. 异用户不覆盖，也不透出对方的记录
     rec_other = VisitRecordInput(**(rec.__dict__ | {"user_id": "u-other", "duration_seconds": 999}))
     untouched = await visits_repo.upsert_page_visit(sess_update, rec_other)
-    assert untouched.duration_seconds == 360
+    assert untouched is None
+    assert created.duration_seconds == 185
 
     # 4. 并发插入触发 IntegrityError 后回退更新
     sess_race = AsyncMock()
     sess_race.execute = AsyncMock(side_effect=[_FakeResult(scalar_one=None), _FakeResult(scalar_one=created)])
     sess_race.flush = AsyncMock(side_effect=[IntegrityError("stmt", {}, Exception("dup")), None])
     raced = await visits_repo.upsert_page_visit(sess_race, rec2)
-    assert raced.duration_seconds == 360
+    assert raced is not None and 185 <= raced.duration_seconds < 360
 
     # 5. 查询方法覆盖
     sess_q = AsyncMock()
@@ -371,7 +373,12 @@ async def test_overview_application_dashboard_online_footprint_and_export(monkey
         ]
 
     async def fake_events(
-        _s: Any, *, start_utc: datetime, end_utc: datetime, user_id: str | None = None
+        _s: Any,
+        *,
+        start_utc: datetime,
+        end_utc: datetime,
+        user_id: str | None = None,
+        module_key: str | None = None,
     ) -> list[AuditEvent]:
         return [
             e for e in (ev1, ev2) if start_utc <= e.occurred_at < end_utc and (not user_id or e.actor_id == user_id)
@@ -379,6 +386,11 @@ async def test_overview_application_dashboard_online_footprint_and_export(monkey
 
     monkeypatch.setattr(visits_repo, "list_visits_in_range", fake_visits)
     monkeypatch.setattr(visits_repo, "list_business_events_in_range", fake_events)
+    monkeypatch.setattr(
+        visits_repo,
+        "period_totals",
+        AsyncMock(return_value=visits_repo.PeriodTotals({"u-biz-1": 3}, {"u-biz-1": 240}, {})),
+    )
     monkeypatch.setattr(visits_repo, "list_recent_online_visits", AsyncMock(return_value=[v_biz, v_admin]))
     monkeypatch.setattr(
         visits_repo, "list_latest_visit_time_by_user", AsyncMock(return_value={"u-biz-1": v_biz.last_active_at})
@@ -394,6 +406,9 @@ async def test_overview_application_dashboard_online_footprint_and_export(monkey
     assert dash["kpis"]["pv"] == 1
     assert dash["kpis"]["duration_seconds"] == 480
     assert dash["kpis"]["action_count"] == 2
+    # 上一期按人汇总：3 次访问、240 秒 → 本期 1 次、480 秒
+    assert dash["kpis"]["pv_delta_pct"] == round((1 - 3) / 3 * 100, 1)
+    assert dash["kpis"]["duration_delta_pct"] == 100.0
     assert dash["employees"][0]["display_name"] == "马丽"
     assert dash["employees"][0]["online"] is True
     assert dash["employees"][0]["top_places"][0]["page_title"] == "资料库"
@@ -505,3 +520,54 @@ def test_overview_http_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
         assert "spreadsheetml" in r_exp.headers["content-type"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_single_past_day_keeps_all_24_hours_and_cross_year_days_do_not_collide() -> None:
+    now = datetime(2026, 11, 30, 1, 0, tzinfo=UTC)  # 北京 09:00
+    past = resolve_overview_window(date_from=date(2026, 11, 20), date_to=date(2026, 11, 20), now_utc=now)
+    assert past.granularity == "hour" and len(past.bucket_labels) == 24
+    today = resolve_overview_window(preset="today", now_utc=now)
+    assert today.bucket_labels[-1] == "09时"
+
+    long = resolve_overview_window(date_from=date(2025, 11, 30), date_to=date(2026, 11, 30), now_utc=now)
+    assert len(long.bucket_labels) == len(set(long.bucket_labels)) == 366
+    assert long.bucket_labels[0] == "2025-11-30"
+    assert bucket_label_for_utc(now, "day", long.day_format) == "2026-11-30"
+
+
+@pytest.mark.asyncio
+async def test_page_visit_rejects_unknown_paths_and_foreign_visit_keys(monkeypatch: pytest.MonkeyPatch) -> None:
+    actor = AuthenticatedActor(user_id="u-1", username="a", display_name="A", session_id="s")
+    upsert = AsyncMock(return_value=None)
+    monkeypatch.setattr(visits_repo, "upsert_page_visit", upsert)
+    session = AsyncMock()
+
+    fake = await overview_app.record_page_visit(
+        session, actor, overview_app.PageVisitInput(visit_key="k-12345678", page_path="/made-up", page_title="x")
+    )
+    assert fake == {"recorded": False}
+    upsert.assert_not_awaited()
+
+    taken = await overview_app.record_page_visit(
+        session,
+        actor,
+        overview_app.PageVisitInput(visit_key="k-12345678", page_path="/policy/sources", page_title="信源"),
+    )
+    assert taken == {"recorded": False}
+    session.commit.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_period_totals_aggregates_per_user_and_restricts() -> None:
+    session = AsyncMock()
+    session.execute = AsyncMock(
+        side_effect=[
+            _FakeResult(rows=[("u-1", 3, 240), ("u-admin", 1, 60)]),
+            _FakeResult(rows=[("u-1", 2), ("u-2", 1)]),
+        ]
+    )
+    now = datetime(2026, 11, 30, tzinfo=UTC)
+    totals = (await visits_repo.period_totals(session, start_utc=now, end_utc=now, module_key="policy")).restricted(
+        {"u-1", "u-2"}
+    )
+    assert (totals.pv, totals.duration_seconds, totals.actions, totals.users) == (3, 240, 3, {"u-1", "u-2"})

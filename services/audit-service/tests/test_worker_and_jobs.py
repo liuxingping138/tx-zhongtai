@@ -45,10 +45,11 @@ async def test_cleanup_deletes_with_the_cleanup_account_and_releases_its_engine(
     monkeypatch.setattr(scheduled_jobs, "create_async_engine", create_engine)
     monkeypatch.setattr(scheduled_jobs, "async_sessionmaker", lambda *_a, **_k: lambda: _Ctx(cleanup_session))
     monkeypatch.setattr(scheduled_jobs, "delete_expired", AsyncMock(return_value=42))
+    monkeypatch.setattr(scheduled_jobs, "delete_expired_visits", AsyncMock(return_value=3))
     monkeypatch.setattr(scheduled_jobs, "SessionLocal", lambda: _Ctx(app_session))
     monkeypatch.setattr(scheduled_jobs, "record_cleanup", recorded)
 
-    assert await scheduled_jobs.run_cleanup(uuid.uuid4()) == {"deleted": 42, "retention_days": 180}
+    assert await scheduled_jobs.run_cleanup(uuid.uuid4()) == {"deleted": 42, "deleted_visits": 3, "retention_days": 180}
     assert urls == [settings.cleanup_database_url]
     engine.dispose.assert_awaited_once()
     assert recorded.await_args is not None and recorded.await_args.args == (app_session,)

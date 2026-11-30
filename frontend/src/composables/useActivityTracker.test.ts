@@ -93,6 +93,33 @@ describe('useActivityTracker 前台有效时长采集', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2)
   })
 
+  it('心跳失败后下一次补报，即使之后没有新增停留秒数', async () => {
+    const wrapper = mount(Harness)
+    await Promise.resolve()
+    // 5 分钟没操作就不再计时（停在 300 秒）。第 6 次心跳（360 秒）报的是最后那 1 秒，让它失败：
+    // 之后秒数不再增长，旧写法发送前就记成「已报」，这 1 秒永远补不回来
+    let calls = 1
+    reportMock.mockImplementation(() => {
+      calls += 1
+      return calls === 7 ? Promise.reject(new Error('network')) : Promise.resolve({ recorded: true })
+    })
+    for (let i = 0; i < 6; i += 1) {
+      vi.advanceTimersByTime(60_000)
+      await Promise.resolve()
+      await Promise.resolve()
+    }
+    const failed = reportMock.mock.calls.at(-1)?.[0] as { duration_seconds: number }
+    expect(failed.duration_seconds).toBe(300)
+
+    // 已空闲，秒数不再增长；失败的那次没被记成「已报」，下一次心跳照样补发
+    reportMock.mockImplementation(() => Promise.resolve({ recorded: true }))
+    const before = reportMock.mock.calls.length
+    vi.advanceTimersByTime(60_000)
+    expect(reportMock.mock.calls.length).toBe(before + 1)
+    expect(reportMock.mock.calls.at(-1)?.[0]).toMatchObject({ duration_seconds: failed.duration_seconds })
+    wrapper.unmount()
+  })
+
   it('无登录令牌时不发送请求，未知路由也能回退解析', () => {
     tokenMock.mockReturnValue('')
     const wrapper = mount(Harness)

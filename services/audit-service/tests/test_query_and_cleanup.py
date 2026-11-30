@@ -267,7 +267,7 @@ class TestCleanup:
         assert recorded.await_args is not None
         sent: IngestRequest = recorded.await_args.kwargs["body"]
         assert (sent.module_code, sent.action_code) == ("system.audit", "cleanup")
-        assert sent.changes == {"deleted": 7, "retention_days": 180}
+        assert sent.changes == {"deleted": 7, "deleted_visits": 0, "retention_days": 180}
 
 
 class TestScheduledCleanup:

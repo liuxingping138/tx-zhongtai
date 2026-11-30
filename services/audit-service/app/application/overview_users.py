@@ -259,7 +259,7 @@ async def build_user_footprint(
     )
     events = filter_events(
         await visits_repo.list_business_events_in_range(
-            session, start_utc=window.start_utc, end_utc=window.end_utc, user_id=user_id
+            session, start_utc=window.start_utc, end_utc=window.end_utc, user_id=user_id, module_key=mod_filter
         ),
         allowed_user_ids=None,
         module_key=mod_filter,

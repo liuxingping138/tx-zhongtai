@@ -68,6 +68,7 @@ class UserPageVisit(Base):
         Index("ix_audit_page_visits_last_active_at", "last_active_at"),
         Index("ix_audit_page_visits_user_entered", "user_id", "entered_at"),
         Index("ix_audit_page_visits_module_entered", "module_key", "entered_at"),
+        Index("ix_audit_page_visits_user_last_active", "user_id", "last_active_at"),
         {"comment": "页面访问与停留记录"},
     )
 

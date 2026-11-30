@@ -116,12 +116,19 @@ export function useActivityTracker(): void {
     const payload = buildPayload()
     if (!payload || !getAccessToken()) return
     if (payload.duration_seconds === lastSentSeconds) return
-    lastSentSeconds = payload.duration_seconds
     if (useKeepalive) {
+      // 页面隐藏、关闭时只能用 keepalive 发出去，拿不到结果，发了就算
+      lastSentSeconds = payload.duration_seconds
       sendKeepalive(payload)
       return
     }
-    void reportPageVisit(payload).catch(() => undefined)
+    // 成功后才记「已报到第几秒」：失败了下一次心跳照样补报（服务端按 visit_key 取最大值，重复报不会多算）
+    const key = payload.visit_key
+    void reportPageVisit(payload)
+      .then(() => {
+        if (key === visitKey) lastSentSeconds = Math.max(lastSentSeconds, payload.duration_seconds)
+      })
+      .catch(() => undefined)
   }
 
   function startPage(): void {

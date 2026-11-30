@@ -8,7 +8,7 @@ import os
 
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
-from app.application.cleanup import delete_expired, record_cleanup
+from app.application.cleanup import delete_expired, delete_expired_visits, record_cleanup
 from app.core.config import get_settings
 from app.core.database import SessionLocal
 
@@ -29,10 +29,12 @@ async def main() -> None:
     try:
         async with cleanup_sessions() as cleanup_session:
             deleted = await delete_expired(cleanup_session, retention_days=settings.retention_days)
+            deleted_visits = await delete_expired_visits(cleanup_session, retention_days=settings.retention_days)
         async with SessionLocal() as app_session:
             await record_cleanup(
                 app_session,
                 deleted=deleted,
+                deleted_visits=deleted_visits,
                 retention_days=settings.retention_days,
                 max_bytes=settings.max_event_bytes,
             )
