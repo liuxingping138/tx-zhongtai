@@ -12,7 +12,7 @@ import { useTheme } from '@/composables/useTheme'
 import { beijingDate } from '@/utils/time'
 import {
   buildLedgerCards, colorMap, countActiveFilters, dailySeries, daysBetween,
-  filterOptions, filterRows, groupBy, money, OTHER, presetRange, pruneInPlace, summarize,
+  filterOptions, filterRows, groupBy, money, presetRange, pruneInPlace, summarize,
   type BillingFilters, type GroupKey, type RangePreset,
 } from './billing'
 import { costOption } from './billingChart'
@@ -121,7 +121,7 @@ function onTabChange(next: GroupKey): void {
 }
 
 function toggleFocus(dimension: 'model' | 'purpose', name: string): void {
-  if (!name || name === OTHER) return
+  if (!name) return
   if (dimension === 'model') {
     filters.models = filters.models.length === 1 && filters.models[0] === name ? [] : [name]
   } else {
@@ -134,7 +134,7 @@ function onRowClick(name: string): void {
 }
 
 function onChartSelect(params: { seriesName?: string }): void {
-  if (!params.seriesName || params.seriesName === OTHER) return
+  if (!params.seriesName) return
   tab.value = colorBy.value
   toggleFocus(colorBy.value, params.seriesName)
 }

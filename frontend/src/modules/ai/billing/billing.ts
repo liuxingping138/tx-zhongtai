@@ -36,12 +36,9 @@ export interface LedgerCardItem {
   splitBar?: { primary: number; secondary: number }
 }
 
-/** 分类色板（已用色盲和对比度校验）：颜色跟着模型或用途走，筛掉别的系列也不变色。超过 8 个的并进「其他」。 */
+/** 分类色板（已用色盲和对比度校验）：颜色跟着模型或用途走，筛掉别的系列也不变色；超过 8 个时按色板循环分配，不再合并为「其他」。 */
 export const SERIES_COLORS = ['#2a78d6', '#eb6834', '#1baf7a', '#eda100', '#e87ba4', '#008300', '#6250d6', '#e34948']
 export const DARK_SERIES_COLORS = ['#60a5fa', '#fb923c', '#34d399', '#fbbf24', '#f472b6', '#4ade80', '#a78bfa', '#f87171']
-export const OTHER = '其他'
-const OTHER_COLOR = '#9aa4b2'
-const DARK_OTHER_COLOR = '#94a3b8'
 
 /** 页面上的筛选。scene → category → purpose 三级联动，model 独立；空数组表示不限。 */
 export interface BillingFilters {
@@ -60,10 +57,6 @@ const within = (picked: string[], value: string) => !picked.length || picked.inc
 export function cacheHitRatio(inputTokens: number, cachedTokens: number): number {
   if (!inputTokens || !cachedTokens || cachedTokens <= 0) return 0
   return Math.min(1, cachedTokens / inputTokens)
-}
-
-export function isFallbackColor(color: string | undefined): boolean {
-  return !color || color === OTHER_COLOR || color === DARK_OTHER_COLOR
 }
 
 export function countActiveFilters(filters: BillingFilters): number {
@@ -242,9 +235,8 @@ export function sortGroups(groups: BillingGroup[], key: SortKey, order: SortOrde
  * 按全部数据（未筛选）里各自的总花费从高到低排：花得最多的拿最醒目的颜色、垫在最底下。筛选只是隐藏系列，不重新上色。 */
 export function colorMap(rows: BillingRow[], key: 'model' | 'purpose', dark = false): Map<string, string> {
   const palette = dark ? DARK_SERIES_COLORS : SERIES_COLORS
-  const fallback = dark ? DARK_OTHER_COLOR : OTHER_COLOR
   const names = groupBy(rows, key).map(group => group.name)
-  return new Map(names.map((name, index) => [name, palette[index] ?? fallback]))
+  return new Map(names.map((name, index) => [name, palette[index % palette.length]!]))
 }
 
 /** 范围内每一天（没花钱的日子补 0），每个系列一组按天的费用。 */
@@ -256,18 +248,18 @@ export function dailySeries(
   colors: Map<string, string>,
   dark = false,
 ) {
-  const fallback = dark ? DARK_OTHER_COLOR : OTHER_COLOR
+  const fallback = dark ? DARK_SERIES_COLORS[0]! : SERIES_COLORS[0]!
   const days = daysBetween(from, to)
   const index = new Map(days.map((day, position) => [day, position]))
   const series = new Map<string, number[]>()
   for (const row of rows) {
-    const name = colors.get(row[key]) === fallback ? OTHER : row[key]
+    const name = row[key]
     const values = series.get(name) ?? days.map(() => 0)
     const position = index.get(row.day)
     if (position !== undefined) values[position] = (values[position] ?? 0) + Number(row.cost)
     series.set(name, values)
   }
-  const order = [...colors.keys(), OTHER]
+  const order = [...colors.keys()]
   const names = [...series.keys()].sort((a, b) => order.indexOf(a) - order.indexOf(b))
   return { days, series: names.map(name => ({ name, color: colors.get(name) ?? fallback, data: series.get(name) ?? [] })) }
 }

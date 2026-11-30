@@ -4,7 +4,7 @@ import { computed, ref, watch } from 'vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { cacheHitText } from '../shared/aiText'
 import {
-  isFallbackColor, money, OTHER, sortGroups, tokens,
+  money, sortGroups, tokens,
   type BillingGroup, type GroupKey, type SortKey, type SortOrder,
 } from './billing'
 
@@ -73,8 +73,7 @@ function isPinned(name: string): boolean {
 }
 
 function hoverSeries(name: string): string | null {
-  if (!showSwatch.value) return null
-  return isFallbackColor(props.colors.get(name)) ? OTHER : name
+  return showSwatch.value ? name : null
 }
 function onRowEnter(name: string): void {
   if (props.tab === 'day') {

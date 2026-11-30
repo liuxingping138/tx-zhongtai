@@ -266,7 +266,7 @@ async def fetch_top_departments(
             func.coalesce(func.sum(case((model.is_defined.is_(True), 1), else_=0)), 0),
         ).group_by(dept_col)
         for dept_val, cnt, defined_cnt in (await session.execute(stmt)).all():
-            key = (str(dept_val or "").strip()) or "未归属部门"
+            key = (str(dept_val or "").strip()) or "未填写"
             totals[key][0] += int(cnt)
             totals[key][1] += int(defined_cnt)
 

@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { BillingRow } from '@/api/aiBilling'
 import {
   buildLedgerCards, cachedText, colorMap, countActiveFilters, dailySeries, daysBetween, filterOptions,
-  filterRows, groupBy, money, presetRange, pruneFilters, pruneInPlace, sortGroups, splitMoneyParts, summarize, tokens, totalCards,
+  filterRows, groupBy, money, presetRange, pruneFilters, pruneInPlace, SERIES_COLORS, sortGroups, splitMoneyParts, summarize, tokens, totalCards,
   type BillingFilters,
 } from './billing'
 
@@ -80,6 +80,19 @@ describe('费用账单', () => {
     expect(days).toEqual(['2026-10-20', '2026-10-21', '2026-10-22'])
     expect(series).toEqual([{ name: '千帆V3.2', color: colors.get('千帆V3.2'), data: [0, 0, 0.25] }])
     expect(colors.get('千帆V3.2')).toBe(colorMap(ROWS, 'model').get('千帆V3.2'))
+  })
+
+  it('超过 8 个系列时保留各自真实名称并循环取色，不合并为「其他」', () => {
+    const many = Array.from({ length: 10 }, (_, idx) =>
+      row('2026-10-22', `模型${idx + 1}`, `用途${idx + 1}`, String(10 - idx)),
+    )
+    const colors = colorMap(many, 'model')
+    const { series } = dailySeries(many, '2026-10-22', '2026-10-22', 'model', colors)
+    expect(series).toHaveLength(10)
+    expect(series.map(item => item.name)).toEqual(many.map(item => item.model))
+    expect(series.some(item => item.name === '其他')).toBe(false)
+    expect(series[8]?.color).toBe(SERIES_COLORS[0])
+    expect(series[9]?.color).toBe(SERIES_COLORS[1])
   })
 
   it('快捷范围含今天；本月从 1 号起', () => {
