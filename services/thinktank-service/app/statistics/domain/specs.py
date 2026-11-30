@@ -224,9 +224,9 @@ def aggregate_classification_counts(
     raw_rows: list[tuple[str, int]],
     *,
     spec: DimensionSpec,
-    limit: int = 12,
+    limit: int | None = None,
 ) -> list[tuple[str, int]]:
-    """对原始分组值做空白归一、可选竖线拆词与降序截断。"""
+    """对原始分组值做空白归一、可选竖线拆词与降序排序，不生造汇总假项。"""
 
     counts: Counter[str] = Counter()
     for raw_val, cnt in raw_rows:
@@ -243,11 +243,7 @@ def aggregate_classification_counts(
                 continue
             counts[part] += cnt
     ordered = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))
-    if len(ordered) <= limit:
-        return ordered
-    head = ordered[: limit - 1]
-    tail_sum = sum(v for _, v in ordered[limit - 1 :])
-    return [*head, ("其他合并", tail_sum)]
+    return ordered[:limit] if limit is not None else ordered
 
 
 def parse_wan_amount(raw: str | None) -> float:

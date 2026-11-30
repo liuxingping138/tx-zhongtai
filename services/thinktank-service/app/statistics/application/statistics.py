@@ -93,7 +93,7 @@ async def get_statistics_overview(
     dimensions_payload: list[dict[str, Any]] = []
     for spec in DIMENSIONS_BY_SCOPE[library]:
         raw_counts = await repo.fetch_dimension_raw_counts(session, libraries=libs, dimension_key=spec.key)
-        aggregated = aggregate_classification_counts(raw_counts, spec=spec, limit=12)
+        aggregated = aggregate_classification_counts(raw_counts, spec=spec)
         dim_total = sum(v for _, v in aggregated)
         dimensions_payload.append(
             {

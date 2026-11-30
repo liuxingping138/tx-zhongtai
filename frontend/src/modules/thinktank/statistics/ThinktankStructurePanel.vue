@@ -24,8 +24,10 @@ const emit = defineEmits<{
   drill: [payload: { library: ThinktankStatsLibrary; field: string; value: string }]
 }>()
 
+const DEFAULT_VISIBLE = 10
 const palette = useChartPalette()
 const activeDimKey = ref('')
+const expanded = ref(false)
 
 watch(
   () => props.dimensions,
@@ -33,11 +35,19 @@ watch(
     if (!dims.some(d => d.key === activeDimKey.value)) {
       activeDimKey.value = dims[0]?.key ?? ''
     }
+    expanded.value = false
   },
   { immediate: true },
 )
 
+watch(activeDimKey, () => { expanded.value = false })
+
 const activeDim = computed(() => props.dimensions.find(d => d.key === activeDimKey.value) ?? props.dimensions[0])
+const visibleItems = computed(() => {
+  const items = activeDim.value?.items ?? []
+  return expanded.value ? items : items.slice(0, DEFAULT_VISIBLE)
+})
+const hasMoreItems = computed(() => (activeDim.value?.items.length ?? 0) > DEFAULT_VISIBLE)
 const donutOption = computed(() => buildLibraryDonutOption(props.assets.libraries, props.library, palette.value))
 
 const centerLabel = computed(() => {
@@ -67,7 +77,7 @@ function toggleLibrary(key: 'knowledge' | 'reports' | 'proposals') {
 }
 
 function onDrill(value: string) {
-  if (!activeDim.value?.drill_field || value === '其他合并') return
+  if (!activeDim.value?.drill_field) return
   emit('drill', { library: props.library, field: activeDim.value.drill_field, value })
 }
 
@@ -188,7 +198,7 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
         class="tt-cat-list"
       >
         <div
-          v-for="(item, idx) in activeDim.items"
+          v-for="(item, idx) in visibleItems"
           :key="item.name"
           class="tt-cat-row"
           role="button"
@@ -218,6 +228,14 @@ const fmt = (n: number) => n.toLocaleString('zh-CN')
             <small>{{ item.share_pct.toFixed(1) }}%</small>
           </div>
         </div>
+        <button
+          v-if="hasMoreItems"
+          type="button"
+          class="tt-cat-more"
+          @click="expanded = !expanded"
+        >
+          {{ expanded ? `收起（仅看前 ${DEFAULT_VISIBLE} 项）` : `展开全部（共 ${activeDim.items.length} 项）` }}
+        </button>
       </div>
 
       <div

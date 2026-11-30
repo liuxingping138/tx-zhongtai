@@ -623,6 +623,25 @@
   font-size: 11.5px;
 }
 
+.tt-cat-more {
+  margin-top: 4px;
+  padding: 6px 12px;
+  border-radius: 8px;
+  border: 1px dashed var(--zt-border-strong);
+  background: var(--zt-surface-subtle);
+  color: var(--zt-ink-700);
+  font-size: 12px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.tt-cat-more:hover {
+  border-color: var(--zt-blue-600);
+  color: var(--zt-blue-600);
+  background: var(--el-color-primary-light-9);
+}
+
 /* 趋势图图例条 */
 .tt-trend-legend {
   display: flex;

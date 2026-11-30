@@ -72,8 +72,8 @@ def test_resolve_time_window_presets_and_custom() -> None:
 def test_classification_pipe_split_and_helpers() -> None:
     spec = DimensionSpec("industry", "行业", pipe_split=True, exclude_values=frozenset({"无"}))
     rows = [("党政|中小", 10), ("无", 99), ("党政", 5), ("", 3), ("农业", 7)]
-    agg = aggregate_classification_counts(rows, spec=spec, limit=3)
-    assert agg == [("党政", 15), ("中小", 10), ("其他合并", 10)]
+    agg = aggregate_classification_counts(rows, spec=spec)
+    assert agg == [("党政", 15), ("中小", 10), ("农业", 7), ("未定义", 3)]
 
     assert parse_wan_amount("1,280.5万元") == 1280.5
     assert parse_wan_amount("待定") == 0.0
