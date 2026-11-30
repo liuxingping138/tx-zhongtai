@@ -55,6 +55,8 @@ def _thinktank_codebook_actions(resource_code: str) -> tuple[ActionSpec, ...]:
 
 
 RESOURCE_SPECS: tuple[ResourceSpec, ...] = (
+    ResourceSpec("overview", "概览", "audit-service", NodeType.DIRECTORY, True, 5),
+    ResourceSpec("overview.dashboard", "平台概览", "audit-service", NodeType.RESOURCE, True, 6, "overview"),
     ResourceSpec("system", "系统管理", "iam-service", NodeType.DIRECTORY, True, 10),
     ResourceSpec("system.users", "用户管理", "iam-service", NodeType.RESOURCE, True, 11, "system"),
     ResourceSpec("system.roles", "角色与权限", "iam-service", NodeType.RESOURCE, True, 12, "system"),
@@ -103,6 +105,9 @@ RESOURCE_SPECS: tuple[ResourceSpec, ...] = (
 )
 
 ACTION_SPECS: tuple[ActionSpec, ...] = (
+    ActionSpec("overview.dashboard", "list", GrantLevel.READ),
+    ActionSpec("overview.dashboard", "read", GrantLevel.READ),
+    ActionSpec("overview.dashboard", "export", GrantLevel.EXPORT),
     ActionSpec("tender.statistics", "list", GrantLevel.READ),
     ActionSpec("tender.purchaser", "list", GrantLevel.READ),
     ActionSpec("tender.purchaser", "read", GrantLevel.READ),
@@ -209,6 +214,16 @@ ACTION_SPECS: tuple[ActionSpec, ...] = (
 )
 
 MENU_SPECS: tuple[MenuSpec, ...] = (
+    MenuSpec("menu.overview", "概览", 5, icon="data-analysis", enabled=True),
+    MenuSpec(
+        "menu.overview.dashboard",
+        "平台概览",
+        6,
+        "overview-dashboard",
+        "overview.dashboard",
+        "menu.overview",
+        enabled=True,
+    ),
     MenuSpec("menu.system", "系统管理", 10, icon="setting"),
     MenuSpec("menu.system.users", "用户管理", 11, "system-users", "system.users", "menu.system"),
     MenuSpec("menu.system.roles", "角色与权限", 12, "system-roles", "system.roles", "menu.system"),

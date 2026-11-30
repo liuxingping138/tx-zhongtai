@@ -2039,6 +2039,64 @@
         }
       }
     },
+    "/internal/v1/authenticate": {
+      "post": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Authenticate",
+        "operationId": "authenticate_internal_v1_authenticate_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AuthenticateRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/users/directory": {
+      "get": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Users Directory",
+        "operationId": "users_directory_internal_v1_users_directory_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/v1/outbox/metrics": {
       "get": {
         "tags": [
@@ -2061,6 +2119,21 @@
   },
   "components": {
     "schemas": {
+      "AuthenticateRequest": {
+        "properties": {
+          "access_token": {
+            "type": "string",
+            "minLength": 1,
+            "title": "Access Token"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "access_token"
+        ],
+        "title": "AuthenticateRequest"
+      },
       "AuthorizeRequest": {
         "properties": {
           "access_token": {

@@ -29,6 +29,7 @@ import * as crawlerConfig from './crawlerConfig'
 import * as crawler from './crawlerMonitoring'
 import * as filterOptions from './filterOptions'
 import * as ipWhitelist from './ipWhitelist'
+import * as overview from './overview'
 import * as policy from './policy'
 import * as scenarioCandidates from './scenarioCandidates'
 import * as scheduler from './scheduler'
@@ -63,6 +64,7 @@ const modules = {
   crawler,
   filterOptions,
   ipWhitelist,
+  overview,
   policy,
   scenarioCandidates,
   scheduler,

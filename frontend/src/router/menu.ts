@@ -1,4 +1,5 @@
 export const ROUTE_BY_NAME: Record<string, string> = {
+  'overview-dashboard': '/overview',
   'system-users': '/system/users',
   'system-roles': '/system/roles',
   'system-permissions': '/system/permissions',

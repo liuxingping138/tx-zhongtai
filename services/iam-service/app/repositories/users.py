@@ -178,6 +178,15 @@ def _uuid_or_none(value: str) -> uuid.UUID | None:
         return None
 
 
+async def list_all_live_users(session: AsyncSession) -> list[User]:
+    """查询全部未删除账号，供内部概览服务关联员工名录与活跃率。"""
+
+    result = await session.execute(
+        select(User).where(User.status != UserStatus.DELETED).order_by(User.created_at.asc(), User.username.asc())
+    )
+    return list(result.scalars().all())
+
+
 async def roles_for_users(session: AsyncSession, user_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Role]]:
     """一次查出一页用户各自的角色，列表不必逐个请求详情。"""
 

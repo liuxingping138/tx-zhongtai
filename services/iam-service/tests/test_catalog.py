@@ -175,3 +175,23 @@ def test_thinktank_catalog_has_knowledge_reports_proposals_favorites_and_scopes(
         ("menu.thinktank.proposals", "方案库", "thinktank-proposals", "thinktank.proposals", 453),
         ("menu.thinktank.favorites", "我的收藏", "thinktank-favorites", "thinktank.favorites", 454),
     ]
+
+
+def test_overview_dashboard_is_top_level_first_menu_with_read_and_export() -> None:
+    by_code = {spec.code: spec for spec in RESOURCE_SPECS}
+    assert by_code["overview"].node_type == "directory"
+    assert by_code["overview"].sort_order == 5
+    assert by_code["overview.dashboard"].parent_code == "overview"
+    assert by_code["overview.dashboard"].service_code == "audit-service"
+    assert by_code["overview.dashboard"].published is True
+    levels = {
+        spec.action_code: spec.required_level for spec in ACTION_SPECS if spec.resource_code == "overview.dashboard"
+    }
+    assert levels == {"list": GrantLevel.READ, "read": GrantLevel.READ, "export": GrantLevel.EXPORT}
+    menu_by_code = {spec.code: spec for spec in MENU_SPECS}
+    assert menu_by_code["menu.overview"].sort_order == 5
+    assert (
+        menu_by_code["menu.overview.dashboard"].route_name,
+        menu_by_code["menu.overview.dashboard"].resource_code,
+        menu_by_code["menu.overview.dashboard"].parent_code,
+    ) == ("overview-dashboard", "overview.dashboard", "menu.overview")

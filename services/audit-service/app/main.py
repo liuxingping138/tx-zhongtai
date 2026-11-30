@@ -14,8 +14,9 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.api.events import router as events_router
 from app.api.internal import router as internal_router
+from app.api.overview import router as overview_router
 from app.api.scheduled_jobs import router as scheduled_jobs_router
-from app.api.security import get_authz_client
+from app.api.security import get_authz_client, get_iam_directory_client
 from app.core.config import get_settings
 from app.core.database import check_database_ready, engine
 
@@ -32,6 +33,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         client = get_authz_client(settings)
         await client.aclose()
+        iam_dir = get_iam_directory_client(settings)
+        await iam_dir.aclose()
         await engine.dispose()
 
 
@@ -65,6 +68,7 @@ def create_app() -> FastAPI:
     )
     app.include_router(internal_router)
     app.include_router(events_router)
+    app.include_router(overview_router)
     app.include_router(scheduled_jobs_router)
     return app
 

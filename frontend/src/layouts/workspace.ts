@@ -20,6 +20,7 @@ export interface WorkspaceGroup {
 
 /** 顶部一级分类专属领域图标，践行 Google M3 导航规范 */
 const DOMAIN_ICONS: Record<string, Component> = {
+  overview: DataAnalysis,
   policy: Reading,
   tender: Tickets,
   codebook: Collection,
@@ -30,6 +31,7 @@ const DOMAIN_ICONS: Record<string, Component> = {
 
 /** 顶部「查找模块」里每个入口的用途说明。新菜单要在这里登记，没登记的会显示成「进入业务模块」（有单测兜住）。 */
 export const ENTRY_DESCRIPTIONS: Record<string, string> = {
+  '/overview': '全平台访问量、在线时长、模块页面热度与员工行为足迹总览',
   '/policy/sources': '维护采集网站与信源信息',
   '/policy/crawler-monitoring': '按网站查看采集健康状况',
   '/policy/crawler-config': '按周、按省统计上线的爬虫栏目数',
@@ -68,6 +70,7 @@ export const ENTRY_DESCRIPTIONS: Record<string, string> = {
 
 // 图标按子模块用途配置，不继承一级模块图标；同一入口在导航和查找中保持一致。
 const entryIcons: Record<string, Component> = {
+  '/overview': DataAnalysis,
   '/policy/sources': Link,
   '/policy/crawler-monitoring': Monitor,
   '/policy/crawler-config': DataAnalysis,

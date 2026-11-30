@@ -1,0 +1,144 @@
+"""调用 iam-service 内部接口校验普通登录令牌与获取员工目录。"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from functools import lru_cache
+from http import HTTPStatus
+from typing import Any
+
+import httpx
+from platform_common.errors import DependencyUnavailableError, UnauthenticatedError
+from platform_common.logging_setup import get_logger
+
+logger = get_logger("audit_service.iam_directory")
+
+
+@dataclass(frozen=True)
+class AuthenticatedActor:
+    user_id: str
+    username: str
+    display_name: str
+    session_id: str
+
+
+@dataclass(frozen=True)
+class DirectoryUser:
+    id: str
+    username: str
+    display_name: str
+    status: str
+    roles: tuple[str, ...]
+    is_admin: bool
+    last_login_at: datetime | None
+    last_seen_at: datetime | None
+    active_sessions: int
+
+
+def _parse_iso(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+class IamDirectoryClient:
+    def __init__(
+        self,
+        *,
+        base_url: str,
+        service_name: str,
+        service_secret: str,
+        timeout_seconds: float = 2.0,
+        transport: httpx.AsyncBaseTransport | None = None,
+    ) -> None:
+        self._service_name = service_name
+        self._service_secret = service_secret
+        self._client = httpx.AsyncClient(
+            base_url=base_url.rstrip("/"),
+            timeout=timeout_seconds,
+            limits=httpx.Limits(max_keepalive_connections=10, max_connections=20),
+            transport=transport,
+        )
+
+    async def aclose(self) -> None:
+        await self._client.aclose()
+
+    def _headers(self) -> dict[str, str]:
+        return {
+            "X-Internal-Service": self._service_name,
+            "X-Internal-Token": self._service_secret,
+        }
+
+    async def authenticate(self, access_token: str) -> AuthenticatedActor:
+        try:
+            response = await self._client.post(
+                "/internal/v1/authenticate",
+                json={"access_token": access_token},
+                headers=self._headers(),
+            )
+        except httpx.HTTPError as exc:
+            raise DependencyUnavailableError("身份服务暂时不可用") from exc
+
+        if response.status_code == HTTPStatus.UNAUTHORIZED:
+            raise UnauthenticatedError()
+        if not response.is_success:
+            logger.error("iam_authenticate_failed", status=response.status_code)
+            raise DependencyUnavailableError("身份服务暂时不可用")
+
+        data = response.json().get("data") or {}
+        return AuthenticatedActor(
+            user_id=str(data.get("user_id") or ""),
+            username=str(data.get("username") or ""),
+            display_name=str(data.get("display_name") or ""),
+            session_id=str(data.get("session_id") or ""),
+        )
+
+    async def list_directory_users(self) -> list[DirectoryUser]:
+        try:
+            response = await self._client.get("/internal/v1/users/directory", headers=self._headers())
+        except httpx.HTTPError as exc:
+            raise DependencyUnavailableError("身份服务暂时不可用") from exc
+
+        if not response.is_success:
+            logger.error("iam_directory_failed", status=response.status_code)
+            raise DependencyUnavailableError("身份服务暂时不可用")
+
+        raw_items = (response.json().get("data") or {}).get("items") or []
+        result: list[DirectoryUser] = []
+        for item in raw_items:
+            raw_roles = item.get("roles") or []
+            role_names = tuple(str(r.get("name")) for r in raw_roles if isinstance(r, dict) and r.get("name"))
+            result.append(
+                DirectoryUser(
+                    id=str(item.get("id") or ""),
+                    username=str(item.get("username") or ""),
+                    display_name=str(item.get("display_name") or item.get("username") or ""),
+                    status=str(item.get("status") or "active"),
+                    roles=role_names,
+                    is_admin=bool(item.get("is_admin")),
+                    last_login_at=_parse_iso(item.get("last_login_at")),
+                    last_seen_at=_parse_iso(item.get("last_seen_at")),
+                    active_sessions=int(item.get("active_sessions") or 0),
+                )
+            )
+        return result
+
+
+@lru_cache(maxsize=4)
+def cached_iam_directory_client(
+    *,
+    base_url: str,
+    service_name: str,
+    service_secret: str,
+    timeout_seconds: float,
+) -> IamDirectoryClient:
+    return IamDirectoryClient(
+        base_url=base_url,
+        service_name=service_name,
+        service_secret=service_secret,
+        timeout_seconds=timeout_seconds,
+    )

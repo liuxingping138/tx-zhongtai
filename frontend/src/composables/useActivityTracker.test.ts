@@ -1,0 +1,108 @@
+// @vitest-environment happy-dom
+import { defineComponent, reactive } from 'vue'
+import { mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const reportMock = vi.hoisted(() => vi.fn<(payload: unknown) => Promise<{ recorded: boolean }>>(() => Promise.resolve({ recorded: true })))
+const tokenMock = vi.hoisted(() => vi.fn(() => 'test-jwt'))
+const csrfMock = vi.hoisted(() => vi.fn(() => 'test-csrf'))
+
+vi.mock('@/api/overview', () => ({ reportPageVisit: reportMock }))
+vi.mock('@/api/session', () => ({ getAccessToken: tokenMock, getCsrfToken: csrfMock }))
+vi.mock('vue-router', () => ({ useRoute: () => routeState }))
+
+import { resolveTrackedPage, useActivityTracker } from './useActivityTracker'
+
+const routeState = reactive<{ path: string; fullPath: string; meta: Record<string, unknown> }>({
+  path: '/thinktank/knowledge',
+  fullPath: '/thinktank/knowledge',
+  meta: { title: '资料库' },
+})
+
+const Harness = defineComponent({
+  setup() {
+    useActivityTracker()
+    return () => null
+  },
+})
+
+describe('useActivityTracker 前台有效时长采集', () => {
+  const fetchSpy = vi.fn(() => Promise.resolve(new Response()))
+
+  beforeEach(() => {
+    vi.useFakeTimers()
+    reportMock.mockClear()
+    fetchSpy.mockClear()
+    tokenMock.mockReturnValue('test-jwt')
+    routeState.path = '/thinktank/knowledge'
+    routeState.fullPath = '/thinktank/knowledge'
+    routeState.meta = { title: '资料库' }
+    vi.stubGlobal('fetch', fetchSpy)
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+  })
+
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.unstubAllGlobals()
+  })
+
+  it('挂载立即上报进入事件、活跃计时并周期心跳、切页与隐藏时刷新', async () => {
+    const wrapper = mount(Harness)
+    expect(reportMock).toHaveBeenCalledTimes(1)
+    expect(reportMock).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        page_path: '/thinktank/knowledge',
+        page_title: '资料库',
+        module_key: 'thinktank',
+        duration_seconds: 0,
+      }),
+    )
+
+    // 前台交互并走过 60 秒触发心跳
+    vi.advanceTimersByTime(30_000)
+    window.dispatchEvent(new Event('keydown'))
+    vi.advanceTimersByTime(30_000)
+    expect(reportMock).toHaveBeenCalledTimes(2)
+    expect((reportMock.mock.calls[1]?.[0] as { duration_seconds: number }).duration_seconds).toBeGreaterThanOrEqual(59)
+
+    // 切换路由：先上报旧页累计时长，再开启新页访次
+    vi.advanceTimersByTime(5_000)
+    routeState.path = '/policy/interpretations'
+    routeState.fullPath = '/policy/interpretations'
+    routeState.meta = { title: '政策解读列表' }
+    await wrapper.vm.$nextTick()
+    expect(reportMock).toHaveBeenCalledTimes(4)
+    expect(reportMock.mock.calls[2]?.[0]).toMatchObject({ page_path: '/thinktank/knowledge', duration_seconds: 65 })
+    expect(reportMock.mock.calls[3]?.[0]).toMatchObject({ page_path: '/policy/interpretations', duration_seconds: 0 })
+
+    // 隐藏标签页触发 keepalive fetch
+    vi.advanceTimersByTime(10_000)
+    Object.defineProperty(document, 'visibilityState', { value: 'hidden', configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(fetchSpy).toHaveBeenCalledWith(
+      '/api/v1/audit/visits',
+      expect.objectContaining({ method: 'POST', keepalive: true }),
+    )
+
+    // 切回前台恢复计时，卸载时再刷一次
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true })
+    document.dispatchEvent(new Event('visibilitychange'))
+    vi.advanceTimersByTime(3_000)
+    window.dispatchEvent(new Event('pagehide'))
+    wrapper.unmount()
+    expect(fetchSpy).toHaveBeenCalledTimes(2)
+  })
+
+  it('无登录令牌时不发送请求，未知路由也能回退解析', () => {
+    tokenMock.mockReturnValue('')
+    const wrapper = mount(Harness)
+    expect(reportMock).not.toHaveBeenCalled()
+    wrapper.unmount()
+    expect(resolveTrackedPage({ path: '/custom/page', meta: { title: '自定义' } })).toEqual({
+      pagePath: '/custom/page',
+      pageTitle: '自定义',
+      moduleKey: 'custom',
+    })
+    expect(resolveTrackedPage({ path: '/', meta: {} })).toBeNull()
+  })
+})

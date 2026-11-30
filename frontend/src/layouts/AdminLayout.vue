@@ -6,15 +6,19 @@ import UserAccountMenu from '@/layouts/UserAccountMenu.vue'
 import { useWorkspace } from './workspace'
 import { useMenuBadges } from './menuBadges'
 import { useTheme } from '@/composables/useTheme'
+import { useActivityTracker } from '@/composables/useActivityTracker'
 import logoUrl from '@/assets/brand/telelands-logo.svg'
 import '@/styles/workspace.css'
 
 const { groups } = useWorkspace()
 const { counts: badges } = useMenuBadges()
 const { isDark, toggleTheme } = useTheme()
+useActivityTracker()
 const route = useRoute()
 const activePath = computed(() => (typeof route.meta.menuPath === 'string' && route.meta.menuPath) || route.path)
 const activeGroup = computed(() => groups.value.find(group => group.entries.some(entry => entry.path === activePath.value)))
+// 平台概览是独立全宽总览页，不展示左侧单条子菜单栏，释放横向展示空间。
+const showSidebar = computed(() => activeGroup.value?.key !== 'overview')
 // 403、个人设置不在任何菜单下。侧栏继续显示这个角色能进的菜单，避免只剩「个人设置」。
 const sidebarGroup = computed(() => activeGroup.value ?? groups.value[0])
 const firstModulePath = computed(() => groups.value[0]?.entries[0]?.path || '/no-modules')
@@ -82,6 +86,7 @@ function toggleSection(id: string) {
     </header>
     <div class="workspace-body">
       <aside
+        v-if="showSidebar"
         class="workspace-rail"
         :aria-label="(sidebarGroup?.title || '工作空间') + '子模块'"
       >

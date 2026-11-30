@@ -31,6 +31,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '业务模块' },
       },
       {
+        path: 'overview',
+        name: 'overview-dashboard',
+        component: () => import('@/modules/overview/PlatformOverviewPage.vue'),
+        meta: { title: '平台概览', resource: 'overview.dashboard' },
+      },
+      {
         path: 'profile',
         name: 'profile',
         component: () => import('@/views/ProfileView.vue'),

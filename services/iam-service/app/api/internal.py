@@ -5,9 +5,9 @@ from fastapi.responses import JSONResponse
 from platform_common.internal_calls import verify_internal_caller
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import AuthorizeRequest
+from app.api.schemas import AuthenticateRequest, AuthorizeRequest
 from app.api.security import classified, principal_from_access_token
-from app.application import outbox_delivery
+from app.application import directory, outbox_delivery
 from app.application.authorization import audit_service_denial, authorize_access_context
 from app.application.network_access import assert_network_allowed
 from app.core.config import Settings, get_settings
@@ -54,6 +54,37 @@ async def authorize(
         # 权限够了再看网络：限定公司网络的模块（智库），不在公司网络又没有这个人的有效白名单就回 403 NETWORK_DENIED。
         await assert_network_allowed(session, settings, principal.user.id, body.resource, body.client_ip)
     return success_json(data)
+
+
+@router.post("/authenticate")
+@classified(SecurityClass.INTERNAL)
+async def authenticate(
+    body: AuthenticateRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+    settings: Settings = Depends(get_settings),
+) -> JSONResponse:
+    require_internal_caller(request, settings)
+    principal = await principal_from_access_token(body.access_token, session, settings)
+    return success_json(
+        {
+            "user_id": str(principal.user.id),
+            "username": principal.user.username,
+            "display_name": principal.user.display_name,
+            "session_id": str(principal.session.id),
+        }
+    )
+
+
+@router.get("/users/directory")
+@classified(SecurityClass.INTERNAL)
+async def users_directory(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+    settings: Settings = Depends(get_settings),
+) -> JSONResponse:
+    require_internal_caller(request, settings)
+    return success_json({"items": await directory.list_user_directory(session)})
 
 
 @router.get("/outbox/metrics")

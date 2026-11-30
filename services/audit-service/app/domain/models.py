@@ -59,6 +59,32 @@ class AuditEvent(Base):
     business_line: Mapped[str | None] = mapped_column(String(16), nullable=True, comment="业务线")
 
 
+class UserPageVisit(Base):
+    """前端页面浏览与前台有效停留片段：每次进入页面生成唯一 visit_key，心跳原地更新停留秒数与最近活跃时间。"""
+
+    __tablename__ = "audit_user_page_visits"
+    __table_args__ = (
+        Index("ix_audit_page_visits_entered_at", "entered_at"),
+        Index("ix_audit_page_visits_last_active_at", "last_active_at"),
+        Index("ix_audit_page_visits_user_entered", "user_id", "entered_at"),
+        Index("ix_audit_page_visits_module_entered", "module_key", "entered_at"),
+        {"comment": "页面访问与停留记录"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4, comment="主键")
+    visit_key: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, comment="单次访问标识")
+    user_id: Mapped[str] = mapped_column(String(64), nullable=False, comment="用户ID")
+    username: Mapped[str] = mapped_column(String(64), nullable=False, default="", comment="用户名")
+    display_name: Mapped[str] = mapped_column(String(128), nullable=False, default="", comment="姓名")
+    session_id: Mapped[str] = mapped_column(String(64), nullable=False, default="", comment="会话ID")
+    module_key: Mapped[str] = mapped_column(String(32), nullable=False, comment="一级模块编码")
+    page_path: Mapped[str] = mapped_column(String(255), nullable=False, comment="规范化页面路径")
+    page_title: Mapped[str] = mapped_column(String(128), nullable=False, comment="页面名称")
+    entered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="进入时间")
+    last_active_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="最近活跃时间")
+    duration_seconds: Mapped[int] = mapped_column(Integer, nullable=False, default=0, comment="前台有效停留秒数")
+
+
 class ScheduledJob(ScheduledJobMixin, Base):
     __tablename__ = "audit_scheduled_jobs"
     __table_args__ = {"comment": "定时任务配置"}
