@@ -7,10 +7,11 @@ from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime
 
+from platform_common.errors import PermissionDeniedError
 from sqlalchemy import String, case, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.statistics.domain.specs import LibraryKey
+from app.statistics.domain.specs import DocVisibility, LibraryKey, visible_to_all
 from app.statistics.repositories.overview import (
     FAV_MODELS,
     FILE_MODELS,
@@ -20,6 +21,8 @@ from app.statistics.repositories.overview import (
 )
 
 _MetaTuple = tuple[str, str, str, str, str, int, str, datetime, bool]
+# 排行榜按名次逐批取元数据、过滤掉看不到的文档，直到凑满 limit：一批取 limit 的几倍，多数情况一次就够。
+_META_BATCH_FACTOR = 3
 
 
 @dataclass(frozen=True)
@@ -114,16 +117,52 @@ def _rank_top_doc_keys(
     fav_totals: dict[tuple[LibraryKey, uuid.UUID], int],
     *,
     metric_idx: int,
-    limit: int,
     use_total_fav: bool = False,
 ) -> list[tuple[LibraryKey, uuid.UUID]]:
+    """按指标从高到低排好的全部候选（分数为 0 的不进榜）。截取前 N 由 _take_visible 在过滤权限后做。"""
+
     scored = []
     for k, vals in raw_stats.items():
         score = fav_totals.get(k, vals[2]) if use_total_fav else vals[metric_idx]
         if score > 0:
             scored.append((score, vals[1], k))
     scored.sort(key=lambda x: (-x[0], -x[1], str(x[2][1])))
-    return [x[2] for x in scored[:limit]]
+    return [x[2] for x in scored]
+
+
+def _meta_visible(key: tuple[LibraryKey, uuid.UUID], meta: _MetaTuple, visible: DocVisibility) -> bool:
+    return visible(key[0], meta[1], meta[2])
+
+
+async def _take_visible(
+    session: AsyncSession,
+    ranked: list[tuple[LibraryKey, uuid.UUID]],
+    meta_map: dict[tuple[LibraryKey, uuid.UUID], _MetaTuple],
+    *,
+    visible: DocVisibility,
+    limit: int,
+) -> list[tuple[LibraryKey, uuid.UUID]]:
+    """沿名次往下取当前用户看得到的前 limit 份；元数据按批补进 meta_map（几个榜共用，不重复查）。"""
+
+    picked: list[tuple[LibraryKey, uuid.UUID]] = []
+    batch = max(1, limit * _META_BATCH_FACTOR)
+    pos = 0
+    while pos < len(ranked) and len(picked) < limit:
+        chunk = ranked[pos : pos + batch]
+        pos += batch
+        missing: dict[LibraryKey, set[uuid.UUID]] = defaultdict(set)
+        for key in chunk:
+            if key not in meta_map:
+                missing[key[0]].add(key[1])
+        if missing:
+            meta_map.update(await _fetch_file_meta_map(session, missing))
+        for key in chunk:
+            meta = meta_map.get(key)
+            if meta is not None and _meta_visible(key, meta, visible):
+                picked.append(key)
+                if len(picked) >= limit:
+                    break
+    return picked
 
 
 def _materialize_docs(
@@ -166,8 +205,9 @@ async def fetch_top_documents_by_metrics(
     start_utc: datetime | None,
     end_utc: datetime,
     limit: int = 10,
+    visible: DocVisibility = visible_to_all,
 ) -> dict[str, list[RankedDocument]]:
-    """一次查询返回下载榜、预览榜、收藏榜 TOP N 文档及元数据。"""
+    """一次查询返回下载榜、预览榜、收藏榜 TOP N 文档及元数据；只列当前用户看得到的文档。"""
 
     logs = logs_union_subquery(libraries, start_utc, end_utc)
     agg_stmt = select(
@@ -189,14 +229,20 @@ async def fetch_top_documents_by_metrics(
             fav_totals[(lib, fid)] = int(cnt)
             raw_stats.setdefault((lib, fid), (0, 0, 0))
 
-    dl_keys = _rank_top_doc_keys(raw_stats, fav_totals, metric_idx=0, limit=limit)
-    pv_keys = _rank_top_doc_keys(raw_stats, fav_totals, metric_idx=1, limit=limit)
-    fav_keys = _rank_top_doc_keys(raw_stats, fav_totals, metric_idx=2, limit=limit, use_total_fav=True)
-
-    needed: dict[LibraryKey, set[uuid.UUID]] = defaultdict(set)
-    for lib_k, fid in (*dl_keys, *pv_keys, *fav_keys):
-        needed[lib_k].add(fid)
-    meta_map = await _fetch_file_meta_map(session, needed)
+    meta_map: dict[tuple[LibraryKey, uuid.UUID], _MetaTuple] = {}
+    dl_keys = await _take_visible(
+        session, _rank_top_doc_keys(raw_stats, fav_totals, metric_idx=0), meta_map, visible=visible, limit=limit
+    )
+    pv_keys = await _take_visible(
+        session, _rank_top_doc_keys(raw_stats, fav_totals, metric_idx=1), meta_map, visible=visible, limit=limit
+    )
+    fav_keys = await _take_visible(
+        session,
+        _rank_top_doc_keys(raw_stats, fav_totals, metric_idx=2, use_total_fav=True),
+        meta_map,
+        visible=visible,
+        limit=limit,
+    )
     return {
         "download": _materialize_docs(dl_keys, meta_map, raw_stats, fav_totals),
         "preview": _materialize_docs(pv_keys, meta_map, raw_stats, fav_totals),
@@ -280,10 +326,14 @@ async def fetch_document_peek(
     *,
     library: LibraryKey,
     file_id: uuid.UUID,
+    visible: DocVisibility = visible_to_all,
 ) -> DocumentPeekData | None:
     meta = (await _fetch_file_meta_map(session, {library: {file_id}})).get((library, file_id))
     if meta is None:
         return None
+    if not _meta_visible((library, file_id), meta, visible):
+        # 先判权限再查操作记录：看不到的文档连谁预览、下载过都不能透出。
+        raise PermissionDeniedError("没有这份文档的查看权限")
 
     lmodel = LOG_MODELS[library]
     fmodel = FAV_MODELS[library]

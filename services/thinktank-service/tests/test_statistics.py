@@ -12,11 +12,13 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from platform_common.actors import Actor
-from platform_common.errors import NotFoundError
+from platform_common.errors import NotFoundError, PermissionDeniedError
 from platform_common.route_audit import iter_api_routes
 
 from app.core.database import get_db_session
+from app.favorites.domain.access import FavoritesAccess
 from app.main import app
+from app.statistics.api import routes as stats_routes
 from app.statistics.application import export as export_svc
 from app.statistics.application import statistics as stats_svc
 from app.statistics.domain.specs import (
@@ -31,6 +33,7 @@ from app.statistics.domain.specs import (
     parse_wan_amount,
     resolve_time_window,
 )
+from app.statistics.repositories import rankings
 from app.statistics.repositories import statistics as repo
 
 
@@ -229,7 +232,7 @@ def test_statistics_http_routes(monkeypatch: pytest.MonkeyPatch) -> None:
     async def _fake_session():
         yield fake_session
 
-    overrides = {get_db_session: _fake_session}
+    overrides = {get_db_session: _fake_session, stats_routes.get_doc_visibility: lambda: stats_svc.visible_to_all}
     for route in iter_api_routes(app):
         if not route.path.startswith("/api/v1/thinktank/statistics"):
             continue
@@ -255,3 +258,76 @@ def test_statistics_http_routes(monkeypatch: pytest.MonkeyPatch) -> None:
         assert "spreadsheetml.sheet" in r3.headers["content-type"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_document_visibility_follows_library_levels_and_knowledge_scopes() -> None:
+    access = FavoritesAccess.from_levels(
+        {
+            "thinktank.knowledge": "READ",
+            "thinktank.file_type.product": "READ",
+            "thinktank.industry_type.sme": "READ",
+            "thinktank.proposals": "READ",
+        }
+    )
+    visible = stats_svc.document_visibility(access)
+    assert visible("knowledge", "产品", "中小|教育")
+    assert not visible("knowledge", "通知", "中小")
+    assert not visible("knowledge", "产品", "教育")
+    assert not visible("reports", "行业报告", "")
+    assert visible("proposals", "方案", "")
+
+
+@pytest.mark.asyncio
+async def test_top_documents_skip_invisible_and_still_fill_limit(monkeypatch: pytest.MonkeyPatch) -> None:
+    ids = [uuid.uuid4() for _ in range(5)]
+    now = datetime(2026, 11, 26, tzinfo=UTC)
+
+    async def fake_meta(_session: object, keys_by_lib: dict[str, set[uuid.UUID]]) -> dict[object, object]:
+        out: dict[object, object] = {}
+        for lib, fids in keys_by_lib.items():
+            for fid in fids:
+                category = "通知" if ids.index(fid) % 2 == 0 else "产品"
+                out[(lib, fid)] = (f"doc-{ids.index(fid)}", category, "中小", "", "pdf", 1, "u", now, True)
+        return out
+
+    monkeypatch.setattr(rankings, "_fetch_file_meta_map", fake_meta)
+    ranked = [("knowledge", fid) for fid in ids]
+    meta_map: dict[object, object] = {}
+    picked = await rankings._take_visible(
+        AsyncMock(),
+        ranked,  # type: ignore[arg-type]
+        meta_map,  # type: ignore[arg-type]
+        visible=lambda _lib, category, _ind: category == "产品",
+        limit=2,
+    )
+    # 第 0、2、4 名是看不到的「通知」，跳过后仍按名次凑满 2 份
+    assert picked == [("knowledge", ids[1]), ("knowledge", ids[3])]
+
+
+@pytest.mark.asyncio
+async def test_document_peek_denies_before_reading_logs(monkeypatch: pytest.MonkeyPatch) -> None:
+    now = datetime(2026, 11, 26, tzinfo=UTC)
+    fid = uuid.uuid4()
+    monkeypatch.setattr(
+        rankings,
+        "_fetch_file_meta_map",
+        AsyncMock(return_value={("knowledge", fid): ("t", "通知", "中小", "", "pdf", 1, "u", now, True)}),
+    )
+    session = AsyncMock()
+    with pytest.raises(PermissionDeniedError):
+        await rankings.fetch_document_peek(session, library="knowledge", file_id=fid, visible=lambda *_: False)
+    session.execute.assert_not_awaited()
+
+
+def test_statistics_export_writes_formula_like_titles_as_text() -> None:
+    from openpyxl import Workbook
+
+    from app.statistics.application.export import _write_table
+
+    wb = Workbook()
+    ws = wb.active
+    assert ws is not None
+    _write_table(ws, ["文档名称", "次数"], [['=HYPERLINK("http://x","点我")', 3]])
+    cell = ws.cell(row=2, column=1)
+    assert cell.data_type == "s"
+    assert cell.value == '=HYPERLINK("http://x","点我")'

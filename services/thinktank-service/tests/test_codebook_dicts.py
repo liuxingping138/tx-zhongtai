@@ -151,3 +151,15 @@ async def test_knowledge_options_merge_codebooks_and_respect_2d_scopes(monkeypat
         == []
     )
     assert knowledge_write.validate_metadata_values({"product_type": "未知产品"}, dicts={"product_types": ["云"]}) != []
+
+
+def test_codebook_file_type_and_industry_without_scope_resource_are_rejected() -> None:
+    # 文件类型、行业类型是数据权限范围：码表新加、没有范围资源对应的值不能写进资料库，
+    # 否则谁都没有它的档位，编辑一律 403，写进去的记录谁也看不到。
+    dicts = {"file_types": ["白皮书"], "industries": ["低空经济"]}
+    reasons = knowledge_write.validate_metadata_values(
+        {"file_type": "白皮书", "industry_type": "中小|低空经济"}, dicts=dicts
+    )
+    assert len(reasons) == 2
+    assert all("还没有对应的数据权限范围" in r for r in reasons)
+    assert knowledge_write.validate_metadata_values({"file_type": "产品", "industry_type": "中小"}, dicts=dicts) == []

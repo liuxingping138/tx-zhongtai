@@ -71,15 +71,29 @@ async def _assert_edit(
         raise
 
 
+def _unsupported(label: str, values: list[str], from_codebook: set[str]) -> str:
+    unscoped = [v for v in values if v in from_codebook]
+    if unscoped:
+        return f"{label}「{'、'.join(unscoped)}」在码表里有，但还没有对应的数据权限范围，资料库暂不能使用，请联系管理员"
+    return f"不支持的{label}：{'、'.join(values)}"
+
+
 def validate_metadata_values(
     data: dict[str, str],
     *,
     dicts: Mapping[str, Sequence[str]] | None = None,
 ) -> list[str]:
-    """返回校验错误列表，供编辑接口和批量上传标签共用（兼容动态码表新增项与历史内置枚举）。"""
+    """返回校验错误列表，供编辑接口和批量上传标签共用（兼容动态码表新增项与历史内置枚举）。
 
-    allowed_file_types = set(FILE_TYPES) | set((dicts or {}).get("file_types", ()))
-    allowed_industries = set(INDUSTRY_TYPES) | set((dicts or {}).get("industries", ()))
+    文件类型、行业类型同时是数据权限范围（IAM thinktank.file_type.* / industry_type.*，见 scopes.py），
+    只认有范围资源对应的值：码表里新加、还没配权限范围的值写进来，谁都没有它的范围档位，
+    编辑会一律 403，写进库的记录也谁都看不到。所以这两项不吸收码表新增值，提示要先配范围。
+    """
+
+    dict_file_types = set((dicts or {}).get("file_types", ()))
+    dict_industries = set((dicts or {}).get("industries", ()))
+    allowed_file_types = set(FILE_TYPES)
+    allowed_industries = set(INDUSTRY_TYPES)
     allowed_products = set(PRODUCT_TYPES) | set((dicts or {}).get("product_types", ()))
     allowed_markets = set(MARKET_CATEGORIES) | set((dicts or {}).get("market_categories", ()))
 
@@ -87,7 +101,7 @@ def validate_metadata_values(
     if "file_type" in data:
         ft = normalize_file_type_input(data["file_type"])
         if ft and ft not in allowed_file_types:
-            reasons.append(f"不支持的文件类型：{ft}")
+            reasons.append(_unsupported("文件类型", [ft], dict_file_types))
     if data.get("operator_type") and data["operator_type"] not in OPERATOR_TYPES:
         reasons.append(f"不支持的运营商类型：{data['operator_type']}")
     if data.get("market_category") and data["market_category"] not in allowed_markets:
@@ -95,7 +109,7 @@ def validate_metadata_values(
     if data.get("industry_type"):
         bad = [part for part in split_multi_tags(data["industry_type"]) if part not in allowed_industries]
         if bad:
-            reasons.append(f"不支持的行业类型：{'、'.join(bad)}")
+            reasons.append(_unsupported("行业类型", bad, dict_industries))
     if data.get("product_type"):
         bad = [part for part in split_multi_tags(data["product_type"]) if part not in allowed_products]
         if bad:

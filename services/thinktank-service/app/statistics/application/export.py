@@ -11,11 +11,12 @@ from openpyxl.styles import Font, PatternFill
 from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.worksheet import Worksheet
 from platform_common.actors import Actor
+from platform_common.excel import append_text_row
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.audit_emit import enqueue_event
 from app.statistics.application.statistics import get_statistics_overview
-from app.statistics.domain.specs import LibraryScope, StatisticsQuery
+from app.statistics.domain.specs import DocVisibility, LibraryScope, StatisticsQuery, visible_to_all
 
 _HEADER_FONT = Font(bold=True, color="1E293B")
 _HEADER_FILL = PatternFill(start_color="EEF2FF", end_color="EEF2FF", fill_type="solid")
@@ -28,12 +29,13 @@ _SCOPE_LABEL: dict[LibraryScope, str] = {
 
 
 def _write_table(ws: Worksheet, headers: list[str], rows: list[list[Any]]) -> None:
-    ws.append(headers)
+    # 文档名称、上传人等是用户上传时填的，逐格按文本写，`=` 开头的不能成为打开即执行的公式。
+    append_text_row(ws, headers)
     for cell in ws[1]:
         cell.font = _HEADER_FONT
         cell.fill = _HEADER_FILL
     for row in rows:
-        ws.append(row)
+        append_text_row(ws, row)
     for idx, header in enumerate(headers, start=1):
         col_letter = get_column_letter(idx)
         width = max(len(str(header)) * 2 + 4, *(min(44, len(str(r[idx - 1])) + 4) for r in rows), 12)
@@ -73,12 +75,14 @@ def _build_workbook_bytes(data: dict[str, Any]) -> bytes:
     )
 
     ws_dim = wb.create_sheet("分类分布")
+    # 多标签维度（行业等）一份文件按每个标签各计一次，各项之和会超过文件总数：
+    # 表头写「计入份数」并带上口径说明，免得当成文件数加总。
     dim_rows = [
-        [dim["label"], item["name"], item["count"], f"{item['share_pct']}%"]
+        [dim["label"], item["name"], item["count"], f"{item['share_pct']}%", dim.get("note") or ""]
         for dim in data["dimensions"]
         for item in dim["items"]
     ]
-    _write_table(ws_dim, ["统计维度", "分类名称", "文件份数", "占比"], dim_rows)
+    _write_table(ws_dim, ["统计维度", "分类名称", "计入份数", "占比", "口径说明"], dim_rows)
 
     ws_trend = wb.create_sheet("行为趋势")
     trend_rows = [
@@ -159,8 +163,9 @@ async def export_statistics_excel(
     *,
     actor: Actor,
     query: StatisticsQuery,
+    visible: DocVisibility = visible_to_all,
 ) -> bytes:
-    overview = await get_statistics_overview(session, query=query)
+    overview = await get_statistics_overview(session, query=query, visible=visible)
     payload = await asyncio.to_thread(_build_workbook_bytes, overview)
     await enqueue_event(
         session,

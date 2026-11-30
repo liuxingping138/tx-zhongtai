@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Literal
@@ -14,6 +15,16 @@ Granularity = Literal["day", "week", "month", "quarter", "year"]
 RangePreset = Literal["7d", "30d", "quarter", "year", "all"]
 
 ALL_LIBRARIES: tuple[LibraryKey, ...] = ("knowledge", "reports", "proposals")
+
+# 单份文档能不能出现在排行榜、动态速览里：(所属库, 分类, 行业) -> 当前用户能不能看。
+# 聚合数字（总数、分布、趋势）不暴露具体文档，照全库算；落到具体文档的标题、操作人要按子库权限和资料库二维范围过滤。
+DocVisibility = Callable[[LibraryKey, str, str], bool]
+
+
+def visible_to_all(_library: LibraryKey, _category: str, _industry: str) -> bool:
+    return True
+
+
 LIBRARY_LABELS: dict[LibraryKey, str] = {
     "knowledge": "资料库",
     "reports": "报告库",

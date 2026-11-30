@@ -9,10 +9,12 @@ from platform_common.clock import format_beijing, utcnow
 from platform_common.errors import NotFoundError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.favorites.domain.access import FavoritesAccess
 from app.statistics.domain.specs import (
     ALL_LIBRARIES,
     DIMENSIONS_BY_SCOPE,
     LIBRARY_LABELS,
+    DocVisibility,
     LibraryKey,
     StatisticsQuery,
     aggregate_classification_counts,
@@ -20,8 +22,25 @@ from app.statistics.domain.specs import (
     format_human_size,
     libraries_for_scope,
     resolve_time_window,
+    visible_to_all,
 )
 from app.statistics.repositories import statistics as repo
+
+
+def document_visibility(access: FavoritesAccess) -> DocVisibility:
+    """按当前用户在三个子库上的实时授权判断单份文档能不能露出。
+
+    资料库按文件类型 × 行业二维范围，报告库、方案库看子库档位。
+    """
+
+    def visible(library: LibraryKey, category: str, industry: str) -> bool:
+        if library == "knowledge":
+            return access.knowledge is not None and access.knowledge.can_read_record(category, industry)
+        if library == "reports":
+            return access.can_read_reports
+        return access.can_read_proposals
+
+    return visible
 
 
 def _serialize_doc(doc: repo.RankedDocument) -> dict[str, Any]:
@@ -65,6 +84,7 @@ async def get_statistics_overview(
     session: AsyncSession,
     *,
     query: StatisticsQuery,
+    visible: DocVisibility = visible_to_all,
 ) -> dict[str, Any]:
     library = query.library
     granularity = query.granularity
@@ -118,7 +138,7 @@ async def get_statistics_overview(
         granularity=granularity,
     )
     top_docs = await repo.fetch_top_documents_by_metrics(
-        session, libraries=libs, start_utc=window.start_utc, end_utc=window.end_utc, limit=10
+        session, libraries=libs, start_utc=window.start_utc, end_utc=window.end_utc, limit=10, visible=visible
     )
     uploaders, learners = await repo.fetch_top_actors(
         session, libraries=libs, start_utc=window.start_utc, end_utc=window.end_utc, limit=10
@@ -232,8 +252,9 @@ async def get_document_detail(
     *,
     library: LibraryKey,
     file_id: uuid.UUID,
+    visible: DocVisibility = visible_to_all,
 ) -> dict[str, Any]:
-    data = await repo.fetch_document_peek(session, library=library, file_id=file_id)
+    data = await repo.fetch_document_peek(session, library=library, file_id=file_id, visible=visible)
     if data is None:
         raise NotFoundError("文档不存在或已删除")
     return {
