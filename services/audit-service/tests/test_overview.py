@@ -145,6 +145,14 @@ def test_overview_domain_helpers() -> None:
         )
         == "预览资料文件 / 系统管理员"
     )
+    assert (
+        humanize_audit_action(
+            "update",
+            "ai.prompts",
+            "编辑提示词模板 / 3edaf00e4bd54027afa9384dc9689be4",
+        )
+        == "编辑提示词模板"
+    )
     assert humanize_audit_action("download", "thinktank.knowledge", None) == "下载文件"
     assert "policy" in humanize_audit_action("custom", "policy", None)
 

@@ -39,6 +39,12 @@
   flex-shrink: 0;
 }
 
+.ov-control-bar .el-button {
+  min-height: 32px;
+  height: 32px;
+  padding: 0 12px;
+}
+
 /* 控制栏所有控件统一 32px 高度 */
 .ov-seg {
   display: inline-flex;
