@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, InfoFilled } from '@element-plus/icons-vue'
+import { Calendar, Download, InfoFilled } from '@element-plus/icons-vue'
 import { computed, onMounted, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 
@@ -73,6 +73,14 @@ const dateRangeText = computed(() => {
 const trendOption = computed(() =>
   overviewTrendOption(data.value?.trend ?? [], trendMetric.value, palette.value),
 )
+const isTrendEmpty = computed(() => {
+  const pts = data.value?.trend ?? []
+  if (!pts.length) return true
+  if (trendMetric.value === 'uv') return pts.every(p => p.uv === 0)
+  if (trendMetric.value === 'pv') return pts.every(p => p.pv === 0)
+  if (trendMetric.value === 'duration') return pts.every(p => p.duration_seconds === 0)
+  return pts.every(p => p.actions === 0)
+})
 const trendSubtitle = computed(() =>
   data.value?.window.granularity === 'hour'
     ? '按小时统计今日平台活跃变化，悬浮查看 4 项完整指标'
@@ -180,8 +188,7 @@ onMounted(() => void load())
 
           <el-select
             v-model="moduleKey"
-            size="small"
-            style="width: 126px"
+            style="width: 128px"
             aria-label="按模块筛选"
             @change="onFilterChange"
           >
@@ -195,8 +202,11 @@ onMounted(() => void load())
 
           <span
             v-if="dateRangeText"
-            class="ov-date-label"
-          >{{ dateRangeText }}</span>
+            class="ov-date-pill"
+          >
+            <el-icon><Calendar /></el-icon>
+            <span>{{ dateRangeText }}</span>
+          </span>
         </div>
 
         <div class="ov-control-right">
@@ -214,17 +224,17 @@ onMounted(() => void load())
 
           <el-popover
             placement="bottom-end"
-            :width="360"
+            :width="368"
             trigger="click"
           >
             <template #reference>
-              <el-button size="small">
+              <el-button>
                 <el-icon><InfoFilled /></el-icon>
                 <span>口径说明</span>
               </el-button>
             </template>
-            <div style="font-size: 12.5px; line-height: 1.7; color: var(--zt-ink-700)">
-              <div style="font-weight: 650; color: var(--zt-ink-900); margin-bottom: 6px">
+            <div class="ov-caliber-list">
+              <div class="ov-caliber-title">
                 数据统计口径说明
               </div>
               <div><strong>有效在线时长</strong>：仅在浏览器标签页前台可见、且 5 分钟内有键鼠/滚动交互时计时，切屏或挂机自动暂停。</div>
@@ -236,7 +246,6 @@ onMounted(() => void load())
           <el-button
             v-if="canExport"
             type="primary"
-            size="small"
             :loading="exporting"
             @click="onExport"
           >
@@ -304,12 +313,20 @@ onMounted(() => void load())
                 </button>
               </div>
             </div>
-            <div class="ov-panel-body">
-              <BaseChart
-                :option="trendOption"
-                height="280px"
-                label="平台活跃趋势图"
-              />
+            <div class="ov-panel-body ov-trend-body">
+              <div class="ov-trend-stage">
+                <BaseChart
+                  :option="trendOption"
+                  height="360px"
+                  label="平台活跃趋势图"
+                />
+                <div
+                  v-if="isTrendEmpty"
+                  class="ov-chart-empty"
+                >
+                  当前筛选条件下暂无趋势数据
+                </div>
+              </div>
             </div>
           </div>
 

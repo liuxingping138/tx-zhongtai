@@ -79,7 +79,7 @@ export function overviewTrendOption(
 
   return {
     animationDuration: 260,
-    grid: { top: 24, right: showAvg ? 84 : 20, bottom: 28, left: 46 },
+    grid: { top: 24, right: showAvg ? 84 : 24, bottom: 28, left: 46 },
     tooltip: {
       ...tooltipStyle(palette),
       trigger: 'axis',
@@ -97,10 +97,11 @@ export function overviewTrendOption(
       data: labels,
       axisLine: { lineStyle: { color: palette.border } },
       axisTick: { show: false },
-      axisLabel: { color: palette.inkMuted, fontSize: 11.5 },
+      axisLabel: { color: palette.inkMuted, fontSize: 11.5, showMaxLabel: true },
     },
     yAxis: {
       type: 'value',
+      min: 0,
       minInterval: metric === 'duration' ? 0 : 1,
       splitLine: { lineStyle: { color: palette.gridLine, type: 'dashed' } },
       axisLabel: { color: palette.inkMuted, fontSize: 11.5 },
@@ -109,7 +110,8 @@ export function overviewTrendOption(
       {
         name: meta.label,
         type: 'line',
-        smooth: 0.25,
+        smooth: 0.18,
+        smoothMonotone: 'x',
         symbol: 'circle',
         symbolSize: 7,
         showSymbol: points.length <= 16,

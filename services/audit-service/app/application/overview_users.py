@@ -183,6 +183,7 @@ def _merge_timeline(visits: list[UserPageVisit], events: list[AuditEvent], *, no
     pad = timedelta(seconds=TIMELINE_MATCH_PADDING_SECONDS)
     online_cutoff = now - timedelta(seconds=ONLINE_WINDOW_SECONDS)
 
+    latest_visit_key = visits[0].visit_key if visits else None
     for v in visits[:MAX_TIMELINE_ITEMS]:
         v_start = ensure_utc(v.entered_at)
         v_end = ensure_utc(v.last_active_at)
@@ -200,7 +201,7 @@ def _merge_timeline(visits: list[UserPageVisit], events: list[AuditEvent], *, no
             {
                 "started_at": v_start.isoformat(),
                 "ended_at": v_end.isoformat(),
-                "ongoing": v_end >= online_cutoff,
+                "ongoing": v.visit_key == latest_visit_key and v_end >= online_cutoff,
                 "duration_seconds": v.duration_seconds,
                 "module_key": v.module_key,
                 "module_name": module_display_name(v.module_key),

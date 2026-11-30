@@ -16,7 +16,12 @@ const emit = defineEmits<{
 const avgPv = computed(() =>
   props.kpis.uv > 0 ? (props.kpis.pv / props.kpis.uv).toFixed(1) : '0',
 )
-const totalHours = computed(() => (props.kpis.duration_seconds / 3600).toFixed(1))
+const durationDisplay = computed(() => {
+  const sec = props.kpis.duration_seconds
+  if (sec <= 0) return { val: '0', unit: '分钟' }
+  if (sec < 3600) return { val: String(Math.max(1, Math.round(sec / 60))), unit: '分钟' }
+  return { val: (sec / 3600).toFixed(1), unit: '小时' }
+})
 const uvDeltaText = computed(() => {
   const d = props.kpis.uv_delta
   if (d > 0) return `${props.prevLabel} +${d} 人`
@@ -84,8 +89,8 @@ const uvDeltaText = computed(() => {
         <span class="ov-kpi-label">有效在线时长</span>
       </div>
       <div class="ov-kpi-val-row">
-        <span class="ov-kpi-val">{{ totalHours }}</span>
-        <span class="ov-kpi-unit">小时</span>
+        <span class="ov-kpi-val">{{ durationDisplay.val }}</span>
+        <span class="ov-kpi-unit">{{ durationDisplay.unit }}</span>
       </div>
       <div class="ov-kpi-sub">
         <span>人均日活跃 <strong>{{ formatDuration(kpis.avg_daily_duration_seconds) }}</strong></span>
@@ -104,7 +109,7 @@ const uvDeltaText = computed(() => {
         <span class="ov-kpi-unit">次</span>
       </div>
       <div class="ov-kpi-sub">
-        <span>上传/下载/预览/审核/导出</span>
+        <span>上传 · 下载 · 审核 · 导出</span>
         <span :class="(kpis.action_delta_pct ?? 0) >= 0 ? 'ov-delta-up' : 'ov-delta-down'">
           {{ formatDeltaPct(kpis.action_delta_pct) }}
         </span>

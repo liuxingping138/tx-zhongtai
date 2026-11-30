@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Literal
+
+_UUID_SEGMENT_RE = re.compile(r"\s*/\s*[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b")
 
 BEIJING_TZ = timezone(timedelta(hours=8))
 ONLINE_WINDOW_SECONDS = 300
@@ -204,7 +207,7 @@ def format_duration_cn(seconds: int) -> str:
 
 
 def humanize_audit_action(action_code: str | None, module_code: str | None, summary: str | None) -> str:
-    clean_summary = (summary or "").strip()
+    clean_summary = _UUID_SEGMENT_RE.sub("", (summary or "").strip()).strip(" /")
     if clean_summary:
         return clean_summary
     act = (action_code or "").strip().lower()

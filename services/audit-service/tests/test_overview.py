@@ -137,6 +137,14 @@ def test_overview_domain_helpers() -> None:
     assert format_duration_cn(5400) == "1小时 30分"
     assert format_duration_cn(7200) == "2小时"
     assert humanize_audit_action("download", "thinktank.knowledge", "下载《白皮书.pdf》") == "下载《白皮书.pdf》"
+    assert (
+        humanize_audit_action(
+            "preview",
+            "thinktank.knowledge",
+            "预览资料文件 / 系统管理员 / 72f31dcd-28f7-576c-9fbd-08931a190b8e",
+        )
+        == "预览资料文件 / 系统管理员"
+    )
     assert humanize_audit_action("download", "thinktank.knowledge", None) == "下载文件"
     assert "policy" in humanize_audit_action("custom", "policy", None)
 

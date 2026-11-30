@@ -106,9 +106,10 @@ function barWidth(value: number, max: number): string {
       >
         <div
           v-if="!sortedPages.length"
-          class="ov-muted"
+          class="ov-empty-box"
         >
-          当前周期内该模块暂无页面浏览记录
+          <span>当前周期内「{{ activeModule.name }}」暂无页面浏览记录</span>
+          <span class="ov-muted">员工进入该模块任意页面后将实时开始累计</span>
         </div>
         <div
           v-for="page in sortedPages"

@@ -2,8 +2,7 @@
 .tt-stats {
   display: grid;
   gap: 14px;
-  max-width: 1480px;
-  margin: 0 auto;
+  width: 100%;
   padding-bottom: 16px;
 }
 

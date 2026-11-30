@@ -100,7 +100,7 @@ function activeBars(activeDays: number, maxDays: number): boolean[] {
             <th>员工与状态</th>
             <th>角色</th>
             <th
-              class="is-num is-sortable"
+              class="is-sortable"
               @click="toggleSort('active_days')"
             >
               活跃天数 {{ sortArrow('active_days') }}
@@ -161,7 +161,10 @@ function activeBars(activeDays: number, maxDays: number): boolean[] {
                   />
                 </div>
                 <div class="ov-emp-info">
-                  <span class="ov-emp-name">{{ row.display_name }}</span>
+                  <span class="ov-emp-name-row">
+                    <span class="ov-emp-name">{{ row.display_name }}</span>
+                    <span class="ov-emp-user">@{{ row.username }}</span>
+                  </span>
                   <span
                     v-if="row.online"
                     class="ov-emp-live"
@@ -180,7 +183,7 @@ function activeBars(activeDays: number, maxDays: number): boolean[] {
             <td>
               <span class="ov-role-tag">{{ row.roles.join(' / ') || '未分配角色' }}</span>
             </td>
-            <td class="is-num">
+            <td>
               <div class="ov-days-cell">
                 <span class="ov-days-bars">
                   <span
@@ -225,7 +228,7 @@ function activeBars(activeDays: number, maxDays: number): boolean[] {
               <span
                 v-else
                 class="ov-muted"
-              >周期内暂无访问记录</span>
+              >{{ row.actions > 0 ? '暂无页面停留记录' : '周期内未登录' }}</span>
             </td>
             <td
               class="is-num"
