@@ -155,6 +155,34 @@ def test_if_range_mismatch_sends_whole_file(client: tuple[TestClient, list[str],
     assert res.status_code == 206 and res.content == BODY[:10]
 
 
+def test_if_match_mismatch_returns_412_instead_of_mixing_files(
+    client: tuple[TestClient, list[str], AsyncMock],
+) -> None:
+    """阅读器每段 Range 带打开时的 ETag：缓存重做后 ETag 变了、或退回成摘要 txt，回 412 让它重开。"""
+
+    http, _authorized, service = client
+    res = http.get(_url(), headers={"Range": "bytes=0-9", "If-Match": ETAG})
+    assert res.status_code == 206 and res.content == BODY[:10]
+    res = http.get(_url(), headers={"Range": "bytes=0-9", "If-Match": f'W/{ETAG}, "other"'})
+    assert res.status_code == 206
+
+    res = http.get(_url(), headers={"Range": "bytes=10-19", "If-Match": '"rebuilt-before"'})
+    assert res.status_code == 412
+    assert res.content == b"" and "content-range" not in res.headers
+    assert res.headers["etag"] == ETAG and res.headers["cache-control"] == "private, no-store"
+
+    # 重做失败退回摘要：没有 ETag，带 If-Match 的一律 412，不把文字当 PDF 字节送回去
+    service.side_effect = None
+    service.return_value = knowledge_preview.FileStreamResult(
+        stream=knowledge.single_chunk_stream(b"summary"),
+        filename="a.pptx.txt",
+        media_type="text/plain; charset=utf-8",
+        content_length=7,
+    )
+    res = http.get(_url(), headers={"Range": "bytes=0-9", "If-Match": ETAG})
+    assert res.status_code == 412 and "etag" not in res.headers
+
+
 def test_head_returns_headers_only(client: tuple[TestClient, list[str], AsyncMock]) -> None:
     http, _authorized, _service = client
     res = http.head(_url())
@@ -228,6 +256,7 @@ async def test_pdf_preview_is_cached_ranged_and_download_stays_original(
     row = _pdf_row(len(BODY))
     monkeypatch.setattr(knowledge, "get_settings", lambda: preview_settings(tmp_path))
     monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row))
     monkeypatch.setattr(knowledge.repo, "add_op_log", AsyncMock())
     monkeypatch.setattr(knowledge, "enqueue_event", AsyncMock())
     no_pdf_tools(monkeypatch)
@@ -290,6 +319,7 @@ async def test_pdf_preview_falls_back_to_original_when_cache_fails(
     row = _pdf_row(len(BODY))
     monkeypatch.setattr(knowledge, "get_settings", lambda: preview_settings(tmp_path))
     monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row))
     monkeypatch.setattr(knowledge_preview.pdf_optimize, "prepare_pdf_preview", AsyncMock(return_value=None))
 
     res = await knowledge.stream_file_content(

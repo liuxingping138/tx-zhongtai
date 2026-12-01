@@ -10,12 +10,13 @@ from fastapi.responses import Response, StreamingResponse
 from platform_common.http_utils import content_disposition as build_content_disposition
 from starlette.background import BackgroundTask
 
-from app.common.preview import FileStreamResult, close_file_stream
+from app.common.preview import FileStreamResult, close_file_stream, etag_matches
 from app.core import preview_cache
 
 _RANGE_SPEC = re.compile(r"^(\d*)-(\d*)$")
 _HTTP_PARTIAL = 206
 _HTTP_NOT_MODIFIED = 304
+_HTTP_PRECONDITION_FAILED = 412
 _HTTP_RANGE_NOT_SATISFIABLE = 416
 
 CloseFn = Callable[[FileStreamResult], Awaitable[None]]
@@ -137,6 +138,23 @@ def _ranged_response(
     if isinstance(res.stream, preview_cache.FileChunks):
         res.stream.select_range(selected.start, selected.length)
     return streamed(res, headers, status_code=_HTTP_PARTIAL, closer=closer)
+
+
+def if_match_failed(
+    res: FileStreamResult, if_match: str | None, *, closer: CloseFn = close_file_stream
+) -> Response | None:
+    """阅读器打开文档时记下 ETag，之后每段 Range 都带 If-Match；对不上回 412（让它重开），对得上或没带回 None。
+
+    看的途中预览缓存被淘汰重做（gs / qpdf 每次输出的字节不同）、或重做失败退回摘要 txt，ETag 就变了：
+    不回 412 的话阅读器会把两份文件的字节拼在一起画。PDF.js 不发 If-Range，光靠 If-Range 拦不住。
+    """
+
+    if if_match is None or etag_matches(if_match, res.etag):
+        return None
+    headers = {"Cache-Control": "private, no-store"}
+    if res.etag:
+        headers["ETag"] = res.etag
+    return _closed(res, headers, status_code=_HTTP_PRECONDITION_FAILED, closer=closer)
 
 
 def inline_content_response(

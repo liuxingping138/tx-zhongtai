@@ -287,6 +287,7 @@ async def test_stream_office_preview_cache_and_fallback(monkeypatch: pytest.Monk
     monkeypatch.setattr(knowledge, "get_settings", lambda: settings)
     no_pdf_tools(monkeypatch)
     monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row))
     monkeypatch.setattr(knowledge.repo, "is_favorited", AsyncMock(return_value=False))
     monkeypatch.setattr(knowledge.repo, "add_op_log", AsyncMock())
     monkeypatch.setattr(knowledge, "enqueue_event", AsyncMock())
@@ -331,6 +332,7 @@ async def test_stream_office_preview_cache_and_fallback(monkeypatch: pytest.Monk
     # 4. 对象存储连不上（真实的 stream_object 在没有本地副本时抛错）返回 503，而不是悄悄回摘要
     row2 = _pptx_row()
     monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row2))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row2))
     monkeypatch.setattr(storage, "stream_object", AsyncMock(side_effect=storage.StorageUnavailableError("down")))
     with pytest.raises(ApiError) as exc_info:
         await knowledge.read_file_content(session, actor=ACTOR, access=FULL_ACCESS, file_id=row2.id, for_download=False)

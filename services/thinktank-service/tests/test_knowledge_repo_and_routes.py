@@ -506,3 +506,37 @@ def test_upload_tags_with_skipped_file_returns_latin1_safe_header(monkeypatch: p
         assert "filename*=UTF-8''" in skipped_res.headers["content-disposition"]
     finally:
         app.dependency_overrides.clear()
+
+
+def test_upload_reads_tags_from_form_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _db():  # type: ignore[no-untyped-def]
+        yield None
+
+    app.dependency_overrides[get_db_session] = _db
+    app.dependency_overrides[knowledge_routes.get_knowledge_access] = lambda: FULL_ACCESS
+    for route in iter_api_routes(app):
+        for dep in route.dependant.dependencies:
+            if dep.name in {"actor", "_"}:
+                app.dependency_overrides[dep.call] = lambda: ACTOR
+    upload_mock = AsyncMock(return_value={"id": str(uuid.uuid4())})
+    monkeypatch.setattr(knowledge_routes.write_service, "upload_knowledge_file", upload_mock)
+    try:
+        client = TestClient(app, headers={"Authorization": "Bearer test"})
+        # 标签走 multipart 表单字段：几千字的备注也不进 URL；查询串传参的旧前端仍兼容
+        long_remark = "备注" * 3000
+        res_form = client.post(
+            "/api/v1/thinktank/knowledge/upload?operator_type=电信",
+            files={"file": ("demo.pdf", b"%PDF", "application/pdf")},
+            data={"file_type": "产品", "industry_type": "教育", "remark": long_remark},
+        )
+        assert res_form.status_code == 201
+        sent = upload_mock.await_args.kwargs
+        assert sent["filename"] == "demo.pdf"
+        assert sent["metadata"] == {
+            "operator_type": "电信",
+            "file_type": "产品",
+            "industry_type": "教育",
+            "remark": long_remark,
+        }
+    finally:
+        app.dependency_overrides.clear()

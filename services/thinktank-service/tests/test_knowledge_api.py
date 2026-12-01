@@ -13,9 +13,10 @@ from unittest.mock import AsyncMock
 import pytest
 from fastapi.testclient import TestClient
 from platform_common.actors import Actor
-from platform_common.errors import ApiError, PermissionDeniedError, VersionConflictError
+from platform_common.errors import ApiError, NotFoundError, PermissionDeniedError, VersionConflictError
 from platform_common.route_audit import iter_api_routes
 
+from app.common import storage_cleanup
 from app.core import preview_cache
 from app.core.database import get_db_session
 from app.knowledge.api import routes as knowledge_routes
@@ -101,6 +102,7 @@ async def test_preview_favorite_download_logs_and_audit(monkeypatch: pytest.Monk
     op_logs: list[dict[str, Any]] = []
     events = _hook_events(monkeypatch, knowledge)
     monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row))
     monkeypatch.setattr(knowledge.repo, "is_favorited", AsyncMock(return_value=False))
     monkeypatch.setattr(knowledge.repo, "set_favorite", AsyncMock(return_value=True))
     monkeypatch.setattr(
@@ -171,6 +173,7 @@ async def test_access_denied_records_audit_and_commits(monkeypatch: pytest.Monke
     row = _sample_file(file_type="产品", industry_type="金融")
     events = _hook_events(monkeypatch, knowledge)
     monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row))
     monkeypatch.setattr(knowledge.repo, "get_for_update", AsyncMock(return_value=row))
 
     export_only = KnowledgeAccess.from_levels(
@@ -290,7 +293,7 @@ async def test_export_undefined_and_upload_tags(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setattr(export_import.repo, "count_filtered", AsyncMock(return_value=1))
     monkeypatch.setattr(export_import.repo, "list_filtered", AsyncMock(return_value=[undef_row]))
     monkeypatch.setattr(export_import.repo, "get_for_update", AsyncMock(side_effect=[undef_row, None]))
-    monkeypatch.setattr(export_import.repo, "get_by_file_name", AsyncMock(return_value=None))
+    monkeypatch.setattr(export_import.repo, "ids_by_file_name", AsyncMock(return_value=[]))
     monkeypatch.setattr(export_import.repo, "add_op_log", AsyncMock())
 
     session = _Session()
@@ -383,6 +386,7 @@ async def test_export_undefined_and_upload_tags(monkeypatch: pytest.MonkeyPatch)
 async def test_storage_unavailable_and_upload_rollback_cleanup(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     row = _sample_file(file_type="产品", industry_type="金融", storage_path="knowledgeBase/sample.pdf")
     monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row))
     monkeypatch.setattr(
         knowledge.storage,
         "stream_object",
@@ -528,6 +532,7 @@ async def test_stream_file_content_and_commit_orphan_cleanup(monkeypatch: pytest
         knowledge, "get_settings", lambda: SimpleNamespace(storage_dir=str(tmp_path), minio_endpoint="")
     )
     monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row))
     monkeypatch.setattr(knowledge.repo, "add_op_log", AsyncMock())
     _hook_events(monkeypatch, knowledge)
 
@@ -541,23 +546,27 @@ async def test_stream_file_content_and_commit_orphan_cleanup(monkeypatch: pytest
     chunks = [chunk async for chunk in res.stream]
     assert b"".join(chunks) == b"%PDF-1.4 stream-data"
 
-    # commit 阶段抛错同样触发对象补偿清理
+    # commit 阶段抛错：另开会话确认确实没落库才删对象；其实已落库（回包时断连）或确认不了，都留着对象不删
     monkeypatch.setattr(knowledge_write, "get_settings", lambda: SimpleNamespace(storage_dir=str(tmp_path)))
     monkeypatch.setattr(knowledge_write.storage, "save_object", AsyncMock())
-    cleanup_mock = AsyncMock()
-    monkeypatch.setattr(knowledge_write.storage, "delete_object", cleanup_mock)
-    commit_fail_session = _Session()
-    commit_fail_session.commit = AsyncMock(side_effect=RuntimeError("commit_boom"))
-    with pytest.raises(RuntimeError, match="commit_boom"):
-        await knowledge_write.upload_knowledge_file(
-            commit_fail_session,  # type: ignore[arg-type]
-            actor=ACTOR,
-            access=FULL_ACCESS,
-            filename="方案.pdf",
-            content=b"%PDF",
-            metadata={"file_type": "产品", "industry_type": "教育"},
-        )
-    assert cleanup_mock.await_count == 1
+    for committed, deletes in ((False, 1), (True, 0), (None, 0)):
+        cleanup_mock = AsyncMock()
+        monkeypatch.setattr(storage_cleanup.storage, "delete_object", cleanup_mock)
+        check = AsyncMock(return_value=committed)
+        monkeypatch.setattr(storage_cleanup, "row_committed", check)
+        commit_fail_session = _Session()
+        commit_fail_session.commit = AsyncMock(side_effect=RuntimeError("commit_boom"))
+        with pytest.raises(RuntimeError, match="commit_boom"):
+            await knowledge_write.upload_knowledge_file(
+                commit_fail_session,  # type: ignore[arg-type]
+                actor=ACTOR,
+                access=FULL_ACCESS,
+                filename="方案.pdf",
+                content=b"%PDF",
+                metadata={"file_type": "产品", "industry_type": "教育"},
+            )
+        assert check.await_args.args[0] is KnowledgeFile
+        assert cleanup_mock.await_count == deletes
 
 
 async def test_filename_strips_path_components_and_rename_preserves_preview_routing(
@@ -586,18 +595,20 @@ async def test_filename_strips_path_components_and_rename_preserves_preview_rout
     row: KnowledgeFile = session.added[0]
     monkeypatch.setattr(knowledge_write.repo, "get_for_update", AsyncMock(return_value=row))
     monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row))
 
-    # 改名携带路径分隔符时只保留纯文件名，并拒绝纯目录/点号
+    # 改名是展示名称：/ 和 \\ 原样保留（名称不参与拼存储路径），只去掉控制字符，拒绝空名和纯点号
     renamed = await knowledge_write.update_metadata(
         session,  # type: ignore[arg-type]
         actor=ACTOR,
         access=FULL_ACCESS,
         file_id=row.id,
-        data={"version": 1, "file_name": "../../secret/伪装名称.docx"},
+        data={"version": 1, "file_name": "2024/2025 年度\r\n汇报.docx"},
     )
-    assert renamed["file_name"] == "伪装名称.docx"
+    assert renamed["file_name"] == "2024/2025 年度汇报.docx"
+    assert row.storage_path.startswith("knowledgeBase/")
 
-    for bad_name in ("folder/", r"folder\\", "..", "."):
+    for bad_name in ("  ", "\x00", "..", "."):
         with pytest.raises(ApiError, match="不能为空"):
             await knowledge_write.update_metadata(
                 session,  # type: ignore[arg-type]
@@ -625,3 +636,248 @@ async def test_filename_strips_path_components_and_rename_preserves_preview_rout
     dl = await knowledge.read_file_content(session, actor=ACTOR, access=FULL_ACCESS, file_id=row.id, for_download=True)  # type: ignore[arg-type]
     assert dl.media_type == "application/pdf"
     assert dl.content == b"%PDF-1.7 body"
+
+
+async def test_retired_codebook_value_does_not_block_editing_other_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    """码表停用或改名后，旧值留在记录上：改别的字段照常保存，只有把它改成新的非法值才 422。"""
+
+    row = _sample_file(product_type="已停用产品", market_category="旧市场类别")
+    monkeypatch.setattr(knowledge_write, "get_thinktank_dicts", AsyncMock(return_value={}))
+    monkeypatch.setattr(knowledge_write.repo, "get_for_update", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge_write.repo, "add_op_log", AsyncMock())
+    monkeypatch.setattr(knowledge_write.repo, "is_favorited", AsyncMock(return_value=False))
+    _hook_events(monkeypatch, knowledge_write)
+    session = _Session()
+    # 前端保存带全部字段
+    full = {field: getattr(row, field) for field in knowledge_write.EDITABLE_FIELDS}
+
+    out = await knowledge_write.update_metadata(
+        session,  # type: ignore[arg-type]
+        actor=ACTOR,
+        access=FULL_ACCESS,
+        file_id=row.id,
+        data={**full, "version": 1, "remark": "补充说明"},
+    )
+    assert out["remark"] == "补充说明"
+    assert out["product_type"] == "已停用产品"
+
+    with pytest.raises(ApiError, match="不支持的产品类型"):
+        await knowledge_write.update_metadata(
+            session,  # type: ignore[arg-type]
+            actor=ACTOR,
+            access=FULL_ACCESS,
+            file_id=row.id,
+            data={**full, "version": 2, "product_type": "另一个不存在的产品"},
+        )
+
+
+async def test_tag_import_keeps_retired_codebook_values(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _sample_file(file_type="", is_defined=False, market_category="旧市场类别")
+    monkeypatch.setattr(export_import.repo, "get_for_update", AsyncMock(return_value=row))
+    monkeypatch.setattr(export_import.repo, "add_op_log", AsyncMock())
+    # 「导出未定义」回传整行：没改的旧值不拦，补上的文件类型照常写入
+    row_dict = {field: str(getattr(row, field) or "") for field in export_import.TAG_WRITABLE_FIELDS}
+    row_dict.update({"id": str(row.id), "file_type": "产品"})
+    status, reason = await export_import._process_tag_row(
+        _Session(),  # type: ignore[arg-type]
+        row_dict=row_dict,
+        actor=ACTOR,
+        access=FULL_ACCESS,
+        now=NOW,
+        dicts={},
+    )
+    assert (status, reason) == ("updated", None)
+    assert row.file_type == "产品"
+    assert row.market_category == "旧市场类别"
+
+
+async def test_preview_and_favorite_return_404_when_deleted_concurrently(monkeypatch: pytest.MonkeyPatch) -> None:
+    """删除在途时 FOR KEY SHARE 等它提交后读不到行：回 404，不去插日志、收藏撞外键回 500。"""
+
+    add_log = AsyncMock()
+    set_fav = AsyncMock()
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=None))
+    monkeypatch.setattr(knowledge.repo, "add_op_log", add_log)
+    monkeypatch.setattr(knowledge.repo, "set_favorite", set_fav)
+    session = _Session()
+    missing = uuid.uuid4()
+    with pytest.raises(NotFoundError):
+        await knowledge.preview_knowledge(session, actor=ACTOR, access=FULL_ACCESS, file_id=missing)  # type: ignore[arg-type]
+    for favorite in (True, False):
+        with pytest.raises(NotFoundError):
+            await knowledge.toggle_favorite(
+                session,  # type: ignore[arg-type]
+                actor=ACTOR,
+                access=FULL_ACCESS,
+                file_id=missing,
+                favorite=favorite,
+            )
+    add_log.assert_not_awaited()
+    set_fav.assert_not_awaited()
+
+
+async def test_download_returns_404_and_closes_stream_when_deleted_while_opening(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    row = _sample_file(storage_path="knowledge/doc.pdf")
+    (tmp_path / "knowledge").mkdir()
+    (tmp_path / "knowledge/doc.pdf").write_bytes(b"%PDF-1.4 sample")
+    monkeypatch.setattr(knowledge, "get_settings", lambda: preview_settings(tmp_path))
+    monkeypatch.setattr(knowledge.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=None))
+    add_log = AsyncMock()
+    monkeypatch.setattr(knowledge.repo, "add_op_log", add_log)
+    close = AsyncMock()
+    monkeypatch.setattr(knowledge.storage, "close_stream", close)
+
+    with pytest.raises(NotFoundError):
+        await knowledge.stream_file_content(
+            _Session(),  # type: ignore[arg-type]
+            actor=ACTOR,
+            access=FULL_ACCESS,
+            file_id=row.id,
+            for_download=True,
+        )
+    close.assert_awaited_once()
+    add_log.assert_not_awaited()
+
+
+def _tag_row(row: KnowledgeFile, **changes: str) -> dict[str, str]:
+    """「导出未定义数据」导出的一行（带版本号），再按 changes 改几格。"""
+
+    out = export_import._undefined_row(row)
+    out.update(changes)
+    return {key: str(value) for key, value in out.items()}
+
+
+async def _import_one(row_dict: dict[str, str]) -> tuple[str, str | None]:
+    return await export_import._process_tag_row(
+        _Session(),  # type: ignore[arg-type]
+        row_dict=row_dict,
+        actor=ACTOR,
+        access=FULL_ACCESS,
+        now=NOW,
+        dicts={},
+    )
+
+
+async def test_tag_import_skips_rows_changed_since_export(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _sample_file(version=3, remark="")
+    monkeypatch.setattr(export_import.repo, "get_for_update", AsyncMock(return_value=row))
+    monkeypatch.setattr(export_import.repo, "add_op_log", AsyncMock())
+    exported = _tag_row(row)
+    assert exported["version"] == "3"
+
+    # 导出后别人改过（版本 3 → 4）：有改动的行跳过，不覆盖别人的修改
+    row.version = 4
+    status, reason = await _import_one({**exported, "remark": "导出后补的备注"})
+    assert status == "skipped"
+    assert reason is not None and "版本 3 → 4" in reason
+    assert row.remark == ""
+    # 没有改动的行不拦
+    assert await _import_one(exported) == ("unchanged", None)
+    # 版本号对得上照常写入；Excel 里数字写成 4.0 也认
+    assert await _import_one({**exported, "version": "4.0", "remark": "导出后补的备注"}) == ("updated", None)
+    assert row.remark == "导出后补的备注" and row.version == 5
+    # 没有版本号这一列（旧模板）照旧写入
+    legacy = {k: v for k, v in exported.items() if k != "version"}
+    assert await _import_one({**legacy, "remark": "旧模板"}) == ("updated", None)
+    assert (await _import_one({**exported, "version": "abc", "remark": "x"}))[0] == "skipped"
+    assert (await _import_one({**exported, "version": "inf", "remark": "x"}))[0] == "skipped"
+    assert (await _import_one({**exported, "version": "6.5", "remark": "x"}))[0] == "skipped"
+
+
+async def test_tag_import_by_name_refuses_to_guess_between_duplicates(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _sample_file()
+    ids_by_name = AsyncMock(return_value=[row.id, uuid.uuid4()])
+    get_for_update = AsyncMock(return_value=row)
+    monkeypatch.setattr(export_import.repo, "ids_by_file_name", ids_by_name)
+    monkeypatch.setattr(export_import.repo, "get_for_update", get_for_update)
+    monkeypatch.setattr(export_import.repo, "add_op_log", AsyncMock())
+    by_name = {"file_name": row.file_name, "remark": "按名称改"}
+
+    status, reason = await _import_one(by_name)
+    assert status == "skipped" and reason is not None and "文件ID" in reason
+    get_for_update.assert_not_awaited()
+    # 只在这个人看得到的范围里数同名，不泄露看不到的文件
+    assert ids_by_name.await_args.kwargs["access"] is FULL_ACCESS
+
+    ids_by_name.return_value = [row.id]
+    assert await _import_one(by_name) == ("updated", None)
+    assert row.remark == "按名称改"
+
+
+async def test_unfavorite_works_after_scope_revoked(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _sample_file(file_type="产品", industry_type="金融")
+    events = _hook_events(monkeypatch, knowledge)
+    monkeypatch.setattr(knowledge.repo, "get_for_key_share", AsyncMock(return_value=row))
+    monkeypatch.setattr(knowledge.repo, "set_favorite", AsyncMock(return_value=True))
+    monkeypatch.setattr(knowledge.repo, "add_op_log", AsyncMock())
+    no_finance = KnowledgeAccess.from_levels(
+        {"thinktank.file_type.product": "READ", "thinktank.industry_type.edu": "READ"}
+    )
+    session = _Session()
+
+    with pytest.raises(PermissionDeniedError):
+        await knowledge.toggle_favorite(session, actor=ACTOR, access=no_finance, file_id=row.id, favorite=True)  # type: ignore[arg-type]
+    res = await knowledge.toggle_favorite(session, actor=ACTOR, access=no_finance, file_id=row.id, favorite=False)  # type: ignore[arg-type]
+    assert res == {"id": str(row.id), "is_favorited": False}
+    assert events[-1]["event_type"] == "thinktank.knowledge.unfavorited"
+
+
+async def test_upload_cleans_up_object_when_request_cancelled(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setattr(knowledge_write, "get_settings", lambda: SimpleNamespace(storage_dir=str(tmp_path)))
+    monkeypatch.setattr(knowledge_write.storage, "save_object", AsyncMock())
+    delete = AsyncMock()
+    monkeypatch.setattr(storage_cleanup.storage, "delete_object", delete)
+    _hook_events(monkeypatch, knowledge_write)
+    monkeypatch.setattr(knowledge_write.repo, "add_op_log", AsyncMock())
+    session = _Session()
+    session.flush = AsyncMock(side_effect=asyncio.CancelledError())  # 客户端断开，请求被取消
+    with pytest.raises(asyncio.CancelledError):
+        await knowledge_write.upload_knowledge_file(
+            session,  # type: ignore[arg-type]
+            actor=ACTOR,
+            access=FULL_ACCESS,
+            filename="方案.pdf",
+            content=b"%PDF",
+            metadata={"file_type": "产品", "industry_type": "教育"},
+        )
+    delete.assert_awaited_once()  # COMMIT 之前取消的，一定没落库，直接删
+
+
+async def test_delete_succeeds_even_if_local_object_removal_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    row = _sample_file()
+    row.storage_path = knowledge_write.storage.new_object_key(row.id, "pdf")
+    monkeypatch.setattr(knowledge_write.repo, "get_for_update", AsyncMock(return_value=row))
+    _hook_events(monkeypatch, knowledge_write)
+    monkeypatch.setattr(knowledge_write, "drop_preview_cache", AsyncMock())
+    monkeypatch.setattr(storage_cleanup.storage, "delete_object", AsyncMock(side_effect=PermissionError("ro fs")))
+    session = _Session()
+    assert await knowledge_write.delete_knowledge_file(
+        session,  # type: ignore[arg-type]
+        actor=ACTOR,
+        access=FULL_ACCESS,
+        file_id=row.id,
+    ) == {"deleted": True}
+    assert session.commit.await_count == 1
+
+
+async def test_upload_slots_cap_concurrent_uploads() -> None:
+    from app.core import upload_slots
+
+    entered = 0
+    release = asyncio.Event()
+
+    async def _upload() -> None:
+        nonlocal entered
+        async with upload_slots.hold():
+            entered += 1
+            await release.wait()
+
+    tasks = [asyncio.create_task(_upload()) for _ in range(upload_slots.MAX_UPLOADS + 2)]
+    await asyncio.sleep(0)
+    assert entered == upload_slots.MAX_UPLOADS  # 多出来的排队，请求体还没读、不占内存
+    release.set()
+    await asyncio.gather(*tasks)
+    assert entered == upload_slots.MAX_UPLOADS + 2

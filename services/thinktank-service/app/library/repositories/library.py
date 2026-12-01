@@ -76,6 +76,21 @@ async def get_for_update(session: AsyncSession, spec: LibrarySpec, file_id: uuid
     return await session.get(spec.file_model, file_id, with_for_update=True)
 
 
+# 同资料库（app/knowledge/repositories/knowledge.py 的 KEY_SHARE）：要插外键行的读拿 FOR KEY SHARE，和删除互斥。
+KEY_SHARE = {"read": True, "key_share": True}
+
+
+async def get_for_key_share(session: AsyncSession, spec: LibrarySpec, file_id: uuid.UUID) -> Any | None:
+    return await session.get(spec.file_model, file_id, with_for_update=KEY_SHARE)
+
+
+async def ids_by_title(session: AsyncSession, spec: LibrarySpec, title: str, *, limit: int) -> list[uuid.UUID]:
+    model = spec.file_model
+    col = spec.column(spec.title_field)
+    stmt = select(model.id).where(col == title).order_by(model.uploaded_at.desc(), model.id.desc()).limit(limit)
+    return list((await session.execute(stmt)).scalars())
+
+
 async def get_by_title(session: AsyncSession, spec: LibrarySpec, title: str) -> Any | None:
     model = spec.file_model
     col = spec.column(spec.title_field)

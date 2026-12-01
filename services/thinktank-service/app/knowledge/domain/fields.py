@@ -38,6 +38,8 @@ UNDEFINED_TAG_COLUMNS: tuple[ColumnSpec, ...] = (
     ColumnSpec("file_suffix", "文件后缀"),
     ColumnSpec("uploaded_at", "上传时间"),
     ColumnSpec("remark", "备注"),
+    # 导出时的版本号，上传标签时据此发现导出后被别人改过的记录（只读，不写回）
+    ColumnSpec("version", "版本号"),
 )
 
 TAG_WRITABLE_FIELDS: tuple[str, ...] = (

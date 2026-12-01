@@ -3,20 +3,20 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
 from platform_common.actors import Actor
-from platform_common.clock import format_beijing
 from platform_common.errors import NotFoundError, PermissionDeniedError
 from platform_common.filters import Filters
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.audit_emit import enqueue_event
 from app.common.codebook_client import get_thinktank_dicts
-from app.common.upload_utils import format_size
 from app.core import office_preview, storage
 from app.core.config import get_settings
+from app.knowledge.application.knowledge_out import log_out, to_out
 from app.knowledge.application.knowledge_preview import (
     PDF_MEDIA_TYPE,
     FileStreamResult,
@@ -29,7 +29,7 @@ from app.knowledge.application.knowledge_preview import (
     open_storage_or_summary,
     single_chunk_stream,
 )
-from app.knowledge.domain.models import KnowledgeFile, KnowledgeOpLog
+from app.knowledge.domain.models import KnowledgeFile
 from app.knowledge.domain.scopes import KnowledgeAccess
 from app.knowledge.repositories import knowledge as repo
 
@@ -41,52 +41,17 @@ class FileContentResult:
     media_type: str
 
 
-def to_out(row: KnowledgeFile, *, is_favorited: bool, access: KnowledgeAccess) -> dict[str, Any]:
-    return {
-        "id": str(row.id),
-        "file_name": row.file_name,
-        "file_type": row.file_type,
-        "operator_type": row.operator_type,
-        "depart_affiliation": row.depart_affiliation,
-        "industry_type": row.industry_type,
-        "app_scenario": row.app_scenario,
-        "market_category": row.market_category,
-        "product_type": row.product_type,
-        "product_sub_type": row.product_sub_type,
-        "prov_name": row.prov_name,
-        "data_time": row.data_time,
-        "uploaded_at": format_beijing(row.uploaded_at),
-        "file_suffix": row.file_suffix,
-        "file_size_bytes": row.file_size_bytes,
-        "file_size_display": format_size(row.file_size_bytes),
-        "remark": row.remark,
-        "is_defined": row.is_defined,
-        "is_favorited": is_favorited,
-        "can_download": access.can_download_record(row.file_type, row.industry_type),
-        "can_export": access.can_export_record(row.file_type, row.industry_type),
-        "can_edit": access.can_edit_record(row.file_type, row.industry_type),
-        "version": row.version,
-        "created_at": format_beijing(row.created_at),
-        "created_by_name": row.created_by_name,
-        "updated_at": format_beijing(row.updated_at),
-        "updated_by_name": row.updated_by_name,
-    }
+async def require_file(
+    session: AsyncSession, file_id: uuid.UUID, *, lock: bool = False, key_share: bool = False
+) -> KnowledgeFile:
+    """`lock`：要改、删这一行；`key_share`：要插日志、收藏等指向它的外键行（见 repo.KEY_SHARE）。"""
 
-
-def _log_out(row: KnowledgeOpLog) -> dict[str, Any]:
-    return {
-        "id": str(row.id),
-        "file_id": str(row.file_id),
-        "actor_id": row.actor_id,
-        "actor_name": row.actor_name,
-        "op_type": row.op_type,
-        "detail": row.detail,
-        "created_at": format_beijing(row.created_at),
-    }
-
-
-async def require_file(session: AsyncSession, file_id: uuid.UUID, *, lock: bool = False) -> KnowledgeFile:
-    row = await (repo.get_for_update(session, file_id) if lock else repo.get_by_id(session, file_id))
+    if lock:
+        row = await repo.get_for_update(session, file_id)
+    elif key_share:
+        row = await repo.get_for_key_share(session, file_id)
+    else:
+        row = await repo.get_by_id(session, file_id)
     if row is None:
         raise NotFoundError("资料文件不存在")
     return row
@@ -202,7 +167,7 @@ async def get_detail(
 async def preview_knowledge(
     session: AsyncSession, *, actor: Actor, access: KnowledgeAccess, file_id: uuid.UUID
 ) -> dict[str, Any]:
-    row = await require_file(session, file_id)
+    row = await require_file(session, file_id, key_share=True)
     await assert_read(session, actor, access, row, "preview")
     fav = await repo.is_favorited(session, user_id=actor.id, file_id=row.id)
     await repo.add_op_log(
@@ -270,6 +235,24 @@ async def _record_download_audit(session: AsyncSession, actor: Actor, row: Knowl
     )
 
 
+async def _audit_download_or_close(
+    session: AsyncSession, actor: Actor, row: KnowledgeFile, stream: AsyncIterator[bytes]
+) -> None:
+    """记下载日志并提交；失败就关掉已打开的存储流再抛出。
+
+    打开存储前交还过连接、锁已释放：记日志前重新拿 KEY SHARE，这会儿被删了回 404，不在插日志时撞外键回 500。
+    """
+
+    try:
+        if await repo.get_for_key_share(session, row.id) is None:
+            raise NotFoundError("资料文件不存在")
+        await _record_download_audit(session, actor, row)
+        await session.commit()
+    except BaseException:
+        await storage.close_stream(stream)
+        raise
+
+
 async def read_file_content(
     session: AsyncSession,
     *,
@@ -333,12 +316,7 @@ async def stream_file_content(
     await session.commit()
     stream, filename, media_type, size, etag = await open_storage_or_summary(settings, row, for_download=for_download)
     if for_download:
-        try:
-            await _record_download_audit(session, actor, row)
-            await session.commit()
-        except Exception:
-            await storage.close_stream(stream)
-            raise
+        await _audit_download_or_close(session, actor, row, stream)
     return FileStreamResult(stream=stream, filename=filename, media_type=media_type, content_length=size, etag=etag)
 
 
@@ -356,8 +334,10 @@ async def toggle_favorite(
     file_id: uuid.UUID,
     favorite: bool,
 ) -> dict[str, Any]:
-    row = await require_file(session, file_id)
-    await assert_read(session, actor, access, row, "favorite" if favorite else "unfavorite")
+    row = await require_file(session, file_id, key_share=True)
+    # 取消收藏只动自己的收藏行：范围被收回后也要能清掉，不然这些收藏一直留着、权限恢复时又冒出来
+    if favorite:
+        await assert_read(session, actor, access, row, "favorite")
     changed = await repo.set_favorite(session, user_id=actor.id, file_id=row.id, favorite=favorite)
     if changed:
         op_label = "收藏" if favorite else "取消收藏"
@@ -397,4 +377,4 @@ async def list_logs(
     row = await require_file(session, file_id)
     await assert_read(session, actor, access, row, "logs")
     items, total = await repo.list_op_logs(session, file_id=row.id, page=page, page_size=page_size)
-    return {"items": [_log_out(item) for item in items], "total": total, "page": page, "page_size": page_size}
+    return {"items": [log_out(item) for item in items], "total": total, "page": page, "page_size": page_size}

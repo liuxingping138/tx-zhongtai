@@ -21,9 +21,10 @@ from platform_common.http_utils import (
 from pydantic import BaseModel
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.content_response import content_disposition, inline_content_response, streamed
+from app.common.content_response import content_disposition, if_match_failed, inline_content_response, streamed
 from app.common.security import LibraryAccess, classified, get_library_access, require_thinktank_permission
 from app.common.upload_utils import read_upload_with_fields
+from app.core import upload_slots
 from app.core.config import Settings, get_settings
 from app.core.database import get_db_session
 from app.library.api.schemas import ProposalPatch, ReportPatch, proposal_filters, report_filters
@@ -119,16 +120,18 @@ def _register_collection_routes(router: APIRouter, spec: LibrarySpec, filters_de
         access: LibraryAccess = Depends(get_library_access),
         settings: Settings = Depends(get_settings),
     ) -> JSONResponse:
-        content, filename, metadata = await read_upload_with_fields(
-            request, settings.upload_max_bytes, missing=spec.missing_upload_msg
-        )
-        created = await write_service.upload_file(
-            session,
-            spec,
-            actor=actor,
-            access=access,
-            payload=write_service.UploadPayload(filename=filename, content=content, metadata=metadata),
-        )
+        # 整份文件在内存里：同时处理的上传有上限，见 upload_slots
+        async with upload_slots.hold():
+            content, filename, metadata = await read_upload_with_fields(
+                request, settings.upload_max_bytes, missing=spec.missing_upload_msg
+            )
+            created = await write_service.upload_file(
+                session,
+                spec,
+                actor=actor,
+                access=access,
+                payload=write_service.UploadPayload(filename=filename, content=content, metadata=metadata),
+            )
         read_service.schedule_upload_warmup(background_tasks, settings, spec.slug, created["id"])
         return success_json(created, status_code=201)
 
@@ -185,6 +188,8 @@ def _register_item_read_routes(router: APIRouter, spec: LibrarySpec) -> None:
             for_download=False,
             if_none_match=request.headers.get("if-none-match"),
         )
+        if (stale := if_match_failed(res, request.headers.get("if-match"))) is not None:
+            return stale
         return inline_content_response(
             res,
             head=request.method == "HEAD",

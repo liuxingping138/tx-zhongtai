@@ -13,6 +13,7 @@ __all__ = [
     "ByteRange",
     "RangeNotSatisfiableError",
     "content_disposition",
+    "if_match_failed",
     "inline_content_response",
     "not_modified",
     "parse_range",
@@ -26,6 +27,10 @@ def content_disposition(disposition: str, filename: str) -> str:
 
 def streamed(res: FileStreamResult, headers: dict[str, str], *, status_code: int = 200) -> StreamingResponse:
     return common_cr.streamed(res, headers, status_code=status_code, closer=service.close_file_stream)
+
+
+def if_match_failed(res: FileStreamResult, if_match: str | None) -> Response | None:
+    return common_cr.if_match_failed(res, if_match, closer=service.close_file_stream)
 
 
 def inline_content_response(

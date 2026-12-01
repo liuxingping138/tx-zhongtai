@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import math
+import re
 from collections.abc import AsyncGenerator, Sequence
 from pathlib import PureWindowsPath
 from typing import Any
 
 from fastapi import Request
+from platform_common.columns import ColumnSpec
 from platform_common.errors import ApiError, ErrorCode
 from platform_common.filters import LIKE_ESCAPE, escape_like
 from platform_common.http_utils import MULTIPART_OVERHEAD_BYTES, read_upload_within_limit
@@ -32,10 +35,13 @@ def sanitize_filename(raw: str) -> str:
     return "" if name in {"", ".", ".."} else name
 
 
-def sanitize_title(raw: str) -> str:
-    """清洗报告/方案展示标题：去首尾空白，拒绝纯点号。"""
+_CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 
-    stripped = raw.strip()
+
+def sanitize_title(raw: str) -> str:
+    """清洗展示名称（报告/方案标题、资料改名）：去掉控制字符和首尾空白，拒绝纯点号；不按 / \\ 切目录。"""
+
+    stripped = _CONTROL_CHARS.sub("", raw).strip()
     return "" if stripped in {"", ".", ".."} else stripped
 
 
@@ -150,3 +156,28 @@ async def read_upload_with_fields(
     finally:
         for temporary in parser._files_to_close_on_error:
             temporary.close()
+
+
+# 「导出未定义数据」带上导出时的版本号，「上传标签」据此发现导出之后别人又改过的记录，不整列覆盖回去。
+VERSION_COLUMN = ColumnSpec("version", "版本号")
+# 按名称找记录时最多看几条：多于一条就说不清要改哪一条。
+NAME_MATCH_LIMIT = 2
+AMBIGUOUS_NAME_REASON = "同名的记录不止一条，请填「文件ID」定位（可先导出未定义数据）"
+
+
+def stale_version_reason(raw: str | None, current: int, noun: str) -> str | None:
+    """标签表里的版本号和库里现在的不一致时返回跳过原因；没有这一列（旧模板）不拦。"""
+
+    text = (raw or "").strip()
+    if not text:
+        return None
+    try:
+        parsed = float(text)
+    except ValueError:
+        return "版本号不是数字，请重新导出后再改"
+    if not math.isfinite(parsed) or not parsed.is_integer():
+        return "版本号不是数字，请重新导出后再改"
+    exported = int(parsed)
+    if exported != current:
+        return f"导出后这条{noun}已被修改（版本 {exported} → {current}），请重新导出后再改"
+    return None

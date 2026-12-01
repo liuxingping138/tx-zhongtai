@@ -147,9 +147,12 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
   完整档：上传、编辑、导入标签表、删除）；数据范围资源 `thinktank.file_type.*`、`thinktank.industry_type.*` 决定能碰哪些文件
   （IAM `app/domain/thinktank_catalog.py` 和服务 `app/knowledge/domain/scopes.py` 的编码一一对应，改一边要改另一边）。
   范围档位按模块档位封顶（`KnowledgeAccess.from_levels`）；看和下载要文件类型命中、行业任一命中，编辑要文件的全部行业都有完整档。
-  越权访问单条记录也记审计
+  越权访问单条记录也记审计。取消收藏不查范围（范围收回后也能清掉自己的收藏）。预览、下载、收藏读记录用 `FOR KEY SHARE`（`repo.KEY_SHARE`），和删除互斥：删除在途时回 404，不在插日志、收藏时撞外键回 500
+- 编辑、导入标签表只校验改了的字段（`knowledge_write.changed_values`）：码表停用或改名的旧值留在记录上不挡保存。「导出未定义」带「版本号」列，导入时有改动的行版本对不上就跳过（三个库都是，`upload_utils.stale_version_reason`）；按名称定位时同名不止一条（资料库只数自己看得到的）也跳过，要求填文件ID
 - 文件存储 `app/core/storage.py`：配了 `THINKTANK_MINIO_ENDPOINT` 读写 MinIO（S3v4 签名，沿用原服务器的对象键），没配落本地卷 `thinktank-data`（`/data/thinktank`）；
-  存储连不上回 503。上传只收 PDF / Word / Excel / PPT / TXT / CSV / MD，单个上限 `THINKTANK_UPLOAD_MAX_BYTES`（50MB），网关这个前缀另用 `thinktank-limit`
+  存储连不上回 503。上传只收 PDF / Word / Excel / PPT / TXT / CSV / MD，单个上限 `THINKTANK_UPLOAD_MAX_BYTES`（50MB），网关这个前缀另用 `thinktank-limit`。
+  上传整份读进内存，三个库合计同时最多处理 3 个（`app/core/upload_slots.py`），多的排队；标签随 multipart 表单字段提交（兼容查询串）。
+  先写对象再写库：写库失败（含请求被取消）由 `app/common/storage_cleanup.py` 删掉刚上传的对象，COMMIT 发出后才失败的先另开会话确认没落库才删；删记录先提交再删对象，删对象失败只记日志
 - 预览：PDF 由页面里的 PDF.js 按 Range 分段读、按页画到画布上（不用浏览器内嵌插件），TXT / MD / CSV 显示文本；Word / Excel / PPT 由镜像里的 LibreOffice 转成 PDF（`app/core/office_preview.py`）后同样按页显示。
   服务器出口只有 3～4 Mbps，所以预览用的是另一份 PDF（`app/core/pdf_optimize.py`）：超过 `THINKTANK_PREVIEW_COMPRESS_MIN_BYTES`（3MB）的和 Office 转出的先用 Ghostscript 把内嵌图片降到
   `THINKTANK_PREVIEW_COMPRESS_DPI`（144，没小到原来 90% 就不用），再 `qpdf --linearize` 把第一页排到文件开头；任一步失败退回上一步，工具都没有也缓存原文件，之后的 Range 读本地盘不再去对象存储。
@@ -162,10 +165,10 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
   外部命令经 `app/core/subprocess_guard.py` 单开进程组、只带最少的环境变量（不把数据库口令、存储密钥交给处理上传文档的进程），soffice 每次用独立配置关掉宏和外部链接更新，gs 带 `-dSAFER`，
   超时、请求取消都整组杀掉，compose 里 `init: true` 回收孤儿进程。转换进程仍在服务的网络里，要隔离网络得拆成单独的转换容器。
   没装 LibreOffice 时 Office 仍只显示资料摘要；转换失败、源文件不存在时 `/content` 回摘要 txt，存储连不上回 503。没有源文件的记录下载得到摘要 txt。
-  `/content`（GET、HEAD）每次请求、每一段 Range 都重新鉴权；本地缓存的 PDF 回 `Accept-Ranges: bytes`、ETag（`private, no-cache` + `If-None-Match` → 304），单段 Range 回 206、起点超出或写法不对回 416、多段或 `If-Range` 对不上回整份
+  `/content`（GET、HEAD）每次请求、每一段 Range 都重新鉴权；本地缓存的 PDF 回 `Accept-Ranges: bytes`、ETag（`private, no-cache` + `If-None-Match` → 304），单段 Range 回 206、起点超出或写法不对回 416、多段或 `If-Range` 对不上回整份、带 `If-Match` 而 ETag 对不上（看的途中缓存重做、或退回摘要）回 412
   （`app/knowledge/api/content_response.py`）；摘要 txt 不支持 Range、`private, no-store`。`/content`、`/download` 走网关 110 路由，不压缩（gzip 会破坏 206）不缓冲，客户端提前断开也关掉对象存储的流和缓存文件句柄。
   前端（`PdfStreamViewer.vue` + `usePdfStream.ts`）：PDF.js 及其 worker、CMap、标准字体、wasm 都打进本站静态资源（`vite.config.ts` 的 `pdfjsAssets`，发布在 `/assets/pdfjs-<版本>/`），不走外网 CDN，
-  网关和 nginx 的 CSP 为它放行 `worker-src 'self' blob:` 和 `script-src 'wasm-unsafe-eval'`（worker 里用 wasm 解码 JBIG2 / JPEG 2000 / ICC）。`disableStream` + `disableAutoFetch` 只取当前要画的页；令牌放在请求头，PDF.js 打开后请求头不再变，所以 401 时续期一次后重开文档（页内取数 401 同样处理）。
+  网关和 nginx 的 CSP 为它放行 `worker-src 'self' blob:` 和 `script-src 'wasm-unsafe-eval'`（worker 里用 wasm 解码 JBIG2 / JPEG 2000 / ICC）。`disableStream` + `disableAutoFetch` 只取当前要画的页；令牌放在请求头，PDF.js 打开后请求头不再变，所以 401 时续期一次后重开文档（页内取数 401 同样处理）。打开前先 HEAD 取 ETag，之后每段 Range 带 `If-Match`（PDF.js 不发 `If-Range`），收到 412 不续期、直接重开，免得把重做前后两份文件的字节拼在一起画。
   只渲染可见页和上下各 2 页，其余页按已量过的尺寸留占位、画布清空；换记录、离开页面立即 `loadingTask.destroy()` 中止在途 Range。
   1x 屏上宽度不到 900px 的页按至少 1.5 倍像素画（`pdfLayout.outputScale`，仍受单张画布像素上限约束），双栏预览不发虚。
   画好的页再盖 PDF.js `TextLayer`（`usePageTextLayer.ts`，样式在 `PdfPageCanvas.vue`、颜色取 `theme.css` 的 `--zt-pdf-*`）可选字复制，页面移出范围、缩放、换文档时 cancel 并清空。

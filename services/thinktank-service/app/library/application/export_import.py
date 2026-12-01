@@ -13,7 +13,12 @@ from platform_common.filters import Filters
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.audit_emit import enqueue_event
-from app.common.upload_utils import format_size
+from app.common.upload_utils import (
+    AMBIGUOUS_NAME_REASON,
+    NAME_MATCH_LIMIT,
+    format_size,
+    stale_version_reason,
+)
 from app.core.config import get_settings
 from app.library.application.library_write import normalize_library_values, validate_metadata_values
 from app.library.domain.specs import LibrarySpec
@@ -35,6 +40,7 @@ def _undefined_row(spec: LibrarySpec, row: Any) -> dict[str, Any]:
     out["file_suffix"] = row.file_suffix
     out["uploaded_at"] = format_beijing(row.uploaded_at)
     out["remark"] = row.remark
+    out["version"] = str(row.version)
     return out
 
 
@@ -99,17 +105,24 @@ async def export_undefined_excel(
     return payload
 
 
-async def _find_target_file(session: AsyncSession, spec: LibrarySpec, raw_id: str, title: str) -> Any | None:
+async def _find_target_file(
+    session: AsyncSession, spec: LibrarySpec, raw_id: str, title: str
+) -> tuple[Any | None, str | None]:
+    """返回（加了行锁的记录, 跳过原因）。按名称找时同名不止一条就不猜，要求填文件ID。"""
+
     if raw_id:
         try:
-            return await repo.get_for_update(session, spec, uuid.UUID(raw_id))
+            file_id = uuid.UUID(raw_id)
         except ValueError:
-            return None
+            return None, None
+        return await repo.get_for_update(session, spec, file_id), None
     if title:
-        row = await repo.get_by_title(session, spec, title)
-        if row is not None:
-            return await repo.get_for_update(session, spec, row.id)
-    return None
+        ids = await repo.ids_by_title(session, spec, title, limit=NAME_MATCH_LIMIT)
+        if len(ids) > 1:
+            return None, AMBIGUOUS_NAME_REASON
+        if ids:
+            return await repo.get_for_update(session, spec, ids[0]), None
+    return None, None
 
 
 async def _process_tag_row(
@@ -124,24 +137,29 @@ async def _process_tag_row(
     title = row_dict.get(spec.title_field, "").strip()
     if not raw_id and not title:
         return "skipped", f"缺少文件ID和{spec.item_noun}名称"
-    target = await _find_target_file(session, spec, raw_id, title)
+    target, lookup_reason = await _find_target_file(session, spec, raw_id, title)
     if target is None:
-        return "skipped", spec.not_found_msg
+        return "skipped", lookup_reason or spec.not_found_msg
 
     writable = {f: row_dict.get(f, "").strip() for f in spec.tag_writable_fields if f in row_dict}
     cleaned = normalize_library_values(spec, writable)
+    changed = {f: v for f, v in cleaned.items() if str(getattr(target, f) or "") != v}
+    # 导出之后别人又改过：整行回传会把别人的改动覆盖掉（编辑接口有乐观锁，这里同样要有）。没有改动的行不拦
     reasons = validate_metadata_values(spec, cleaned)
+    if (
+        not reasons
+        and changed
+        and (stale := stale_version_reason(row_dict.get("version"), target.version, spec.item_noun))
+    ):
+        reasons = [stale]
     if reasons:
         return "skipped", "；".join(reasons)
-
-    changed_fields: list[str] = []
-    for field, new_val in cleaned.items():
-        if str(getattr(target, field) or "") != new_val:
-            setattr(target, field, new_val)
-            changed_fields.append(field)
-    target.is_defined = spec.is_defined_values(target)
-    if not changed_fields:
+    if not changed:
         return "unchanged", None
+    changed_fields = list(changed)
+    for field, new_val in changed.items():
+        setattr(target, field, new_val)
+    target.is_defined = spec.is_defined_values(target)
 
     target.version += 1
     target.updated_at = now

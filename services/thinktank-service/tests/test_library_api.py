@@ -387,6 +387,7 @@ async def test_library_preview_download_logs_and_delete(
     (tmp_path / rel).write_bytes(b"%PDF-1.7 body")
 
     monkeypatch.setattr(library_read.repo, "get_by_id", AsyncMock(return_value=row))
+    monkeypatch.setattr(library_read.repo, "get_for_key_share", AsyncMock(return_value=row))
     monkeypatch.setattr(library_read.repo, "list_items", AsyncMock(return_value=([row], 1)))
     monkeypatch.setattr(library_read.repo, "favorite_ids_for_user", AsyncMock(return_value={row.id}))
     monkeypatch.setattr(library_write.repo, "get_for_update", AsyncMock(return_value=row))
@@ -485,6 +486,7 @@ async def test_library_preview_download_logs_and_delete(
     assert events[-1]["event_type"] == f"{spec.event_prefix}.deleted"
 
     monkeypatch.setattr(library_read.repo, "get_by_id", AsyncMock(return_value=None))
+    monkeypatch.setattr(library_read.repo, "get_for_key_share", AsyncMock(return_value=None))
     with pytest.raises(NotFoundError):
         await library_read.get_detail(
             session,  # type: ignore[arg-type]
@@ -517,7 +519,7 @@ async def test_library_export_undefined_upload_tags_and_warmup(monkeypatch: pyte
         if str(missing_id).lower() < str(row.id).lower():
             row.id, missing_id = missing_id, row.id
         monkeypatch.setattr(export_import.repo, "get_for_update", AsyncMock(side_effect=[row, None]))
-        monkeypatch.setattr(export_import.repo, "get_by_title", AsyncMock(return_value=None))
+        monkeypatch.setattr(export_import.repo, "ids_by_title", AsyncMock(return_value=[]))
         monkeypatch.setattr(
             export_import,
             "parse_sheet_async",
@@ -549,6 +551,7 @@ async def test_library_export_undefined_upload_tags_and_warmup(monkeypatch: pyte
     monkeypatch.setattr(library_read, "get_settings", lambda: preview_settings(tmp_path))
     no_pdf_tools(monkeypatch)
     monkeypatch.setattr(library_read.repo, "get_by_id", AsyncMock(return_value=warm_row))
+    monkeypatch.setattr(library_read.repo, "get_for_key_share", AsyncMock(return_value=warm_row))
 
     @asynccontextmanager
     async def _sf() -> AsyncIterator[None]:
@@ -660,6 +663,8 @@ def test_library_http_routes_end_to_end(monkeypatch: pytest.MonkeyPatch, slug: s
         assert client.get(f"{base}/{fid}/preview").status_code == 200
         assert client.get(f"{base}/{fid}/content").status_code == 200
         assert client.head(f"{base}/{fid}/content").status_code == 200
+        # 摘要回退等没有 ETag 的内容：阅读器带 If-Match 的分段请求回 412，由它重开
+        assert client.get(f"{base}/{fid}/content", headers={"If-Match": '"stale"'}).status_code == 412
         assert client.get(f"{base}/{fid}/download").status_code == 200
         # 仅有 EXPORT 但无独立下载权，或仅有下载权但无子库查看权，均拒绝下载
         app.dependency_overrides[get_library_access] = lambda: LibraryAccess(level="EXPORT", allow_download=False)
@@ -678,3 +683,34 @@ def test_library_http_routes_end_to_end(monkeypatch: pytest.MonkeyPatch, slug: s
         assert client.get(f"{base}/options/search", params={"field": "bad"}).status_code == 422
     finally:
         app.dependency_overrides.clear()
+
+
+@pytest.mark.parametrize("spec", [REPORT_SPEC, PROPOSAL_SPEC])
+async def test_library_tag_import_version_check_and_duplicate_titles(
+    monkeypatch: pytest.MonkeyPatch, spec: LibrarySpec
+) -> None:
+    make = _sample_report if spec is REPORT_SPEC else _sample_proposal
+    row = make(version=2, remark="")
+    monkeypatch.setattr(export_import.repo, "get_for_update", AsyncMock(return_value=row))
+    monkeypatch.setattr(export_import.repo, "add_op_log", AsyncMock())
+    exported = {k: str(v) for k, v in export_import._undefined_row(spec, row).items()}
+    assert exported["version"] == "2"
+    assert any(col.field == "version" for col in spec.undefined_columns)
+
+    async def _import(row_dict: dict[str, str]) -> tuple[str, str | None]:
+        return await export_import._process_tag_row(
+            _Session(),  # type: ignore[arg-type]
+            spec,
+            row_dict=row_dict,
+            actor=ACTOR,
+            now=NOW,
+        )
+
+    row.version = 3
+    status, reason = await _import({**exported, "remark": "新备注"})
+    assert status == "skipped" and reason is not None and "版本 2 → 3" in reason
+    assert await _import({**exported, "version": "3", "remark": "新备注"}) == ("updated", None)
+
+    monkeypatch.setattr(export_import.repo, "ids_by_title", AsyncMock(return_value=[uuid.uuid4(), uuid.uuid4()]))
+    status, reason = await _import({spec.title_field: "同名", "remark": "x"})
+    assert status == "skipped" and reason is not None and "文件ID" in reason

@@ -10,15 +10,16 @@ from platform_common.actors import Actor
 from platform_common.clock import utcnow
 from platform_common.columns import overlong_reasons, string_lengths
 from platform_common.errors import ApiError, ErrorCode, PermissionDeniedError, VersionConflictError
-from platform_common.logging_setup import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common import storage_cleanup
 from app.common.audit_emit import enqueue_event
 from app.common.codebook_client import get_thinktank_dicts
-from app.common.upload_utils import format_size, sanitize_filename
+from app.common.upload_utils import format_size, sanitize_filename, sanitize_title
 from app.core import storage
 from app.core.config import get_settings
-from app.knowledge.application.knowledge import audit_denial, require_file, to_out
+from app.knowledge.application.knowledge import audit_denial, require_file
+from app.knowledge.application.knowledge_out import to_out
 from app.knowledge.application.knowledge_preview import drop_preview_cache
 from app.knowledge.domain.fields import UNDEFINED_TAG_COLUMNS
 from app.knowledge.domain.models import KnowledgeFile
@@ -51,7 +52,6 @@ EDITABLE_FIELDS = (
 )
 
 FILE_LENGTHS = string_lengths(KnowledgeFile)
-logger = get_logger(__name__)
 
 
 async def _assert_edit(
@@ -117,6 +117,16 @@ def validate_metadata_values(
     return reasons
 
 
+def changed_values(row: Any, values: dict[str, str]) -> dict[str, str]:
+    """只留和库里现值不同的字段。
+
+    前端保存、标签表回传都带全部字段：码表里停用或改名的旧值没动也照样校验的话，这条记录改哪个字段都 422。
+    校验只管这次要写进去的新值，旧值留着由人决定什么时候改。
+    """
+
+    return {field: val for field, val in values.items() if str(getattr(row, field, "") or "") != val}
+
+
 def _raise_if_invalid(data: dict[str, str], *, dicts: Mapping[str, Sequence[str]] | None = None) -> None:
     reasons = validate_metadata_values(data, dicts=dicts)
     if reasons:
@@ -137,11 +147,12 @@ async def update_metadata(
         raise VersionConflictError("该资料已被他人更新，请刷新后重试")
     cleaned = normalize_tag_values({k: str(v or "").strip() for k, v in data.items() if k in EDITABLE_FIELDS})
     if "file_name" in cleaned:
-        cleaned["file_name"] = sanitize_filename(cleaned["file_name"])
+        # 改名是展示名称，不是上传路径：不按 / \ 切目录，否则「2024/2025 年度汇报」会被悄悄截成「2025 年度汇报」
+        cleaned["file_name"] = sanitize_title(cleaned["file_name"])
         if not cleaned["file_name"]:
             raise ApiError("资料名称不能为空", code=ErrorCode.VALIDATION_ERROR, http_status=422)
     dicts = await get_thinktank_dicts(get_settings())
-    _raise_if_invalid(cleaned, dicts=dicts)
+    _raise_if_invalid(changed_values(row, cleaned), dicts=dicts)
     next_ft = cleaned.get("file_type", row.file_type)
     next_ind = cleaned.get("industry_type", row.industry_type)
     await _assert_edit(session, actor, access, row, action="update_target_scope", target_scope=(next_ft, next_ind))
@@ -270,6 +281,7 @@ async def upload_knowledge_file(
         updated_by_id=actor.id,
         updated_by_name=actor.name,
     )
+    committing = False
     try:
         session.add(row)
         await session.flush()
@@ -293,12 +305,12 @@ async def upload_knowledge_file(
                 "file_size_bytes": len(content),
             },
         )
+        committing = True
         await session.commit()
-    except Exception:
-        try:
-            await storage.delete_object(settings, rel_path)
-        except Exception as cleanup_exc:  # noqa: BLE001  写库失败后的尽力补偿清理，不掩盖原始异常
-            logger.warning("upload_orphan_cleanup_failed", path=rel_path, error=str(cleanup_exc))
+    except BaseException:
+        # 含请求被取消（CancelledError）；COMMIT 发出后才失败的，先确认没落库再删，免得删掉已入库记录的文件
+        check = (lambda: storage_cleanup.row_committed(KnowledgeFile, file_id)) if committing else None
+        await storage_cleanup.discard_uploaded_object(settings, rel_path, check=check)
         raise
     return to_out(row, is_favorited=False, access=access)
 
@@ -326,8 +338,5 @@ async def delete_knowledge_file(
     await session.commit()
     await drop_preview_cache(get_settings(), row)
     if storage.is_managed_object_key(rel_path, row.id):
-        try:
-            await storage.delete_object(get_settings(), rel_path)
-        except storage.StorageUnavailableError as exc:
-            logger.warning("delete_object_cleanup_failed", file_id=str(row.id), path=rel_path, error=str(exc))
+        await storage_cleanup.delete_stored_object(get_settings(), rel_path, file_id=str(row.id))
     return {"deleted": True}

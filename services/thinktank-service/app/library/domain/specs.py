@@ -7,6 +7,7 @@ from typing import Any
 
 from platform_common.columns import ColumnSpec, string_lengths
 
+from app.common.upload_utils import VERSION_COLUMN
 from app.library.domain.models import (
     ProposalFavorite,
     ProposalFile,
@@ -147,6 +148,7 @@ REPORT_SPEC = LibrarySpec(
         ColumnSpec("file_suffix", "文件后缀"),
         ColumnSpec("uploaded_at", "上传时间"),
         ColumnSpec("remark", "备注"),
+        VERSION_COLUMN,
     ),
     tag_writable_fields=(*(col.field for col in REPORT_BUSINESS_COLUMNS if col.field != "report_name"), "remark"),
     summary_fields=tuple((col.field, col.header) for col in REPORT_BUSINESS_COLUMNS),
@@ -242,6 +244,7 @@ PROPOSAL_SPEC = LibrarySpec(
         ColumnSpec("file_suffix", "文件后缀"),
         ColumnSpec("uploaded_at", "上传时间"),
         ColumnSpec("remark", "备注"),
+        VERSION_COLUMN,
     ),
     tag_writable_fields=(*(col.field for col in PROPOSAL_BUSINESS_COLUMNS if col.field != "proposal_name"), "remark"),
     summary_fields=tuple((col.field, col.header) for col in PROPOSAL_BUSINESS_COLUMNS),

@@ -43,7 +43,9 @@ __all__ = [
     "favorite_ids_for_user",
     "get_by_file_name",
     "get_by_id",
+    "get_for_key_share",
     "get_for_update",
+    "ids_by_file_name",
     "is_favorited",
     "list_filtered",
     "list_items",
@@ -184,10 +186,33 @@ async def get_for_update(session: AsyncSession, file_id: uuid.UUID) -> Knowledge
     return await session.get(KnowledgeFile, file_id, with_for_update=True)
 
 
+# 预览、下载、收藏要往日志表、收藏表插外键指向这一行。读的时候拿 FOR KEY SHARE：和删除（FOR UPDATE、DELETE）互斥，
+# 删除在途时等它提交、再读到「不存在」回 404，而不是插入时撞外键回 500；和别的读、编辑（只改非键列）不互相等。
+KEY_SHARE = {"read": True, "key_share": True}
+
+
+async def get_for_key_share(session: AsyncSession, file_id: uuid.UUID) -> KnowledgeFile | None:
+    return await session.get(KnowledgeFile, file_id, with_for_update=KEY_SHARE)
+
+
 async def get_by_file_name(session: AsyncSession, file_name: str) -> KnowledgeFile | None:
     stmt = select(KnowledgeFile).where(KnowledgeFile.file_name == file_name).order_by(KnowledgeFile.uploaded_at.desc())
     result = await session.execute(stmt.limit(1))
     return result.scalar_one_or_none()
+
+
+async def ids_by_file_name(
+    session: AsyncSession, file_name: str, *, access: KnowledgeAccess, limit: int
+) -> list[uuid.UUID]:
+    """按名称找这个人看得到的记录（最新的在前）；只在看得到的范围里数，「同名不止一条」不泄露看不到的文件。"""
+
+    stmt = (
+        select(KnowledgeFile.id)
+        .where(KnowledgeFile.file_name == file_name, *_scope_conditions(access))
+        .order_by(KnowledgeFile.uploaded_at.desc(), KnowledgeFile.id.desc())
+        .limit(limit)
+    )
+    return list((await session.execute(stmt)).scalars())
 
 
 async def list_items(

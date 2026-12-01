@@ -15,9 +15,14 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.audit_emit import enqueue_event
 from app.common.codebook_client import get_thinktank_dicts
-from app.common.upload_utils import format_size
+from app.common.upload_utils import (
+    AMBIGUOUS_NAME_REASON,
+    NAME_MATCH_LIMIT,
+    format_size,
+    stale_version_reason,
+)
 from app.core.config import get_settings
-from app.knowledge.application.knowledge_write import validate_metadata_values
+from app.knowledge.application.knowledge_write import changed_values, validate_metadata_values
 from app.knowledge.domain.fields import KNOWLEDGE_EXPORT_COLUMNS, TAG_WRITABLE_FIELDS, UNDEFINED_TAG_COLUMNS
 from app.knowledge.domain.models import KnowledgeFile
 from app.knowledge.domain.scopes import KnowledgeAccess, normalize_tag_values
@@ -60,6 +65,7 @@ def _undefined_row(row: KnowledgeFile) -> dict[str, Any]:
         "file_suffix": row.file_suffix,
         "uploaded_at": format_beijing(row.uploaded_at),
         "remark": row.remark,
+        "version": str(row.version),
     }
 
 
@@ -142,17 +148,24 @@ async def export_undefined_excel(
     return payload
 
 
-async def _find_target_file(session: AsyncSession, raw_id: str, file_name: str) -> KnowledgeFile | None:
+async def _find_target_file(
+    session: AsyncSession, raw_id: str, file_name: str, access: KnowledgeAccess
+) -> tuple[KnowledgeFile | None, str | None]:
+    """返回（加了行锁的记录, 跳过原因）。按名称找时同名不止一条就不猜，要求填文件ID。"""
+
     if raw_id:
         try:
-            return await repo.get_for_update(session, uuid.UUID(raw_id))
+            file_id = uuid.UUID(raw_id)
         except ValueError:
-            return None
+            return None, None
+        return await repo.get_for_update(session, file_id), None
     if file_name:
-        row = await repo.get_by_file_name(session, file_name)
-        if row is not None:
-            return await repo.get_for_update(session, row.id)
-    return None
+        ids = await repo.ids_by_file_name(session, file_name, access=access, limit=NAME_MATCH_LIMIT)
+        if len(ids) > 1:
+            return None, AMBIGUOUS_NAME_REASON
+        if ids:
+            return await repo.get_for_update(session, ids[0]), None
+    return None, None
 
 
 _NO_ACCESS_OR_MISSING = "文件不存在或无编辑权限"
@@ -168,6 +181,46 @@ def _check_tag_row_permission(
     return None
 
 
+async def _locate_editable(
+    session: AsyncSession, row_dict: dict[str, str], access: KnowledgeAccess
+) -> tuple[KnowledgeFile | None, str | None]:
+    """找到这一行要改的记录（加行锁）并确认能编辑；找不到或不能改时返回跳过原因。"""
+
+    raw_id = row_dict.get("id", "").strip()
+    file_name = row_dict.get("file_name", "").strip()
+    if not raw_id and not file_name:
+        return None, "缺少文件ID和资料名称"
+    target, lookup_reason = await _find_target_file(session, raw_id, file_name, access)
+    if lookup_reason:
+        return None, lookup_reason
+    if target is None or not access.can_edit_record(target.file_type, target.industry_type):
+        return None, _NO_ACCESS_OR_MISSING
+    return target, None
+
+
+def _change_rejected(
+    target: KnowledgeFile,
+    cleaned: dict[str, str],
+    changed: dict[str, str],
+    *,
+    row_dict: dict[str, str],
+    access: KnowledgeAccess,
+    dicts: Mapping[str, Sequence[str]] | None,
+) -> str | None:
+    """这一行的改动不能写时返回原因：新值不合法、改到没有权限的范围、导出后别人又改过。"""
+
+    if reasons := validate_metadata_values(changed, dicts=dicts):
+        return "；".join(reasons)
+    next_ft = cleaned.get("file_type", target.file_type)
+    next_ind = cleaned.get("industry_type", target.industry_type)
+    if denied_reason := _check_tag_row_permission(access, target, next_ft, next_ind):
+        return denied_reason
+    # 导出之后别人又改过：整行回传会把别人的改动覆盖掉（编辑接口有乐观锁，这里同样要有）。没有改动的行不拦
+    if changed:
+        return stale_version_reason(row_dict.get("version"), target.version, "资料")
+    return None
+
+
 async def _process_tag_row(
     session: AsyncSession,
     *,
@@ -177,32 +230,21 @@ async def _process_tag_row(
     now: Any,
     dicts: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[str, str | None]:
-    raw_id = row_dict.get("id", "").strip()
-    file_name = row_dict.get("file_name", "").strip()
-    if not raw_id and not file_name:
-        return "skipped", "缺少文件ID和资料名称"
-    target = await _find_target_file(session, raw_id, file_name)
-    if target is None or not access.can_edit_record(target.file_type, target.industry_type):
-        return "skipped", _NO_ACCESS_OR_MISSING
+    target, reason = await _locate_editable(session, row_dict, access)
+    if target is None:
+        return "skipped", reason
 
     cleaned = normalize_tag_values({f: row_dict.get(f, "").strip() for f in TAG_WRITABLE_FIELDS if f in row_dict})
-    reasons = validate_metadata_values(cleaned, dicts=dicts)
-    if reasons:
-        return "skipped", "；".join(reasons)
-
-    next_ft = cleaned.get("file_type", target.file_type)
-    next_ind = cleaned.get("industry_type", target.industry_type)
-    if denied_reason := _check_tag_row_permission(access, target, next_ft, next_ind):
-        return "skipped", denied_reason
-
-    changed_fields: list[str] = []
-    for field, new_val in cleaned.items():
-        if str(getattr(target, field) or "") != new_val:
-            setattr(target, field, new_val)
-            changed_fields.append(field)
-    target.is_defined = bool(target.file_type)
-    if not changed_fields:
+    changed = changed_values(target, cleaned)
+    if rejected := _change_rejected(target, cleaned, changed, row_dict=row_dict, access=access, dicts=dicts):
+        return "skipped", rejected
+    if not changed:
         return "unchanged", None
+
+    changed_fields = list(changed)
+    for field, new_val in changed.items():
+        setattr(target, field, new_val)
+    target.is_defined = bool(target.file_type)
 
     target.version += 1
     target.updated_at = now

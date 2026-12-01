@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
 from fastapi import BackgroundTasks
@@ -91,8 +91,16 @@ async def require_file(
     file_id: uuid.UUID,
     *,
     lock: bool = False,
+    key_share: bool = False,
 ) -> Any:
-    row = await (repo.get_for_update(session, spec, file_id) if lock else repo.get_by_id(session, spec, file_id))
+    """`lock`：要改、删这一行；`key_share`：要插日志、收藏等指向它的外键行（见 repo.KEY_SHARE）。"""
+
+    if lock:
+        row = await repo.get_for_update(session, spec, file_id)
+    elif key_share:
+        row = await repo.get_for_key_share(session, spec, file_id)
+    else:
+        row = await repo.get_by_id(session, spec, file_id)
     if row is None:
         raise NotFoundError(spec.not_found_msg)
     return row
@@ -157,7 +165,7 @@ async def preview_item(
     access: LibraryAccess,
     file_id: uuid.UUID,
 ) -> dict[str, Any]:
-    row = await require_file(session, spec, file_id)
+    row = await require_file(session, spec, file_id, key_share=True)
     title = str(getattr(row, spec.title_field) or "")
     fav = await repo.is_favorited(session, spec, user_id=actor.id, file_id=row.id)
     await repo.add_op_log(
@@ -204,6 +212,24 @@ async def _record_download_audit(session: AsyncSession, spec: LibrarySpec, actor
         target_id=str(row.id),
         changes={spec.title_field: title, spec.category_field: str(getattr(row, spec.category_field) or "")},
     )
+
+
+async def _audit_download_or_close(
+    session: AsyncSession, spec: LibrarySpec, actor: Actor, row: Any, stream: AsyncIterator[bytes]
+) -> None:
+    """记下载日志并提交；失败就关掉已打开的存储流再抛出。
+
+    打开存储前交还过连接、锁已释放：记日志前重新拿 KEY SHARE，这会儿被删了回 404，不在插日志时撞外键回 500。
+    """
+
+    try:
+        if await repo.get_for_key_share(session, spec, row.id) is None:
+            raise NotFoundError(spec.not_found_msg)
+        await _record_download_audit(session, spec, actor, row)
+        await session.commit()
+    except BaseException:
+        await storage.close_stream(stream)
+        raise
 
 
 async def stream_file_content(
@@ -257,12 +283,7 @@ async def stream_file_content(
         fallback_bytes=lambda: fallback_summary_text(spec, row).encode("utf-8"),
     )
     if for_download:
-        try:
-            await _record_download_audit(session, spec, actor, row)
-            await session.commit()
-        except Exception:
-            await storage.close_stream(stream)
-            raise
+        await _audit_download_or_close(session, spec, actor, row, stream)
     return FileStreamResult(stream=stream, filename=filename, media_type=media_type, content_length=size, etag=etag)
 
 
@@ -274,7 +295,7 @@ async def toggle_favorite(
     file_id: uuid.UUID,
     favorite: bool,
 ) -> dict[str, Any]:
-    row = await require_file(session, spec, file_id)
+    row = await require_file(session, spec, file_id, key_share=True)
     title = str(getattr(row, spec.title_field) or "")
     changed = await repo.set_favorite(session, spec, user_id=actor.id, file_id=row.id, favorite=favorite)
     if changed:

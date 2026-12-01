@@ -16,15 +16,21 @@ from platform_common.http_utils import (
     IMPORT_FILE_OPENAPI,
     import_result_response,
     read_import_upload,
-    read_named_upload,
     success_json,
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.security import classified, fetch_scope_levels, get_authz_client, require_thinktank_permission
+from app.common.upload_utils import read_upload_with_fields
+from app.core import upload_slots
 from app.core.config import Settings, get_settings
 from app.core.database import get_db_session
-from app.knowledge.api.content_response import content_disposition, inline_content_response, streamed
+from app.knowledge.api.content_response import (
+    content_disposition,
+    if_match_failed,
+    inline_content_response,
+    streamed,
+)
 from app.knowledge.api.schemas import KnowledgePatch
 from app.knowledge.application import export_import, preview_warmup
 from app.knowledge.application import knowledge as service
@@ -176,39 +182,21 @@ async def export_undefined_items(
 async def upload_file(
     request: Request,
     background_tasks: BackgroundTasks,
-    file_type: str = Query(default=""),
-    operator_type: str = Query(default=""),
-    depart_affiliation: str = Query(default=""),
-    industry_type: str = Query(default=""),
-    app_scenario: str = Query(default=""),
-    market_category: str = Query(default=""),
-    product_type: str = Query(default=""),
-    product_sub_type: str = Query(default=""),
-    prov_name: str = Query(default=""),
-    data_time: str = Query(default=""),
-    remark: str = Query(default=""),
     session: AsyncSession = Depends(get_db_session, scope="function"),
     actor: Actor = Depends(require_thinktank_permission(RESOURCE, "create")),
     access: KnowledgeAccess = Depends(get_knowledge_access),
     settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
-    content, filename = await read_named_upload(request, settings.upload_max_bytes, missing="请上传资料文件")
-    metadata = {
-        "file_type": file_type,
-        "operator_type": operator_type,
-        "depart_affiliation": depart_affiliation,
-        "industry_type": industry_type,
-        "app_scenario": app_scenario,
-        "market_category": market_category,
-        "product_type": product_type,
-        "product_sub_type": product_sub_type,
-        "prov_name": prov_name,
-        "data_time": data_time,
-        "remark": remark,
-    }
-    created = await write_service.upload_knowledge_file(
-        session, actor=actor, access=access, filename=filename, content=content, metadata=metadata
-    )
+    # 标签随 multipart 表单字段提交（和报告库、方案库一致）：放在查询串里，备注一长 URL 就超限，内容还会进网关访问日志。
+    # 仍兼容查询串传参的旧前端；只取 EDITABLE_FIELDS 里的键，见 upload_knowledge_file。
+    # 整份文件在内存里：同时处理的上传有上限，见 upload_slots
+    async with upload_slots.hold():
+        content, filename, metadata = await read_upload_with_fields(
+            request, settings.upload_max_bytes, missing="请上传资料文件"
+        )
+        created = await write_service.upload_knowledge_file(
+            session, actor=actor, access=access, filename=filename, content=content, metadata=metadata
+        )
     # 上传已提交：响应发出后在后台把预览缓存做好，第一个打开的人也直接读缓存
     preview_warmup.schedule_upload_warmup(background_tasks, settings, created["id"])
     return success_json(created, status_code=201)
@@ -269,6 +257,8 @@ async def get_item_content(
         for_download=False,
         if_none_match=request.headers.get("if-none-match"),
     )
+    if (stale := if_match_failed(res, request.headers.get("if-match"))) is not None:
+        return stale
     return inline_content_response(
         res,
         head=request.method == "HEAD",

@@ -10,10 +10,10 @@ from platform_common.actors import Actor
 from platform_common.clock import utcnow
 from platform_common.columns import overlong_reasons
 from platform_common.errors import ApiError, ErrorCode, VersionConflictError
-from platform_common.logging_setup import get_logger
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common import preview as common_preview
+from app.common import storage_cleanup
 from app.common.audit_emit import enqueue_event
 from app.common.security import LibraryAccess
 from app.common.upload_utils import format_size, normalize_pipe_value, sanitize_filename, sanitize_title
@@ -22,8 +22,6 @@ from app.core.config import get_settings
 from app.library.application.library_read import preview_subject, require_file, to_out
 from app.library.domain.specs import LibrarySpec
 from app.library.repositories import library as repo
-
-logger = get_logger(__name__)
 
 
 def normalize_library_values(spec: LibrarySpec, data: dict[str, Any]) -> dict[str, str]:
@@ -175,6 +173,7 @@ async def upload_file(
         updated_by_name=actor.name,
     )
     row.is_defined = spec.is_defined_values(row)
+    committing = False
     try:
         session.add(row)
         await session.flush()
@@ -197,12 +196,12 @@ async def upload_file(
                 "file_size_bytes": len(content),
             },
         )
+        committing = True
         await session.commit()
-    except Exception:
-        try:
-            await storage.delete_object(settings, rel_path)
-        except Exception as cleanup_exc:  # noqa: BLE001  写库失败后的尽力补偿清理，不掩盖原始异常
-            logger.warning("library_upload_orphan_cleanup_failed", path=rel_path, error=str(cleanup_exc))
+    except BaseException:
+        # 含请求被取消（CancelledError）；COMMIT 发出后才失败的，先确认没落库再删，免得删掉已入库记录的文件
+        check = (lambda: storage_cleanup.row_committed(spec.file_model, file_id)) if committing else None
+        await storage_cleanup.discard_uploaded_object(settings, rel_path, check=check)
         raise
     return to_out(spec, row, is_favorited=False, access=access)
 
@@ -230,8 +229,5 @@ async def delete_file(
     await session.commit()
     await common_preview.drop_preview_cache(get_settings(), subject)
     if storage.is_managed_object_key(rel_path, row.id, prefix=spec.storage_prefix):
-        try:
-            await storage.delete_object(get_settings(), rel_path)
-        except storage.StorageUnavailableError as exc:
-            logger.warning("library_delete_object_failed", file_id=str(row.id), path=rel_path, error=str(exc))
+        await storage_cleanup.delete_stored_object(get_settings(), rel_path, file_id=str(row.id))
     return {"deleted": True}
