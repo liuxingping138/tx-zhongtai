@@ -154,7 +154,7 @@ def build_overview_slide(prs: PresentationObj, data: dict[str, Any]) -> None:
     add_donut_chart(slide, Box(MARGIN_X + 0.18, row2_y + 0.65, 2.35, 2.85), slices)
     add_textbox(
         slide,
-        Box(MARGIN_X + 0.72, row2_y + 1.82, 1.26, 0.52),
+        Box(MARGIN_X + 0.65, row2_y + 1.80, 1.40, 0.56),
         f"{total:,}\n份合计",
         TextStyle(size=12, color=INK_900, bold=True, align=PP_ALIGN.CENTER, anchor=MSO_ANCHOR.MIDDLE),
     )

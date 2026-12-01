@@ -117,14 +117,16 @@ def add_textbox(slide: Slide, box: Box, text: str, style: TextStyle | None = Non
     tf.margin_right = Pt(2)
     tf.margin_top = Pt(1)
     tf.margin_bottom = Pt(1)
-    p = tf.paragraphs[0]
-    p.alignment = st.align
-    run = p.add_run()
-    run.text = text
-    run.font.name = FONT_NAME
-    run.font.size = Pt(st.size)
-    run.font.bold = st.bold
-    run.font.color.rgb = st.color
+    lines = text.split("\n")
+    for idx, line in enumerate(lines):
+        p = tf.paragraphs[0] if idx == 0 else tf.add_paragraph()
+        p.alignment = st.align
+        run = p.add_run()
+        run.text = line
+        run.font.name = FONT_NAME
+        run.font.size = Pt(st.size)
+        run.font.bold = st.bold
+        run.font.color.rgb = st.color
 
 
 def add_slide_chrome(
@@ -152,9 +154,9 @@ def add_slide_chrome(
     )
     add_textbox(
         slide,
-        Box(MARGIN_X, 0.39, 9.3, 0.56),
+        Box(MARGIN_X, 0.39, 9.4, 0.56),
         title,
-        TextStyle(size=18.5, color=INK_900, bold=True, anchor=MSO_ANCHOR.MIDDLE),
+        TextStyle(size=16.5, color=INK_900, bold=True, anchor=MSO_ANCHOR.MIDDLE),
     )
 
     pill_w = 2.95
