@@ -24,6 +24,7 @@ from app.common.security import (
 from app.core.database import get_db_session
 from app.favorites.domain.access import ALL_FAVORITES_SCOPE_RESOURCES, FavoritesAccess
 from app.statistics.application.export import export_statistics_excel
+from app.statistics.application.export_ppt import export_statistics_ppt
 from app.statistics.application.statistics import document_visibility, get_document_detail, get_statistics_overview
 from app.statistics.domain.specs import (
     DocVisibility,
@@ -36,6 +37,7 @@ from app.statistics.domain.specs import (
 
 RESOURCE = "thinktank.statistics"
 _XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+_PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation"
 router = APIRouter(prefix="/api/v1/thinktank/statistics", tags=["thinktank-statistics"])
 
 
@@ -106,5 +108,24 @@ async def statistics_export(
     return Response(
         content=payload,
         media_type=_XLSX_MEDIA_TYPE,
+        headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
+    )
+
+
+@router.get("/export-ppt")
+@classified(SecurityClass.RESOURCE_AUTHORIZED)
+async def statistics_export_ppt(
+    actor: Annotated[Actor, Depends(require_thinktank_permission(RESOURCE, "export"))],
+    session: Annotated[AsyncSession, Depends(get_db_session, scope="function")],
+    query: Annotated[StatisticsQuery, Depends(statistics_query)],
+    visible: Annotated[DocVisibility, Depends(get_doc_visibility)],
+) -> Response:
+    payload = await export_statistics_ppt(session, actor=actor, query=query, visible=visible)
+    await session.commit()
+    filename = f"智库统计汇报_{query.preset}.pptx"
+    encoded = quote(filename)
+    return Response(
+        content=payload,
+        media_type=_PPTX_MEDIA_TYPE,
         headers={"Content-Disposition": f"attachment; filename*=UTF-8''{encoded}"},
     )

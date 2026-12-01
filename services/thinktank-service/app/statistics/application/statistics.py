@@ -16,6 +16,7 @@ from app.statistics.domain.specs import (
     LIBRARY_LABELS,
     DocVisibility,
     LibraryKey,
+    LibraryScope,
     StatisticsQuery,
     aggregate_classification_counts,
     compute_delta_pct,
@@ -80,6 +81,29 @@ def _pct(part: int, whole: int) -> float:
     return round((part * 100.0) / whole, 1) if whole > 0 else 0.0
 
 
+async def _fetch_dimensions_for_scope(session: AsyncSession, scope: LibraryScope) -> list[dict[str, Any]]:
+    libs = libraries_for_scope(scope)
+    dimensions_payload: list[dict[str, Any]] = []
+    for spec in DIMENSIONS_BY_SCOPE[scope]:
+        raw_counts = await repo.fetch_dimension_raw_counts(session, libraries=libs, dimension_key=spec.key)
+        aggregated = aggregate_classification_counts(raw_counts, spec=spec)
+        dim_total = sum(v for _, v in aggregated)
+        dimensions_payload.append(
+            {
+                "key": spec.key,
+                "label": spec.label,
+                "note": spec.note,
+                "show_win_banner": spec.show_win_banner,
+                "drill_field": spec.drill_field,
+                "total": dim_total,
+                "items": [
+                    {"name": name, "count": count, "share_pct": _pct(count, dim_total)} for name, count in aggregated
+                ],
+            }
+        )
+    return dimensions_payload
+
+
 async def get_statistics_overview(
     session: AsyncSession,
     *,
@@ -110,24 +134,7 @@ async def get_statistics_overview(
     )
 
     # 拉取当前库视角下全部分类维度（前端切分类 Tab 零等待）
-    dimensions_payload: list[dict[str, Any]] = []
-    for spec in DIMENSIONS_BY_SCOPE[library]:
-        raw_counts = await repo.fetch_dimension_raw_counts(session, libraries=libs, dimension_key=spec.key)
-        aggregated = aggregate_classification_counts(raw_counts, spec=spec)
-        dim_total = sum(v for _, v in aggregated)
-        dimensions_payload.append(
-            {
-                "key": spec.key,
-                "label": spec.label,
-                "note": spec.note,
-                "show_win_banner": spec.show_win_banner,
-                "drill_field": spec.drill_field,
-                "total": dim_total,
-                "items": [
-                    {"name": name, "count": count, "share_pct": _pct(count, dim_total)} for name, count in aggregated
-                ],
-            }
-        )
+    dimensions_payload = await _fetch_dimensions_for_scope(session, library)
 
     proposal_win = await repo.fetch_proposal_win_summary(session) if "proposals" in libs else None
     trend = await repo.fetch_trend_series(
@@ -245,6 +252,28 @@ async def get_statistics_overview(
             ],
         },
     }
+
+
+async def get_ppt_statistics_bundle(
+    session: AsyncSession,
+    *,
+    query: StatisticsQuery,
+    visible: DocVisibility = visible_to_all,
+) -> dict[str, Any]:
+    """汇报 PPT 始终汇总全部三库，并附带各子库独立分类维度。"""
+
+    full_query = StatisticsQuery(
+        library="all",
+        granularity=query.granularity,
+        preset=query.preset,
+        date_from=query.date_from,
+        date_to=query.date_to,
+    )
+    overview = await get_statistics_overview(session, query=full_query, visible=visible)
+    library_dimensions: dict[LibraryKey, list[dict[str, Any]]] = {
+        lib: await _fetch_dimensions_for_scope(session, lib) for lib in ALL_LIBRARIES
+    }
+    return {**overview, "library_dimensions": library_dimensions}
 
 
 async def get_document_detail(

@@ -256,6 +256,14 @@ def test_statistics_http_routes(monkeypatch: pytest.MonkeyPatch) -> None:
         r3 = client.get("/api/v1/thinktank/statistics/export?library=all&preset=30d")
         assert r3.status_code == 200
         assert "spreadsheetml.sheet" in r3.headers["content-type"]
+
+        from app.statistics.application import export_ppt
+
+        _stub_repo(monkeypatch)
+        monkeypatch.setattr(export_ppt, "enqueue_event", AsyncMock())
+        r4 = client.get("/api/v1/thinktank/statistics/export-ppt?library=knowledge&preset=30d")
+        assert r4.status_code == 200
+        assert "presentationml.presentation" in r4.headers["content-type"]
     finally:
         app.dependency_overrides.clear()
 
@@ -344,3 +352,45 @@ def test_custom_range_out_of_bounds_is_rejected_not_500(date_from: date, date_to
         now = datetime(2026, 11, 30, tzinfo=UTC)
         resolve_time_window(preset="30d", date_from=date_from, date_to=date_to, now_utc=now)
     assert caught.value.http_status == 422
+
+
+@pytest.mark.asyncio
+async def test_export_statistics_ppt_builds_five_native_slides(monkeypatch: pytest.MonkeyPatch) -> None:
+    """5 页汇报 PPT 生成后可被 python-pptx 完整读回，且每页带原生图表或表格、空库不崩溃。"""
+
+    from pptx import Presentation
+
+    _stub_repo(monkeypatch)
+    # 模拟报告库、方案库均无文档的边界场景
+    monkeypatch.setattr(
+        repo,
+        "fetch_library_totals",
+        AsyncMock(
+            return_value={
+                "knowledge": repo.LibraryAssetSummary("knowledge", 100, 80, 1024 * 1024),
+                "reports": repo.LibraryAssetSummary("reports", 0, 0, 0),
+                "proposals": repo.LibraryAssetSummary("proposals", 0, 0, 0),
+            }
+        ),
+    )
+    events: list[str] = []
+
+    async def _fake_audit(_session: object, *, event_type: str, **_kw: object) -> None:
+        events.append(event_type)
+
+    from app.statistics.application import export_ppt
+
+    monkeypatch.setattr(export_ppt, "enqueue_event", _fake_audit)
+    payload = await export_ppt.export_statistics_ppt(
+        AsyncMock(),
+        actor=_actor(),
+        query=StatisticsQuery(library="knowledge", granularity="week", preset="30d"),
+    )
+    prs = Presentation(BytesIO(payload))
+    assert len(prs.slides) == 5
+    # 第 1 页有圆环图 + 分库表，第 2 页有 2 个条形图，第 4 页有堆叠柱图 + 折线图
+    assert any(shape.has_chart for shape in prs.slides[0].shapes)
+    assert any(shape.has_table for shape in prs.slides[0].shapes)
+    assert sum(1 for shape in prs.slides[1].shapes if shape.has_chart) == 2
+    assert sum(1 for shape in prs.slides[3].shapes if shape.has_chart) == 2
+    assert events == ["thinktank.statistics.exported"]

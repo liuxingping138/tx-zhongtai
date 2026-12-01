@@ -179,7 +179,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
   LibreOffice、Ghostscript 让镜像变大，转码、压缩时占内存，默认 `THINKTANK_MEM_LIMIT` 是 1536m
 - 预览、下载、编辑等写知识库自己的操作记录（`/{id}/logs`），同时经 Outbox 上报审计（投递循环在服务 lifespan 里，没有单独 worker）。
   省份候选值经 codebook `/internal/v1/provinces` 取，取不到用内置列表（密钥 `CODEBOOK_THINKTANK_CALLER_SECRET`，compose 传给两边）
-- 智库统计（`app/statistics/`，资源 `thinktank.statistics`）：总数、分布、趋势这类聚合数字照全库算；落到具体文档的（热门文档榜、单文档动态速览、导出的「热门文档」页）按这个人在三个子库上的档位和资料库二维范围过滤（`statistics.document_visibility`），看不到的跳过、按名次往下补满。
+- 智库统计（`app/statistics/`，资源 `thinktank.statistics`）：总数、分布、趋势这类聚合数字照全库算；落到具体文档的（热门文档榜、单文档动态速览、导出的「热门文档」页与汇报 PPT 第 5 页）按这个人在三个子库上的档位和资料库二维范围过滤（`statistics.document_visibility`），看不到的跳过、按名次往下补满。导出支持 5 页 16:9 原生图表汇报 PPT（`/export-ppt`，`python-pptx` 生成，固定汇总三库）与明细 Excel（`/export`）。
   资料库的文件类型、行业类型同时是数据权限范围，只认 `scopes.py` 里有范围资源对应的值：码表里新加、还没配范围的写不进资料库（校验提示要先配范围），产品类别、市场类别等不受此限
 - **只能在公司网络用（用户要求）**：规则在 IAM（见「系统管理」一节的访问白名单），智库这边只是 `require_thinktank_permission` 开了 `send_client_ip`，
   每次鉴权（含 PDF 每一段 Range、范围档位查询）把来源 IP 带给 IAM，不通过回 403 `NETWORK_DENIED`。新加智库路由照常挂 `require_thinktank_permission` 就自动受限
