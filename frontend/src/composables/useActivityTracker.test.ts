@@ -93,6 +93,23 @@ describe('useActivityTracker 前台有效时长采集', () => {
     expect(fetchSpy).toHaveBeenCalledTimes(2)
   })
 
+  it('只在内层容器里滚动阅读也算在场，不会 5 分钟后停表', () => {
+    const wrapper = mount(Harness)
+    const pane = document.createElement('div')
+    document.body.appendChild(pane)
+    // 4 分钟时在内层列表里滚了一下（scroll 不冒泡），之后又用滚轮翻了一下
+    vi.advanceTimersByTime(240_000)
+    pane.dispatchEvent(new Event('scroll'))
+    vi.advanceTimersByTime(60_000)
+    pane.dispatchEvent(new Event('wheel', { bubbles: true }))
+    vi.advanceTimersByTime(120_000)
+    const last = reportMock.mock.calls.at(-1)?.[0] as { duration_seconds: number }
+    // 没收到内层滚动的话，从进页面起 5 分钟就停表，最后一次只能报到 300 秒左右
+    expect(last.duration_seconds).toBeGreaterThanOrEqual(419)
+    wrapper.unmount()
+    pane.remove()
+  })
+
   it('心跳失败后下一次补报，即使之后没有新增停留秒数', async () => {
     const wrapper = mount(Harness)
     await Promise.resolve()

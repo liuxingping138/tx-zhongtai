@@ -8,6 +8,10 @@ import { getAccessToken, getCsrfToken } from '@/api/session'
 const IDLE_THRESHOLD_MS = 5 * 60 * 1000
 const HEARTBEAT_INTERVAL_MS = 60 * 1000
 const INTERACTION_THROTTLE_MS = 2000
+// 算「有交互」的事件。scroll 不冒泡，页面又多在内层容器里滚（布局、表格、PDF 阅读器），只挂在 window 冒泡阶段
+// 收不到；滚轮、触控板滚动也不产生 pointerdown / mousemove。都挂在捕获阶段，只滚动阅读的人才不会 5 分钟后被当成离开。
+const INTERACTION_EVENTS = ['pointerdown', 'keydown', 'scroll', 'wheel', 'mousemove'] as const
+const INTERACTION_LISTEN: AddEventListenerOptions = { passive: true, capture: true }
 
 const CANONICAL_TITLES: Record<string, string> = {
   '/overview': '平台概览',
@@ -175,10 +179,7 @@ export function useActivityTracker(): void {
       }
     }, HEARTBEAT_INTERVAL_MS)
 
-    window.addEventListener('pointerdown', markInteraction, { passive: true })
-    window.addEventListener('keydown', markInteraction, { passive: true })
-    window.addEventListener('scroll', markInteraction, { passive: true })
-    window.addEventListener('mousemove', markInteraction, { passive: true })
+    for (const name of INTERACTION_EVENTS) window.addEventListener(name, markInteraction, INTERACTION_LISTEN)
     window.addEventListener('pagehide', onPageHide)
     document.addEventListener('visibilitychange', onVisibilityChange)
   })
@@ -191,10 +192,7 @@ export function useActivityTracker(): void {
     flush(true)
     if (tickTimer) clearInterval(tickTimer)
     if (flushTimer) clearInterval(flushTimer)
-    window.removeEventListener('pointerdown', markInteraction)
-    window.removeEventListener('keydown', markInteraction)
-    window.removeEventListener('scroll', markInteraction)
-    window.removeEventListener('mousemove', markInteraction)
+    for (const name of INTERACTION_EVENTS) window.removeEventListener(name, markInteraction, { capture: true })
     window.removeEventListener('pagehide', onPageHide)
     document.removeEventListener('visibilitychange', onVisibilityChange)
   })
