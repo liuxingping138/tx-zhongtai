@@ -2,7 +2,7 @@
 import { ArrowLeft, ArrowRight, Download, Search, ZoomIn, ZoomOut } from '@element-plus/icons-vue'
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowReactive, watch } from 'vue'
 
-import { afterRefreshFailure } from '@/api/http'
+import { afterRefreshFailure, http } from '@/api/http'
 import { getAccessToken, refreshSession } from '@/api/session'
 import ParagraphSkeleton from '@/components/ParagraphSkeleton.vue'
 import PdfPageCanvas from './PdfPageCanvas.vue'
@@ -37,6 +37,10 @@ const pdf = usePdfStream({
   load: loadPdfJs,
   getToken: getAccessToken,
   refresh: () => refreshSession().catch((err: unknown) => { throw afterRefreshFailure(err) }),
+  // HEAD 取 ETag（Office 第一次打开要等转码，和 GET 同样的超时）；失败带着 HTTP 状态抛出，按打开失败显示
+  probe: target => http
+    .head(target.replace(/^\/api\/v1(?=\/)/, ''), { timeout: 600_000 })
+    .then(res => String(res.headers?.etag ?? '')),
 })
 const { status, errorText, numPages, baseSize, generation } = pdf
 

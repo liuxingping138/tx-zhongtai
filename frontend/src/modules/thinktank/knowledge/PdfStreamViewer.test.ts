@@ -14,7 +14,10 @@ const getDocument = vi.fn(() => ({
   destroy: vi.fn(() => Promise.resolve()),
 }))
 
-vi.mock('@/api/http', () => ({ afterRefreshFailure: (err: unknown) => err }))
+const head = vi.hoisted(() => vi.fn<(url: string, config?: unknown) => Promise<{ headers: Record<string, string> }>>(
+  () => Promise.resolve({ headers: { etag: '"v1"' } }),
+))
+vi.mock('@/api/http', () => ({ afterRefreshFailure: (err: unknown) => err, http: { head } }))
 vi.mock('@/api/session', () => ({ getAccessToken: () => 't1', refreshSession: () => Promise.resolve() }))
 vi.mock('./pdfjs', async (importOriginal) => {
   const actual = await importOriginal<typeof import('./pdfjs')>()
@@ -64,6 +67,22 @@ describe('PdfStreamViewer', () => {
     wrapper?.unmount()
     wrapper = null
     vi.unstubAllGlobals()
+  })
+
+  it('打开前 HEAD 取 ETag（去掉 http 实例自带的 /api/v1 前缀），每段 Range 带 If-Match', async () => {
+    head.mockClear()
+    getDocument.mockClear()
+    wrapper = mount(PdfStreamViewer, {
+      props: { url: '/api/v1/thinktank/knowledge/k1/content' },
+      global: { stubs },
+      attachTo: document.body,
+    })
+    await flush()
+    expect(head).toHaveBeenCalledWith('/thinktank/knowledge/k1/content', expect.objectContaining({ timeout: 600_000 }))
+    expect(getDocument).toHaveBeenCalledWith(expect.objectContaining({
+      url: '/api/v1/thinktank/knowledge/k1/content',
+      httpHeaders: { 'Authorization': 'Bearer t1', 'If-Match': '"v1"' },
+    }))
   })
 
   it('打开只画可见页和上下缓冲，没查找时其余页一页文字都不取', async () => {

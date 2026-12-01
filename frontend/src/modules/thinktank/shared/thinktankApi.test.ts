@@ -19,6 +19,15 @@ vi.mock('@/api/excelImport', () => ({
 
 import * as api from '@/api/thinktank'
 
+/** 上传的标签放在表单字段里，不进查询串（URL 长度、访问日志）。取最后一次调用。 */
+function expectUploadFields(path: string, fields: Record<string, string>) {
+  const call = mockHttp.post.mock.calls.filter(([url]) => url === path).at(-1) as [string, FormData, Record<string, unknown>]
+  expect(call[2]).not.toHaveProperty('params')
+  const form = call[1]
+  expect(form.get('file')).toBeInstanceOf(File)
+  expect(Object.fromEntries([...form.entries()].filter(([key]) => key !== 'file'))).toEqual(fields)
+}
+
 describe('thinktank API client', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -42,7 +51,7 @@ describe('thinktank API client', () => {
     await api.updateKnowledge('k1', { file_name: 'new', version: 1 })
     await api.deleteKnowledge('k1')
     await api.uploadKnowledgeFile(file)
-    await api.uploadKnowledgeFile(file, { file_type: '产品' })
+    await api.uploadKnowledgeFile(file, { file_type: '产品', remark: '' })
     await api.uploadKnowledgeTags(file)
     await api.exportUndefinedKnowledge()
 
@@ -56,7 +65,7 @@ describe('thinktank API client', () => {
     expect(mockHttp.get).toHaveBeenCalledWith('/thinktank/knowledge/k1/logs', { params: { page: 1, page_size: 10 } })
     expect(mockHttp.patch).toHaveBeenCalledWith('/thinktank/knowledge/k1', { file_name: 'new', version: 1 })
     expect(mockHttp.delete).toHaveBeenCalledWith('/thinktank/knowledge/k1')
-    expect(mockHttp.post).toHaveBeenCalledWith('/thinktank/knowledge/upload', expect.any(FormData), expect.objectContaining({ params: { file_type: '产品' } }))
+    expectUploadFields('/thinktank/knowledge/upload', { file_type: '产品' })
     expect(mockPostExcelImport).toHaveBeenCalledWith('/thinktank/knowledge/upload-tags', file, undefined, 180_000)
     expect(mockHttp.get).toHaveBeenCalledWith('/thinktank/knowledge/export-undefined', expect.objectContaining({ responseType: 'blob' }))
   })
@@ -86,7 +95,7 @@ describe('thinktank API client', () => {
     expect(mockHttp.get).toHaveBeenCalledWith('/thinktank/reports/r1/logs', { params: { page: 2 } })
     expect(mockHttp.patch).toHaveBeenCalledWith('/thinktank/reports/r1', { report_name: '年报', version: 2 })
     expect(mockHttp.delete).toHaveBeenCalledWith('/thinktank/reports/r1')
-    expect(mockHttp.post).toHaveBeenCalledWith('/thinktank/reports/upload', expect.any(FormData), expect.objectContaining({ params: { report_type: '行业研究报告' } }))
+    expectUploadFields('/thinktank/reports/upload', { report_type: '行业研究报告' })
     expect(mockPostExcelImport).toHaveBeenCalledWith('/thinktank/reports/upload-tags', file, undefined, 180_000)
     expect(mockHttp.get).toHaveBeenCalledWith('/thinktank/reports/export-undefined', expect.objectContaining({ responseType: 'blob' }))
   })
@@ -120,7 +129,7 @@ describe('thinktank API client', () => {
     expect(mockHttp.get).toHaveBeenCalledWith('/thinktank/proposals/p1/logs', { params: undefined })
     expect(mockHttp.patch).toHaveBeenCalledWith('/thinktank/proposals/p1', { proposal_name: '方案', version: 3 })
     expect(mockHttp.delete).toHaveBeenCalledWith('/thinktank/proposals/p1')
-    expect(mockHttp.post).toHaveBeenCalledWith('/thinktank/proposals/upload', expect.any(FormData), expect.objectContaining({ params: { proposal_type: '投标方案' } }))
+    expectUploadFields('/thinktank/proposals/upload', { proposal_type: '投标方案' })
     expect(mockPostExcelImport).toHaveBeenCalledWith('/thinktank/proposals/upload-tags', file, undefined, 180_000)
     expect(mockHttp.get).toHaveBeenCalledWith('/thinktank/proposals/export-undefined', expect.objectContaining({ responseType: 'blob' }))
     expect(mockHttp.get).toHaveBeenCalledWith('/thinktank/favorites', { params: {} })

@@ -153,18 +153,18 @@ describe('usePdfSearch', () => {
     expect(search.hits.value).toEqual([])
     expect(search.selected.value).toBeNull()
   })
-  it('取文字时令牌过期（401）：停下这一轮交给阅读器续期重开，不报「无匹配」；重开后按原词重找', async () => {
+  it.each([401, 412])('取文字时 %i（令牌过期 / 文件换了一份）：停下这一轮交给阅读器重开，不报「无匹配」；重开后按原词重找', async (status) => {
     const pages = [['政府'], ['政府'], ['政府']]
     let expired = true
     const { search, fetch, onAuthError } = setup(pages, (n) => {
-      if (expired && n === 2) return Promise.reject(Object.assign(new Error('401'), { name: 'ResponseException', status: 401 }))
+      if (expired && n === 2) return Promise.reject(Object.assign(new Error(String(status)), { name: 'ResponseException', status }))
       return Promise.resolve(source(pages[n - 1]!))
     })
     search.show()
     search.setQuery('政府')
     await settle()
     expect(onAuthError).toHaveBeenCalledOnce()
-    expect((onAuthError.mock.calls[0]![0] as { status: number }).status).toBe(401)
+    expect((onAuthError.mock.calls[0]![0] as { status: number }).status).toBe(status)
     expect(fetch).toHaveBeenCalledTimes(2) // 第 3 页不再去取
     expect(search.scanning.value).toBe(true)
     expect(search.label.value).not.toBe('无匹配')

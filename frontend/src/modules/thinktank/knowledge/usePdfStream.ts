@@ -13,9 +13,21 @@ export interface PdfStreamDeps {
   getToken: () => string
   /** 续期访问令牌；被拒或连不上时抛错。 */
   refresh: () => Promise<unknown>
+  /**
+   * 打开前取这份文件现在的 ETag（HEAD，空串表示没有）。之后每段 Range 带 If-Match：
+   * 服务端预览缓存在看的途中被淘汰重做、字节变了，回 412 而不是把新文件的字节当旧文件的段给 PDF.js。
+   */
+  probe?: (url: string) => Promise<string>
 }
 
 const HTTP_UNAUTHORIZED = 401
+const HTTP_PRECONDITION_FAILED = 412
+
+/** 重开就能好的取数失败：令牌过期（先续期）、文件在看的途中换了一份（直接重开）。 */
+function needsReopen(err: unknown): boolean {
+  const status = responseStatus(err)
+  return status === HTTP_UNAUTHORIZED || status === HTTP_PRECONDITION_FAILED
+}
 
 /** 被后一次打开取代：按 PDF.js 的取消处理，不显示成错误。 */
 function superseded(): Error {
@@ -28,6 +40,7 @@ function failureText(err: unknown): string {
   const status = responseStatus(err)
   if (status === 403) return '没有权限查看这份原文'
   if (status === HTTP_UNAUTHORIZED) return '登录已失效，请重新登录后再看'
+  if (status === HTTP_PRECONDITION_FAILED) return '原文刚刚更新过，请重试'
   if (status === 404) return '原文不存在或已被删除'
   if (status !== null && status >= 500) return '文件服务暂时不可用，请稍后重试'
   return '原文加载失败，请重试'
@@ -38,6 +51,7 @@ function failureText(err: unknown): string {
  *
  * - 打开时用当前令牌；PDF.js 打开后请求头就定了，所以收到 401 时续期一次、用新令牌重新打开（只重试一次）。
  *   之后某页取数 401（令牌在看的过程中过期）同样续期后重开，页码由调用方保留。
+ * - 打开前 HEAD 取 ETag，之后每段 Range 带 If-Match；看的途中服务端换了一份（412）就重开，页码由调用方保留。
  * - 换文档、离开页面立即 destroy：中止还在路上的 Range 请求，释放 worker 里的文档。
  */
 export function usePdfStream(deps: PdfStreamDeps) {
@@ -66,7 +80,9 @@ export function usePdfStream(deps: PdfStreamDeps) {
     const lib = await deps.load()
     // 加载 PDF.js 的这段时间里又换了记录：不再建文档，否则没人销毁它
     if (mine !== seq) throw superseded()
-    task = lib.getDocument(documentOptions(target, deps.getToken()))
+    const etag = deps.probe ? await deps.probe(target) : ''
+    if (mine !== seq) throw superseded()
+    task = lib.getDocument(documentOptions(target, deps.getToken(), undefined, etag))
     return task.promise
   }
 
@@ -74,12 +90,13 @@ export function usePdfStream(deps: PdfStreamDeps) {
     try {
       return await attempt(target, mine)
     } catch (err) {
-      if (mine !== seq || responseStatus(err) !== HTTP_UNAUTHORIZED) throw err
+      if (mine !== seq || !needsReopen(err)) throw err
       // 失败的那次也要 destroy：每次 getDocument 都单独起一个 worker 线程，不 destroy 就一直留着
       const failed = task
       task = null
       await failed?.destroy().catch(() => undefined)
-      await deps.refresh()
+      // 412：取 ETag 和 PDF.js 第一段之间文件刚好换了一份，重取一次 ETag 再开
+      if (responseStatus(err) === HTTP_UNAUTHORIZED) await deps.refresh()
       return attempt(target, mine)
     }
   }
@@ -135,11 +152,14 @@ export function usePdfStream(deps: PdfStreamDeps) {
     }
   }
 
-  /** 某页取数或渲染失败：401 说明令牌在看的过程中过期了，续期后重开；其他错误留给那一页自己显示。 */
+  /**
+   * 某页取数或渲染失败：401 说明令牌在看的过程中过期了，续期后重开；412 说明服务端换了一份（预览缓存重做），直接重开。
+   * 其他错误留给那一页自己显示。
+   */
   async function onPageError(err: unknown): Promise<boolean> {
-    if (responseStatus(err) !== HTTP_UNAUTHORIZED || !url) return false
-    reloading ??= deps
-      .refresh()
+    if (!needsReopen(err) || !url) return false
+    // 几页同时失败只续期、重开一次（??= 右侧只在没有进行中的重开时才求值）
+    reloading ??= (responseStatus(err) === HTTP_UNAUTHORIZED ? deps.refresh() : Promise.resolve())
       .then(() => open(url))
       .catch((refreshErr: unknown) => fail(refreshErr))
       .finally(() => { reloading = null })

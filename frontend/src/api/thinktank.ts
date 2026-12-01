@@ -256,10 +256,14 @@ export interface ThinktankFavoritesQuery {
 type LogPageParams = { page?: number; page_size?: number }
 type ProgressFn = (percent: number, stage: ImportStage) => void
 
+/** 标签随 multipart 表单字段提交：放在查询串里，备注一长 URL 就超限，内容还会进网关访问日志。空值不传。 */
 function postLibraryUpload<T>(path: string, file: File, metadata: object): Promise<T> {
   const form = new FormData()
+  for (const [key, value] of Object.entries(metadata as Record<string, unknown>)) {
+    if (typeof value === 'number' || (typeof value === 'string' && value !== '')) form.append(key, String(value))
+  }
   form.append('file', file)
-  return request(http.post(path, form, { params: metadata, timeout: 180_000 }))
+  return request(http.post(path, form, { timeout: 180_000 }))
 }
 
 /* 资料库（/thinktank/knowledge） */

@@ -161,6 +161,52 @@ describe('usePdfStream', () => {
     expect(await stream.onPageError(unauthorized)).toBe(false)
   })
 
+  it('带上 probe 取到的 ETag 作 If-Match；没有 ETag（摘要文本）就不带', async () => {
+    const probe = vi.fn().mockResolvedValueOnce('"v1"').mockResolvedValueOnce('')
+    const { stream, calls } = setup([task(fakeDoc()), task(fakeDoc())], { probe })
+    await stream.open('/content')
+    expect(probe).toHaveBeenCalledWith('/content')
+    expect(calls[0]?.httpHeaders).toEqual({ 'Authorization': 'Bearer t1', 'If-Match': '"v1"' })
+    await stream.open('/other')
+    expect(calls[1]?.httpHeaders).toEqual({ Authorization: 'Bearer t1' })
+  })
+
+  it('取 ETag 失败按打开失败显示', async () => {
+    const { stream, getDocument } = setup([], { probe: () => Promise.reject(pdfError('ApiRequestError', 403)) })
+    await stream.open('/content')
+    expect(getDocument).not.toHaveBeenCalled()
+    expect(stream.status.value).toBe('error')
+    expect(stream.errorText.value).toBe('没有权限查看这份原文')
+  })
+
+  it('打开时 412（取 ETag 后文件刚换了一份）：不续期，重取 ETag 重开一次；还是 412 才报错', async () => {
+    const stale = pdfError('ResponseException', 412)
+    const failed = task(stale, false)
+    const probe = vi.fn().mockResolvedValueOnce('"old"').mockResolvedValueOnce('"new"')
+    const { stream, calls, deps } = setup([failed, task(fakeDoc())], { probe })
+    await stream.open('/content')
+    expect(failed.destroy).toHaveBeenCalledOnce()
+    expect(deps.refresh).not.toHaveBeenCalled()
+    expect(calls.map(c => (c.httpHeaders as Record<string, string>)['If-Match'])).toEqual(['"old"', '"new"'])
+    expect(stream.status.value).toBe('ready')
+
+    const twice = setup([task(stale, false), task(stale, false)], { probe: () => Promise.resolve('"x"') })
+    await twice.stream.open('/content')
+    expect(twice.stream.status.value).toBe('error')
+    expect(twice.stream.errorText.value).toBe('原文刚刚更新过，请重试')
+  })
+
+  it('看的途中某页 412（服务端预览缓存重做）：不续期，直接重开（并发几页只重开一次）', async () => {
+    const stale = pdfError('ResponseException', 412)
+    const { stream, deps, getDocument } = setup([task(fakeDoc()), task(fakeDoc())], { probe: () => Promise.resolve('"v"') })
+    await stream.open('/content')
+    const results = await Promise.all([stream.onPageError(stale), stream.onPageError(stale)])
+    expect(results).toEqual([true, true])
+    expect(deps.refresh).not.toHaveBeenCalled()
+    expect(getDocument).toHaveBeenCalledTimes(2)
+    expect(stream.generation.value).toBe(2)
+  })
+
   it('重试按原地址重新打开', async () => {
     const { stream, getDocument } = setup([task(new Error('x'), false), task(fakeDoc())])
     await stream.open('/content')

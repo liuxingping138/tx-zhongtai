@@ -16,13 +16,14 @@ export interface PdfSearchDeps {
   /** 当前匹配换了：滚到那一页。 */
   onJump: (hit: SearchHit) => void
   /**
-   * 取文字时令牌过期（401）：交给阅读器续期并重开文档。这一轮就此停下、保持「正在查找」，
+   * 取文字时令牌过期（401）或文件在看的途中换了一份（412）：交给阅读器（续期并）重开文档。这一轮就此停下、保持「正在查找」，
    * 重开后 reset() 按原词重找；不能把后面的页当成没有匹配。
    */
   onAuthError?: (err: unknown) => void
 }
 
 const HTTP_UNAUTHORIZED = 401
+const HTTP_PRECONDITION_FAILED = 412
 
 /** 这一页因为令牌过期没取到：整轮停下等重开，不是「这页没有匹配」。 */
 interface AuthExpired { authError: unknown }
@@ -77,7 +78,8 @@ export function usePdfSearch(deps: PdfSearchDeps) {
       cache.set(pageNumber, page)
       return page
     } catch (err) {
-      if (responseStatus(err) === HTTP_UNAUTHORIZED) return { authError: err }
+      const status = responseStatus(err)
+      if (status === HTTP_UNAUTHORIZED || status === HTTP_PRECONDITION_FAILED) return { authError: err }
       return null // 这一页取不到（网络抖动、文档刚被关掉）：当作没有匹配，下次查找再取
     }
   }
