@@ -6,11 +6,23 @@ from collections.abc import Callable
 from typing import Any, cast
 
 from platform_common.filters import Filters, ilike_any
-from sqlalchemy import ColumnElement, CursorResult, and_, delete, func, or_, select
+from sqlalchemy import ColumnElement, CursorResult, and_, delete, func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
 from app.policy.domain.models import Source
+
+# 分配网站编码（新建、导入）串行化用的事务级锁键。
+SITE_CODE_LOCK = 72120261130
+
+
+async def lock_site_codes(session: AsyncSession) -> None:
+    """分配网站编码是「读区县下最大序号 → 加一 → 写入」，按栏目展开后网站编码不再唯一，库里拦不住撞号。
+    区县下还没有信源时行锁什么也锁不住，两个新建会拿到同一个号；导入整批分配也不加行锁。
+    事务级锁到提交才放，之后的语句能看到前一个持锁事务提交的编码。"""
+
+    await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SITE_CODE_LOCK})
+
 
 # 列表、导出共用的排序。按栏目展开后同一网站编码、网站名称有好几行，最后按 ID 兜底：翻页不重复不漏。
 _ORDER = (Source.site_code, Source.site_name, Source.id)

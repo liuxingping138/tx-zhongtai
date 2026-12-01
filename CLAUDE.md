@@ -469,7 +469,7 @@ openpyxl 是纯 CPU 同步库，每个服务只有一个 uvicorn worker，直接
 - 导出前用 `count_filtered` 校验 `export_max_rows`（默认 10 万），超限不执行查询
 - 导入、新建、编辑前用 `platform_common.columns.string_lengths(Model)` + `overlong_reasons` 按模型列宽校验，超长的写进校验说明 / 422；
   不校验的话撞到库里是 DataError，用户只看到「服务器内部错误」。信源的爬虫状态只收 `CRAWLER_STATUS_CHOICES`，别的写法会让配置统计分省合计对不上
-- 导入查重按文件里的键分片查库（`existing_hashes` / `existing_relation_keys`），不整表拉哈希；信源导入分配网站编码用 `SiteCodeAllocator`，已有编码只扫一遍
+- 导入查重按文件里的键分片查库（`existing_hashes` / `existing_relation_keys`），不整表拉哈希；信源导入分配网站编码用 `SiteCodeAllocator`，已有编码只扫一遍；新建、导入取号前先拿事务锁 `repositories.sources.lock_site_codes`（网站编码不再唯一，库里拦不住两个网站撞号）
 - `build_workbook` 不经 openpyxl，由 `platform_common/xlsx_writer.py` 直接写只含文本的 xlsx（内联字符串，不会成公式）：
   2 万行信源 3.3 秒降到 0.5 秒。业务导出走它，不要为加样式改回逐格建对象
 - 自己拼 Excel 时逐行用 `platform_common.excel.append_text_row`，别直接 `sheet.append`：openpyxl 会把 `=` 开头的

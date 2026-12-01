@@ -184,6 +184,8 @@ async def create_source(session: AsyncSession, actor: Actor, data: dict[str, str
     values = _normalized_values(raw)
     values["online_date"] = online_date_after("", values["crawler_status"], "", values["online_date"], beijing_today())
     internal_id = make_internal_id(values["site_name"], values["province_name"], values["city_name"], values["tag"])
+    # 和导入、别的新建串行：查重和取号都要看到对方已提交的行。
+    await repo.lock_site_codes(session)
     if await repo.get_by_internal_id(session, internal_id):
         raise ApiError(
             "已有网站名称、省份、地市、标签都相同的信源（内部唯一 id 重复）", code=ErrorCode.DUPLICATE, http_status=409

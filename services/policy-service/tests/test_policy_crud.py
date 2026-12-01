@@ -40,6 +40,7 @@ class TestSources:
         state = SimpleNamespace(row=None, internal=None, site=None, existing_codes=[], events=[])
         audit = AsyncMock(side_effect=lambda *_a, **k: state.events.append(k["event_type"]))
         monkeypatch.setattr(sources, "enqueue_event", audit)
+        monkeypatch.setattr(sources.repo, "lock_site_codes", AsyncMock())
         monkeypatch.setattr(sources.repo, "get_by_internal_id", AsyncMock(side_effect=lambda *_: state.internal))
         monkeypatch.setattr(sources.repo, "site_code_taken", AsyncMock(side_effect=lambda *_: state.site is not None))
         monkeypatch.setattr(sources.repo, "get_for_update", AsyncMock(side_effect=lambda *_: state.row))
@@ -64,6 +65,8 @@ class TestSources:
         out = await sources.create_source(session, ACTOR, self._data())  # type: ignore[arg-type]
         assert out["site_code"] == "11010100004" and out["version"] == 1
         assert env.events == ["policy.source.created"]
+        # 取号前先拿分配锁：区县下还没有信源时行锁锁不住，两个新建会分到同一个编码。
+        sources.repo.lock_site_codes.assert_awaited_once_with(session)  # type: ignore[attr-defined]
 
     async def test_create_requires_a_name_and_some_area_code(self, env: SimpleNamespace) -> None:
         with pytest.raises(ApiError, match="网站名称"):

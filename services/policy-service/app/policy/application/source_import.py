@@ -166,6 +166,8 @@ def _build_rows(actor: Actor, staged: list[_StagedSource], db_site: set[str]) ->
 async def import_sources(session: AsyncSession, actor: Actor, content: bytes) -> dict[str, Any]:
     parsed = await parse_sheet_async(content, SOURCE_COLUMNS, subject="政策")
     staged = [_stage(item) for item in parsed]
+    # 解析完再拿锁（解析可能要几秒），之后读到的编码、内部唯一 id 包含并发新建、导入已提交的，取号不撞。
+    await repo.lock_site_codes(session)
     db_sites = await repo.site_identities(session)
     checked = _check_rows(staged, await repo.list_internal_ids(session), db_sites)
     blocked = sum(1 for reasons in checked if reasons)

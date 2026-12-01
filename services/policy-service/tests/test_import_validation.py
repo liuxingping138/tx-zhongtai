@@ -42,8 +42,18 @@ def source_env(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr(source_import, "parse_sheet_async", parse)
     monkeypatch.setattr(importing, "encode_skipped_file_async", encode)
     monkeypatch.setattr(source_import, "enqueue_event", AsyncMock())
+    env["calls"] = []
+
+    async def lock(_session: object) -> None:
+        env["calls"].append("lock")
+
+    async def identities(_session: object) -> dict[str, Any]:
+        env["calls"].append("sites")
+        return env["sites"]
+
+    monkeypatch.setattr(sources.repo, "lock_site_codes", lock)
     monkeypatch.setattr(sources.repo, "list_internal_ids", AsyncMock(side_effect=lambda _s: env["internal_ids"]))
-    monkeypatch.setattr(sources.repo, "site_identities", AsyncMock(side_effect=lambda _s: env["sites"]))
+    monkeypatch.setattr(sources.repo, "site_identities", identities)
     return env
 
 
@@ -52,6 +62,13 @@ def _reasons(env: dict[str, Any]) -> list[str]:
 
 
 class TestImportSources:
+    async def test_site_codes_are_read_under_the_allocation_lock(self, source_env: dict[str, Any]) -> None:
+        """取号前先拿锁：并发的新建、导入已提交的编码要看得到，不然两个网站分到同一个编码。"""
+
+        source_env["rows"] = [_source(site_name="甲", district_code="110101")]
+        await source_import.import_sources(_Session(), ACTOR, b"")  # type: ignore[arg-type]
+        assert source_env["calls"] == ["lock", "sites"]
+
     async def test_all_valid_rows_are_inserted_with_allocated_site_codes(self, source_env: dict[str, Any]) -> None:
         source_env["rows"] = [
             _source(site_name="甲", district_code="110101"),

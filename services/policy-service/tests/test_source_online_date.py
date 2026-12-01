@@ -69,6 +69,7 @@ def env(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     for module in (sources, source_status):
         monkeypatch.setattr(module, "beijing_today", lambda: TODAY)
         monkeypatch.setattr(module, "enqueue_event", record)
+    monkeypatch.setattr(sources.repo, "lock_site_codes", AsyncMock())
     monkeypatch.setattr(sources.repo, "get_by_internal_id", AsyncMock(return_value=None))
     monkeypatch.setattr(sources.repo, "site_code_taken", AsyncMock(return_value=None))
     monkeypatch.setattr(sources.repo, "list_site_codes_for_district", AsyncMock(return_value=[]))
