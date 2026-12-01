@@ -36,9 +36,8 @@ _BACKFILL = text(
            now()
     FROM days LEFT JOIN spans ON spans.active_date <= d AND (spans.next_date IS NULL OR spans.next_date > d)
     GROUP BY d
-    ON CONFLICT (snapshot_date) DO UPDATE SET
-        sites = EXCLUDED.sites, normal = EXCLUDED.normal, watch = EXCLUDED.watch,
-        stale = EXCLUDED.stale, computed_at = EXCLUDED.computed_at
+    -- 只补缺的日期：调用方按「最早缺的 ~ 最晚缺的」整段推算，中间已有的是当天同步按快照记下的，不拿推算值覆盖。
+    ON CONFLICT (snapshot_date) DO NOTHING
     """
 )
 
