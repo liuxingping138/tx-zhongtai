@@ -20,6 +20,7 @@ from platform_common.http_utils import (
 )
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.levels import READ_LEVELS
 from app.common.security import classified, fetch_scope_levels, get_authz_client, require_thinktank_permission
 from app.common.upload_utils import read_upload_with_fields
 from app.core import upload_slots
@@ -40,7 +41,6 @@ from app.knowledge.domain.scopes import ALL_SCOPE_RESOURCES, KNOWLEDGE_DOWNLOAD_
 router = APIRouter(prefix="/api/v1/thinktank/knowledge", tags=["thinktank-knowledge"])
 RESOURCE = "thinktank.knowledge"
 DOWNLOAD_RESOURCE = KNOWLEDGE_DOWNLOAD_RESOURCE
-_VALID_LEVELS = frozenset({"READ", "EXPORT", "FULL"})
 
 
 async def get_knowledge_access(
@@ -57,8 +57,8 @@ async def get_knowledge_access(
     else:
         raw_level = getattr(request.state, "authz_level", None)
         raw_download = levels.get(DOWNLOAD_RESOURCE)
-    module_level = raw_level if isinstance(raw_level, str) and raw_level in _VALID_LEVELS else "NONE"
-    allow_download = isinstance(raw_download, str) and raw_download in _VALID_LEVELS
+    module_level = raw_level if isinstance(raw_level, str) and raw_level in READ_LEVELS else "NONE"
+    allow_download = isinstance(raw_download, str) and raw_download in READ_LEVELS
     return KnowledgeAccess.from_levels(levels, module_level=module_level, allow_download=allow_download)
 
 

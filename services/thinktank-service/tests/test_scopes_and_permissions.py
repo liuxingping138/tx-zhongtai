@@ -10,7 +10,10 @@ from unittest.mock import AsyncMock
 import pytest
 from platform_common.errors import PermissionDeniedError
 
+from app.common.levels import cap_level
+from app.common.security import LibraryAccess
 from app.core import storage
+from app.favorites.domain.access import FavoritesAccess
 from app.knowledge.application import seed_data
 from app.knowledge.domain.scopes import (
     FILE_TYPE_ITEMS,
@@ -230,3 +233,50 @@ async def test_seed_data_idempotent(tmp_path: Path) -> None:
         force=True,
         snapshot_path=tmp_path / "missing.json.gz",
     ) == {"files": 0, "logs": 0, "favorites": 0}
+
+
+@pytest.mark.parametrize(
+    ("level", "cap", "expected"),
+    [
+        ("EXPORT", "MANAGE", "READ"),  # 模块只能管理、范围只能导出：交集只剩查看
+        ("FULL", "MANAGE", "MANAGE"),
+        ("FULL", "EXPORT", "EXPORT"),
+        ("MANAGE", "EXPORT", "READ"),
+        ("MANAGE", "FULL", "MANAGE"),
+        ("FULL", "READ", "READ"),
+        ("READ", "NONE", "NONE"),
+        ("FULL", None, "FULL"),  # 没有模块档位时不封顶
+    ],
+)
+def test_scope_level_is_capped_by_capability_intersection(level: str, cap: str | None, expected: str) -> None:
+    assert cap_level(level, cap) == expected
+
+
+def test_manage_scope_can_edit_but_not_export() -> None:
+    access = KnowledgeAccess.from_levels(
+        {"thinktank.file_type.product": "MANAGE", "thinktank.industry_type.edu": "MANAGE"},
+        module_level="MANAGE",
+    )
+    assert access.can_read_record("产品", "教育") is True
+    assert access.can_edit_record("产品", "教育") is True
+    assert access.can_export_record("产品", "教育") is False
+
+    # 模块只给了管理，范围给了全部：导出仍被模块挡住
+    capped = KnowledgeAccess.from_levels(
+        {"thinktank.file_type.product": "FULL", "thinktank.industry_type.edu": "FULL"},
+        module_level="MANAGE",
+    )
+    assert capped.can_edit_record("产品", "教育") is True
+    assert capped.can_export_record("产品", "教育") is False
+
+
+def test_library_and_favorites_treat_manage_as_editable_not_exportable() -> None:
+    library = LibraryAccess(level="MANAGE", allow_download=True)
+    assert (library.can_read, library.can_edit, library.can_export, library.can_download) == (True, True, False, True)
+    exporter = LibraryAccess(level="EXPORT")
+    assert (exporter.can_edit, exporter.can_export) == (False, True)
+
+    favorites = FavoritesAccess.from_levels({"thinktank.reports": "MANAGE", "thinktank.proposals": "FULL"})
+    assert favorites.can_read_reports is True
+    assert favorites.reports_can_export is False
+    assert favorites.proposals_can_export is True

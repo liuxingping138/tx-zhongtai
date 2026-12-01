@@ -16,6 +16,7 @@ from platform_common.service_authz import (
     resource_levels,
 )
 
+from app.common.levels import EDIT_LEVELS, EXPORT_LEVELS, READ_LEVELS
 from app.core.config import Settings, get_settings
 
 __all__ = [
@@ -61,7 +62,6 @@ async def fetch_scope_levels(
     return await resource_levels(request, client, resources, action)
 
 
-_VALID_LEVELS = frozenset({"READ", "EXPORT", "FULL"})
 _LIBRARY_PATH_RESOURCES: tuple[tuple[str, str], ...] = (
     ("/api/v1/thinktank/reports", "thinktank.reports"),
     ("/api/v1/thinktank/proposals", "thinktank.proposals"),
@@ -84,7 +84,7 @@ class LibraryAccess:
 
     @property
     def can_read(self) -> bool:
-        return self.level in _VALID_LEVELS
+        return self.level in READ_LEVELS
 
     @property
     def can_download(self) -> bool:
@@ -92,11 +92,11 @@ class LibraryAccess:
 
     @property
     def can_export(self) -> bool:
-        return self.level in {"EXPORT", "FULL"}
+        return self.level in EXPORT_LEVELS
 
     @property
     def can_edit(self) -> bool:
-        return self.level == "FULL"
+        return self.level in EDIT_LEVELS
 
 
 def get_library_access(request: Request) -> LibraryAccess:
@@ -107,9 +107,9 @@ def get_library_access(request: Request) -> LibraryAccess:
     if isinstance(scopes, dict) and resource is not None:
         raw_level = scopes.get(resource)
         raw_download = scopes.get(f"{resource}.download")
-        level = raw_level if isinstance(raw_level, str) and raw_level in _VALID_LEVELS else "NONE"
-        allow_download = isinstance(raw_download, str) and raw_download in _VALID_LEVELS
+        level = raw_level if isinstance(raw_level, str) and raw_level in READ_LEVELS else "NONE"
+        allow_download = isinstance(raw_download, str) and raw_download in READ_LEVELS
         return LibraryAccess(level=level, allow_download=allow_download)
     raw_level = getattr(request.state, "authz_level", None)
-    level = raw_level if isinstance(raw_level, str) and raw_level in _VALID_LEVELS else "NONE"
+    level = raw_level if isinstance(raw_level, str) and raw_level in READ_LEVELS else "NONE"
     return LibraryAccess(level=level)

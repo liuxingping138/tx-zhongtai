@@ -225,6 +225,16 @@ def test_category_access_follows_grant_levels() -> None:
         access.require_read("customer")
 
 
+def test_category_manage_level_can_edit_without_export() -> None:
+    """MANAGE（查看 + 管理、不能导出）和 FULL 一样能改模板；只给导出的不能改。"""
+
+    access = CategoryAccess.from_levels(
+        {"ai.category.policy": "MANAGE", "ai.category.customer": "EXPORT", "ai.category.tender": "FULL"}
+    )
+    assert access.editable == frozenset({"policy", "tender"})
+    assert access.readable == frozenset({"policy", "customer", "tender"})
+
+
 async def test_category_permission_guards_every_template_change(
     monkeypatch: pytest.MonkeyPatch, _quiet_audit: list[dict[str, Any]]
 ) -> None:

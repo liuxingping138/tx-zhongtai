@@ -1,7 +1,7 @@
 """模板类型：按业务线分（政策、客户、招投标），也是授权的单位。
 
 每个类型对应 IAM 里一个资源 `ai.category.<编码>`：查看档能看到这类模板和它们的批量历史，
-完整档才能新建、修改、试发、运行。这一层叠加在「提示词模板」「批量任务」本身的权限之上。
+有管理能力（MANAGE 或 FULL）才能新建、修改、试发、运行。这一层叠加在「提示词模板」「批量任务」本身的权限之上。
 """
 
 from __future__ import annotations
@@ -12,7 +12,8 @@ from platform_common.errors import ApiError, ErrorCode, PermissionDeniedError
 
 CATEGORIES: dict[str, str] = {"policy": "政策", "customer": "客户", "tender": "招投标"}
 DEFAULT_CATEGORY = "policy"
-EDIT_LEVEL = "FULL"
+# 管理能力：MANAGE（查看 + 管理）和 FULL（查看 + 导出 + 管理）都算，导出与否不影响能不能改模板。
+EDIT_LEVELS = frozenset({"MANAGE", "FULL"})
 
 
 def category_resource(code: str) -> str:
@@ -42,7 +43,7 @@ class CategoryAccess:
         granted = {code: levels.get(category_resource(code)) for code in CATEGORIES}
         return cls(
             readable=frozenset(code for code, level in granted.items() if level),
-            editable=frozenset(code for code, level in granted.items() if level == EDIT_LEVEL),
+            editable=frozenset(code for code, level in granted.items() if level in EDIT_LEVELS),
         )
 
     def require_read(self, code: str) -> None:

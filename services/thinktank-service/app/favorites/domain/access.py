@@ -5,10 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass
 
+from app.common.levels import EXPORT_LEVELS as _EXPORT_LEVELS
+from app.common.levels import READ_LEVELS as _READ_LEVELS
 from app.knowledge.domain.scopes import ALL_SCOPE_RESOURCES, KNOWLEDGE_DOWNLOAD_RESOURCE, KnowledgeAccess
-
-_READ_LEVELS = frozenset({"READ", "EXPORT", "FULL"})
-_EXPORT_LEVELS = frozenset({"EXPORT", "FULL"})
 
 LIBRARY_LABELS: dict[str, str] = {
     "knowledge": "资料库",

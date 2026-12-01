@@ -6,6 +6,8 @@ from dataclasses import dataclass
 
 from platform_common.errors import PermissionDeniedError
 
+from app.common.levels import EDIT_LEVELS, EXPORT_LEVELS, READ_LEVELS, cap_level
+
 # 文件类型：slug -> 中文名（与 IAM catalog thinktank.file_type.<slug> 一一对应）
 FILE_TYPE_ITEMS: tuple[tuple[str, str], ...] = (
     ("product", "产品"),
@@ -108,17 +110,6 @@ ALL_SCOPE_RESOURCES: list[str] = [
     *INDUSTRY_RESOURCE_BY_VALUE.values(),
 ]
 
-_LEVEL_RANK: dict[str, int] = {"NONE": 0, "READ": 1, "EXPORT": 2, "FULL": 3}
-_READ_LEVELS = frozenset({"READ", "EXPORT", "FULL"})
-_EXPORT_LEVELS = frozenset({"EXPORT", "FULL"})
-_EDIT_LEVELS = frozenset({"FULL"})
-
-
-def _cap_level(level: str, cap: str | None) -> str:
-    if not cap or cap not in _LEVEL_RANK:
-        return level
-    return cap if _LEVEL_RANK.get(level, 0) > _LEVEL_RANK[cap] else level
-
 
 def split_multi_tags(raw: str | None) -> list[str]:
     """拆分竖线分隔的标签，例如 `中小|教育` -> `['中小', '教育']`。"""
@@ -181,21 +172,22 @@ class KnowledgeAccess:
         module_level: str | None = None,
         allow_download: bool | None = None,
     ) -> KnowledgeAccess:
+        # 范围档位按模块档位封顶：能力取交集（模块 MANAGE、范围 EXPORT → READ；模块 MANAGE、范围 FULL → MANAGE）。
         file_levels = {
-            value: _cap_level(levels[res], module_level)
+            value: cap_level(levels[res], module_level)
             for value, res in FILE_TYPE_RESOURCE_BY_VALUE.items()
-            if res in levels and _cap_level(levels[res], module_level) != "NONE"
+            if res in levels and cap_level(levels[res], module_level) != "NONE"
         }
         ind_levels = {
-            value: _cap_level(levels[res], module_level)
+            value: cap_level(levels[res], module_level)
             for value, res in INDUSTRY_RESOURCE_BY_VALUE.items()
-            if res in levels and _cap_level(levels[res], module_level) != "NONE"
+            if res in levels and cap_level(levels[res], module_level) != "NONE"
         }
-        can_enter = module_level is None or module_level in _READ_LEVELS
+        can_enter = module_level is None or module_level in READ_LEVELS
         dl_granted = (
             bool(allow_download)
             if allow_download is not None
-            else levels.get(KNOWLEDGE_DOWNLOAD_RESOURCE) in _READ_LEVELS
+            else levels.get(KNOWLEDGE_DOWNLOAD_RESOURCE) in READ_LEVELS
         )
         return cls(
             file_type_levels=file_levels,
@@ -209,11 +201,11 @@ class KnowledgeAccess:
 
     @property
     def exportable_file_types(self) -> frozenset[str]:
-        return frozenset(k for k, lvl in self.file_type_levels.items() if lvl in _EXPORT_LEVELS)
+        return frozenset(k for k, lvl in self.file_type_levels.items() if lvl in EXPORT_LEVELS)
 
     @property
     def editable_file_types(self) -> frozenset[str]:
-        return frozenset(k for k, lvl in self.file_type_levels.items() if lvl in _EDIT_LEVELS)
+        return frozenset(k for k, lvl in self.file_type_levels.items() if lvl in EDIT_LEVELS)
 
     @property
     def readable_industries(self) -> frozenset[str]:
@@ -221,11 +213,11 @@ class KnowledgeAccess:
 
     @property
     def exportable_industries(self) -> frozenset[str]:
-        return frozenset(k for k, lvl in self.industry_levels.items() if lvl in _EXPORT_LEVELS)
+        return frozenset(k for k, lvl in self.industry_levels.items() if lvl in EXPORT_LEVELS)
 
     @property
     def editable_industries(self) -> frozenset[str]:
-        return frozenset(k for k, lvl in self.industry_levels.items() if lvl in _EDIT_LEVELS)
+        return frozenset(k for k, lvl in self.industry_levels.items() if lvl in EDIT_LEVELS)
 
     def _matches(
         self,
