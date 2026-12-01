@@ -89,6 +89,12 @@ describe('成功响应', () => {
     respondWith(() => ({ status: 204 }))
     expect(await http.get('/x')).toBeNull()
   })
+
+  it('HEAD 请求保留完整响应对象，便于读取 ETag 等响应头', async () => {
+    respondWith(() => ({ status: 200, data: '', headers: { etag: '"v1"' } }))
+    const res = await http.head('/thinktank/knowledge/k1/content')
+    expect(res?.headers?.etag).toBe('"v1"')
+  })
 })
 
 describe('错误映射', () => {

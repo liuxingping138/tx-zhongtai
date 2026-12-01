@@ -40,7 +40,7 @@ const pdf = usePdfStream({
   // HEAD 取 ETag（Office 第一次打开要等转码，和 GET 同样的超时）；失败带着 HTTP 状态抛出，按打开失败显示
   probe: target => http
     .head(target.replace(/^\/api\/v1(?=\/)/, ''), { timeout: 600_000 })
-    .then(res => String(res.headers?.etag ?? '')),
+    .then(res => String(res?.headers?.etag ?? '')),
 })
 const { status, errorText, numPages, baseSize, generation } = pdf
 

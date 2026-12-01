@@ -77,7 +77,8 @@ function notifyByStatus(error: ApiError): void {
 
 http.interceptors.response.use(
   (response) => {
-    if (response.config.responseType === 'blob') {
+    // blob 下载与 HEAD 探针（无响应体，靠 headers 读 ETag 等元数据）都要保留完整响应对象。
+    if (response.config.responseType === 'blob' || response.config.method?.toLowerCase() === 'head') {
       return response as never
     }
     if (response.status === 204 || response.data == null || response.data === '') {
