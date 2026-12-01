@@ -175,3 +175,25 @@ export interface EffectivePermission {
   /** role_id 为 null 的是单独授权，role_name 写「单独授权」。 */
   sources: { role_id: string | null; role_name: string; level: 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'; active: boolean }[]
 }
+
+export interface PermissionHolderSource {
+  role_id: string | null
+  role_name: string
+  level: 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'
+}
+
+export interface PermissionHolderItem {
+  user_id: string
+  username: string
+  display_name: string
+  status: 'active' | 'disabled'
+  effective_level: 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'
+  sources: PermissionHolderSource[]
+}
+
+export interface PermissionHoldersResponse {
+  resource: { code: string; name: string; group_name: string }
+  required_level: 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'
+  total: number
+  items: PermissionHolderItem[]
+}

@@ -3,6 +3,7 @@ import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
 
 import type { ModuleEntry, ModuleGroup } from '@/permissions/catalog'
+import { collectDependencyHints } from '@/permissions/dependencies'
 import PermissionTable from './PermissionTable.vue'
 
 const entry = (
@@ -117,5 +118,46 @@ describe('PermissionTable', () => {
     await box('信源管理 管理').trigger('change')
     const updates = wrapper.emitted('update:modelValue') ?? []
     expect(updates.map(args => (args[0] as Record<string, string>)['policy.sources'])).toEqual(['FULL', 'READ'])
+  })
+
+  it('展示非菜单角标、单独授权继承提示与跨模块依赖跳转高亮', async () => {
+    const aiGroups: ModuleGroup[] = [
+      {
+        code: 'ai',
+        name: 'AI',
+        modules: [
+          entry('ai.prompts', '提示词模板', ['NONE', 'READ', 'MANAGE'], ['新增']),
+          entry('ai.category.policy', '政策类模板', ['NONE', 'READ', 'MANAGE'], ['编辑']),
+          entry('ai.releases', '版本发布', ['NONE', 'READ', 'MANAGE'], ['上线']),
+        ],
+      },
+      ...GROUPS,
+    ]
+    const grants = { 'ai.prompts': 'READ' as const }
+    const wrapper = mount(PermissionTable, {
+      props: {
+        groups: aiGroups,
+        modelValue: grants,
+        original: {},
+        disabled: false,
+        inherited: { 'thinktank.knowledge': 'EXPORT', 'thinktank.knowledge.download': 'READ' },
+        dependencyHints: collectDependencyHints(grants),
+      },
+      global: { stubs: STUBS },
+    })
+
+    // 非菜单角标：数据范围 / 功能开关
+    expect(wrapper.text()).toContain('数据范围')
+    expect(wrapper.text()).toContain('功能开关')
+
+    // 单独授权场景的角色继承提示
+    expect(wrapper.text()).toContain('角色已有：可导出 · 可下载')
+
+    // 跨模块依赖提示徽章，点击后高亮目标行
+    const depChip = wrapper.find('.perm-dep-chip')
+    expect(depChip.exists()).toBe(true)
+    expect(depChip.text()).toContain('需选模板类型')
+    await depChip.trigger('click')
+    expect(wrapper.find('#perm-row-ai\\.category\\.policy').classes()).toContain('is-flash')
   })
 })

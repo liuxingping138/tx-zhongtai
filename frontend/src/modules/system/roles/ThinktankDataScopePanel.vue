@@ -21,6 +21,7 @@ const props = defineProps<{
   original: Grants
   disabled: boolean
   initialLibCode?: string
+  inherited?: Grants
 }>()
 
 const emit = defineEmits<{ 'update:modelValue': [value: Grants] }>()
@@ -47,6 +48,9 @@ watch(
 const activeLib = computed(() => props.libraries.find(l => l.code === activeLibCode.value) ?? props.libraries[0] ?? null)
 const activeMenuLevel = computed<GrantLevel>(() =>
   activeLib.value ? levelOf(props.modelValue, activeLib.value.code) : 'NONE',
+)
+const inheritedMenuLevel = computed<GrantLevel>(() =>
+  activeLib.value && props.inherited ? levelOf(props.inherited, activeLib.value.code) : 'NONE',
 )
 const activeAllSelected = computed(() => {
   const lib = activeLib.value
@@ -203,6 +207,12 @@ function onBatchSet(dim: ModuleGroup, level: GrantLevel) {
         <p class="tt-scope__closed-desc">
           数据范围权限建立在子库菜单权限之上。可在「菜单权限」按需勾选（查看 / 下载 / 导出 / 管理），或直接在此开通后正向勾选所需文件类型与行业：
         </p>
+        <p
+          v-if="inheritedMenuLevel !== 'NONE'"
+          class="tt-scope__closed-inherited"
+        >
+          角色已继承「{{ LEVEL_TEXT[inheritedMenuLevel] }}」访问权限；若需单独追加其他分类范围，可先在下方开通菜单档位再勾选。
+        </p>
         <div
           v-if="!disabled"
           class="tt-scope__quick-btns"
@@ -248,6 +258,7 @@ function onBatchSet(dim: ModuleGroup, level: GrantLevel) {
           :mode="dimMode(dim)"
           :grants="modelValue"
           :original="original"
+          :inherited="inherited"
           :disabled="disabled"
           @set-mode="setDimMode(dim, $event)"
           @set-item="onSetItem"

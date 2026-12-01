@@ -3,14 +3,33 @@ import { capabilityChangeText, formatGrantLevel, isThinktankDownloadCode } from 
 import type { GrantLevel } from '@/permissions/levels'
 import type { DiffEntry } from '@/permissions/thinktankScopes'
 
-defineProps<{
+const props = defineProps<{
   changes: DiffEntry[]
   names: Record<string, string>
   saving: boolean
+  memberCount?: number
+  roleStatus?: 'active' | 'disabled'
 }>()
 
 const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ save: [] }>()
+
+function impactBanner(): { type: 'warning' | 'info'; text: string } | null {
+  if (props.memberCount === undefined) return null
+  if (props.roleStatus === 'disabled') {
+    return {
+      type: 'info',
+      text: `角色当前已停用，本次保存不会立即生效；重新启用后将对 ${props.memberCount} 位成员生效。`,
+    }
+  }
+  if (props.memberCount > 0) {
+    return {
+      type: 'warning',
+      text: `保存后将立即影响 ${props.memberCount} 位成员的线上权限（下次操作即生效）。`,
+    }
+  }
+  return { type: 'info', text: '当前角色还没有分配给任何成员，可放心调整。' }
+}
 
 function toTagType(code: string, level: GrantLevel): 'info' | 'success' | 'warning' | 'primary' {
   if (level === 'NONE') return 'info'
@@ -33,6 +52,14 @@ function onConfirm() {
     width="560px"
     append-to-body
   >
+    <el-alert
+      v-if="impactBanner()"
+      :type="impactBanner()!.type"
+      :closable="false"
+      show-icon
+      :title="impactBanner()!.text"
+      class="diff-impact"
+    />
     <div class="diff-list">
       <div
         v-for="item in changes"
@@ -75,6 +102,10 @@ function onConfirm() {
 </template>
 
 <style scoped>
+.diff-impact {
+  margin-bottom: 12px;
+}
+
 .diff-list {
   display: flex;
   flex-direction: column;

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
@@ -8,6 +8,7 @@ import { errorMessage } from '@/api/errors'
 import type { RoleItem } from '@/api/types'
 import { useRoleGrants } from '@/composables/useRoleGrants'
 import { SUPERADMIN_ROLE_CODE } from '@/permissions/catalog'
+import { collectDependencyHints } from '@/permissions/dependencies'
 import { buildScopeBadges, splitGrantDiffs } from '@/permissions/thinktankScopes'
 import DetailSkeleton from '@/components/DetailSkeleton.vue'
 import { useAuthStore } from '@/stores/auth'
@@ -38,6 +39,7 @@ function initialTab(): 'grants' | 'data-scopes' | 'members' {
 const tab = ref<'grants' | 'data-scopes' | 'members'>(initialTab())
 const scopeFocusLib = ref('')
 const diffDialogVisible = ref(false)
+const permTableRef = ref<{ jumpToModule: (groupCode: string, moduleCode: string) => Promise<void> } | null>(null)
 const justCreated = ref(typeof route.query.created === 'string' ? route.query.created : '')
 
 const isSuperRole = computed(() => role.value?.code === SUPERADMIN_ROLE_CODE && role.value.is_builtin)
@@ -62,9 +64,11 @@ const {
   justCreated: () => justCreated.value,
   saved: () => emit('changed'),
   openScope: code => onOpenScope(code),
+  jumpModule: (groupCode, moduleCode) => { void onJumpModule(groupCode, moduleCode) },
 })
 
 const scopeBadges = computed(() => buildScopeBadges(thinktankLibs.value, selected.value))
+const dependencyHints = computed(() => collectDependencyHints(selected.value))
 const splitDiffs = computed(() => splitGrantDiffs(thinktankLibs.value, changes.value))
 
 const formVisible = ref(false)
@@ -78,6 +82,12 @@ function openForm(mode: RoleFormMode) {
 function onOpenScope(code: string) {
   scopeFocusLib.value = code
   tab.value = 'data-scopes'
+}
+
+async function onJumpModule(groupCode: string, moduleCode: string) {
+  tab.value = 'grants'
+  await nextTick()
+  await permTableRef.value?.jumpToModule(groupCode, moduleCode)
 }
 
 function onFormSaved(saved: RoleItem, mode: RoleFormMode) {
@@ -232,6 +242,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
               :title="grantNotice.title"
             />
             <PermissionTable
+              ref="permTableRef"
               :model-value="selected"
               :groups="groups"
               :original="original"
@@ -239,6 +250,7 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
               :role-code="role.code"
               :capabilities="capabilities"
               :scope-badges="scopeBadges"
+              :dependency-hints="dependencyHints"
               @update:model-value="updateSelected"
               @open-scope="onOpenScope"
             />
@@ -327,6 +339,8 @@ onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload)
       :changes="changes"
       :names="names"
       :saving="saving"
+      :member-count="role?.member_count"
+      :role-status="role?.status"
       @save="onSave"
     />
 

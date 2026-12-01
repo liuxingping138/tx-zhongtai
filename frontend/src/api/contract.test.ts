@@ -144,6 +144,7 @@ describe('前端接口封装与后端 OpenAPI 一致', () => {
     '/tender/purchaser/export',
     '/tender/winbid/export',
     '/system/users/export',
+    '/system/permissions/holders/export',
     '/codebook/area-codes/export',
     '/codebook/policy-types/export',
     '/codebook/scenarios/export',

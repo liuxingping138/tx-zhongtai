@@ -253,6 +253,45 @@ const EXTRA_MENUS: Record<string, string[]> = {
   'system.audit': ['登录日志'],
 }
 
+export interface ResourceKindTag {
+  label: string
+  kind: 'scope' | 'toggle'
+  title: string
+}
+
+const NON_MENU_TAGS: Record<string, ResourceKindTag> = {
+  'ai.category.policy': {
+    label: '数据范围',
+    kind: 'scope',
+    title: '不是左侧菜单；控制能查看或编辑「政策类」提示词模板与批量任务',
+  },
+  'ai.category.customer': {
+    label: '数据范围',
+    kind: 'scope',
+    title: '不是左侧菜单；控制能查看或编辑「客户类」提示词模板与批量任务',
+  },
+  'ai.category.tender': {
+    label: '数据范围',
+    kind: 'scope',
+    title: '不是左侧菜单；控制能查看或编辑「招投标类」提示词模板与批量任务',
+  },
+  'ai.releases': {
+    label: '功能开关',
+    kind: 'toggle',
+    title: '不是左侧菜单；控制提示词模板页的「上线 / 下线」按钮',
+  },
+  'policy.ai_tagging': {
+    label: '功能开关',
+    kind: 'toggle',
+    title: '不是左侧菜单；控制政策 AI 打标配置、立即执行与「重新打标」按钮',
+  },
+}
+
+/** 标识非菜单资源（数据范围 / 功能开关），避免管理员误以为勾选后会多出左侧菜单。 */
+export function resourceKindTag(code: string): ResourceKindTag | null {
+  return NON_MENU_TAGS[code] ?? null
+}
+
 /** 这一行右侧的说明：「管理」具体包含什么，以及连带看得到哪些菜单。 */
 export function writesHint(entry: ModuleEntry): string {
   const base = entry.writes.length ? `管理包含：${entry.writes.join('、')}` : '只读模块，没有新增或修改操作'

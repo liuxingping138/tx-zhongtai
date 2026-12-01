@@ -37,6 +37,7 @@ const props = defineProps<{
   mode: 'ALL' | 'CUSTOM'
   grants: Grants
   original: Grants
+  inherited?: Grants
   disabled: boolean
 }>()
 
@@ -70,6 +71,7 @@ const itemSupportsCap = (item: ModuleEntry, cap: number): boolean =>
   cap === CAP_READ || item.levels.includes(cap === CAP_EXPORT ? 'EXPORT' : 'MANAGE')
 const menuHasCap = (cap: number): boolean => (levelBits(props.menuLevel) & cap) === cap
 const capOn = (item: ModuleEntry, cap: number): boolean => (levelBits(levelOf(props.grants, item.code)) & cap) === cap
+const inheritedLevel = (code: string): GrantLevel => (props.inherited ? levelOf(props.inherited, code) : 'NONE')
 
 function isBlocked(item: ModuleEntry, cap: number): boolean {
   return !menuHasCap(cap) || !itemSupportsCap(item, cap)
@@ -107,9 +109,11 @@ function onQuickToggle(item: ModuleEntry) {
 
 function quickToggleTitle(item: ModuleEntry): string {
   const current = levelOf(props.grants, item.code)
-  if (props.disabled) return item.name
-  if (current === 'NONE') return `${item.name}：点击快速设为「${LEVEL_TEXT[highestAllowed(item)]}」`
-  return `${item.name}：点击快速关闭此项`
+  const roleLevel = inheritedLevel(item.code)
+  const roleSuffix = roleLevel !== 'NONE' ? `（角色已有：${LEVEL_TEXT[roleLevel]}）` : ''
+  if (props.disabled) return `${item.name}${roleSuffix}`
+  if (current === 'NONE') return `${item.name}：点击快速设为「${LEVEL_TEXT[highestAllowed(item)]}」${roleSuffix}`
+  return `${item.name}：点击快速关闭此项${roleSuffix}`
 }
 
 function batchTitle(level: GrantLevel, batch: string): string {
@@ -264,6 +268,11 @@ function batchTitle(level: GrantLevel, batch: string): string {
               title="已修改"
             />
             <span class="tt-item-card__text">{{ item.name }}</span>
+            <span
+              v-if="inheritedLevel(item.code) !== 'NONE'"
+              class="tt-item-card__inherited"
+              :title="`角色已继承：${LEVEL_TEXT[inheritedLevel(item.code)]}`"
+            >角色</span>
           </button>
           <div
             class="tt-seg"

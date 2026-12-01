@@ -1,12 +1,13 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Plus, Search } from '@element-plus/icons-vue'
+import { Plus, Search, User } from '@element-plus/icons-vue'
 
 import { listAllRoles } from '@/api/system'
 import { errorMessage } from '@/api/errors'
 import type { RoleItem } from '@/api/types'
 import { useAuthStore } from '@/stores/auth'
+import PermissionHoldersDrawer from './PermissionHoldersDrawer.vue'
 import RoleDetail from './RoleDetail.vue'
 import RoleFormDialog, { type RoleFormMode } from './RoleFormDialog.vue'
 
@@ -18,6 +19,7 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 const canManageRoles = computed(() => auth.canFull('system.roles'))
+const canSeePermissions = computed(() => auth.canRead('system.permissions'))
 
 const roles = ref<RoleItem[]>([])
 const loading = ref(false)
@@ -25,6 +27,7 @@ const loadError = ref('')
 const keyword = ref('')
 const formVisible = ref(false)
 const formMode = ref<RoleFormMode>('create')
+const holdersVisible = ref(false)
 
 const selectedId = computed(() => (typeof route.params.roleId === 'string' ? route.params.roleId : ''))
 
@@ -106,6 +109,15 @@ onMounted(load)
           新增
         </el-button>
       </div>
+      <button
+        v-if="canSeePermissions"
+        type="button"
+        class="role-nav__holders-btn"
+        @click="holdersVisible = true"
+      >
+        <el-icon><User /></el-icon>
+        <span>按权限查人</span>
+      </button>
       <el-input
         v-if="roles.length > 6"
         v-model="keyword"
@@ -211,6 +223,11 @@ onMounted(load)
       :mode="formMode"
       :role="null"
       @saved="onCreated"
+    />
+
+    <PermissionHoldersDrawer
+      v-if="canSeePermissions"
+      v-model="holdersVisible"
     />
   </div>
 </template>

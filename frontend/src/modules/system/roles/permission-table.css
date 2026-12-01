@@ -398,6 +398,11 @@
   background: color-mix(in srgb, var(--zt-warning-soft) 78%, var(--zt-warning-border));
 }
 
+.perm-row.is-flash {
+  background: var(--el-color-primary-light-9);
+  box-shadow: inset 3px 0 0 var(--zt-blue-600);
+}
+
 .perm-row__name {
   display: flex;
   align-items: center;
@@ -504,6 +509,83 @@
 .perm-scope-chip.is-all-warn:hover {
   border-style: solid;
   border-color: var(--zt-warning);
+}
+
+.perm-kind-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: help;
+}
+
+.perm-kind-tag.is-scope {
+  color: var(--zt-ink-500);
+  background: var(--zt-surface-subtle);
+  border: 1px dashed var(--zt-border-strong);
+}
+
+.perm-kind-tag.is-toggle {
+  color: var(--zt-ink-500);
+  background: var(--zt-soft);
+  border: 1px solid var(--zt-border);
+}
+
+.perm-inherited-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--zt-surface-subtle);
+  border: 1px dashed var(--zt-border-strong);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--zt-ink-500);
+  white-space: nowrap;
+  cursor: help;
+}
+
+.perm-dep-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 550;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.14s ease;
+}
+
+.perm-dep-chip.is-warning {
+  border: 1px dashed var(--zt-warning-border);
+  background: var(--zt-warning-soft);
+  color: var(--zt-warning-text);
+}
+
+.perm-dep-chip.is-warning:hover {
+  border-style: solid;
+  border-color: var(--zt-warning);
+}
+
+.perm-dep-chip.is-info {
+  border: 1px dashed var(--el-color-primary-light-5);
+  background: var(--el-color-primary-light-9);
+  color: var(--zt-blue-600);
+}
+
+.perm-dep-chip.is-info:hover {
+  border-style: solid;
+  border-color: var(--zt-blue-600);
 }
 
 /* ============================================================================

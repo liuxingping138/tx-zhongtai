@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
-import { ArrowDown, ArrowRight, Lock } from '@element-plus/icons-vue'
+import { ArrowDown, Lock } from '@element-plus/icons-vue'
 
 import { effectiveModuleLevel, lockReason, writesHint, type ModuleEntry, type ModuleGroup } from '@/permissions/catalog'
+import type { PermissionDependencyHint } from '@/permissions/dependencies'
 import type { GrantLevel } from '@/permissions/levels'
 import {
   COLUMNS,
@@ -12,7 +13,6 @@ import {
   countTotalModules,
   filterCapabilities,
   filterGroupsByStatus,
-  isDownloadEnabled,
   isLocked,
   isModuleChanged,
   levelOf as grantLevel,
@@ -20,9 +20,11 @@ import {
   toggleCell,
   toggleGroupColumn,
   type Column,
+  type Grants,
   type PermissionStatusFilter,
 } from '@/permissions/matrix'
 import PermissionCells from './PermissionCells.vue'
+import PermissionRowMeta from './PermissionRowMeta.vue'
 import PermissionTableHeader from './PermissionTableHeader.vue'
 
 const SHORT_LEVEL_TEXT: Record<GrantLevel, string> = {
@@ -44,6 +46,10 @@ const props = defineProps<{
   roleCode?: string
   capabilities?: ModuleEntry[]
   scopeBadges?: Record<string, string>
+  /** 单独授权抽屉里展示启用角色已继承的能力，帮助管理员避免重复勾选。 */
+  inherited?: Grants
+  /** 跨模块强依赖提示，点击徽章可直接定位到关联模块行。 */
+  dependencyHints?: Record<string, PermissionDependencyHint>
 }>()
 const emit = defineEmits<{
   'update:modelValue': [value: Record<string, GrantLevel>]
@@ -54,6 +60,8 @@ const keyword = ref('')
 const statusFilter = ref<PermissionStatusFilter>('ALL')
 const hoveredCol = ref<Column | null>(null)
 const collapsed = reactive<Record<string, boolean>>({})
+const highlightedCode = ref('')
+let highlightTimer: number | null = null
 const isStuck = ref(false)
 const menuRef = ref<HTMLElement | null>(null)
 const sentinelRef = ref<HTMLElement | null>(null)
@@ -76,16 +84,11 @@ const levelOf = (code: string) => grantLevel(props.modelValue, code)
 /** 行状态徽章按模块实际有的能力显示：没有导出动作的模块存 FULL，也只显示「可管理」。 */
 const badgeLevel = (module: ModuleEntry) => effectiveModuleLevel(module, levelOf(module.code))
 const changed = (module: ModuleEntry) => isModuleChanged(module, props.modelValue, props.original)
-const downloadOn = (module: ModuleEntry) => isDownloadEnabled(module, props.modelValue)
 const locked = (module: ModuleEntry) => isLocked(module, props.roleCode)
 const openedCount = (group: ModuleGroup) => groupOpenedCount(group, props.modelValue)
 const columnState = (group: ModuleGroup, column: Column) =>
   groupColumnState(group, column, props.modelValue, props.roleCode)
 const isGroupCollapsed = (code: string) => Boolean(collapsed[code]) && !keyword.value.trim()
-const isScopeWarn = (code: string) => {
-  const badge = props.scopeBadges?.[code]
-  return Boolean(badge && (badge === '待选数据范围' || badge.includes(' 0/')))
-}
 
 function capabilityHint(module: ModuleEntry): string {
   return locked(module) ? lockReason(module.code, props.roleCode) : '能给人分配角色，也能修改角色权限'
@@ -122,9 +125,27 @@ async function jumpToGroup(code: string) {
   document.getElementById(`perm-group-${code}`)?.scrollIntoView({ behavior: 'auto', block: 'start' })
 }
 
+async function jumpToModule(groupCode: string, moduleCode: string) {
+  if (statusFilter.value !== 'ALL' || keyword.value) {
+    statusFilter.value = 'ALL'
+    keyword.value = ''
+  }
+  collapsed[groupCode] = false
+  await nextTick()
+  document.getElementById(`perm-row-${moduleCode}`)?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+  highlightedCode.value = moduleCode
+  if (highlightTimer !== null) window.clearTimeout(highlightTimer)
+  highlightTimer = window.setTimeout(() => {
+    highlightedCode.value = ''
+    highlightTimer = null
+  }, 1800)
+}
+
 function scrollBackTop() {
   menuRef.value?.scrollIntoView({ behavior: 'smooth', block: 'start' })
 }
+
+defineExpose({ jumpToGroup, jumpToModule })
 
 let observer: IntersectionObserver | null = null
 onMounted(() => {
@@ -139,6 +160,7 @@ onMounted(() => {
   observer.observe(sentinelRef.value)
 })
 onBeforeUnmount(() => {
+  if (highlightTimer !== null) window.clearTimeout(highlightTimer)
   observer?.disconnect()
   observer = null
 })
@@ -257,56 +279,27 @@ onBeforeUnmount(() => {
         <template v-if="!isGroupCollapsed(group.code)">
           <div
             v-for="module in group.modules"
+            :id="`perm-row-${module.code}`"
             :key="module.code"
             class="perm-row perm-table__row perm-grid-cols"
-            :class="{ 'is-on': levelOf(module.code) !== 'NONE', 'is-changed': changed(module) }"
+            :class="{
+              'is-on': levelOf(module.code) !== 'NONE',
+              'is-changed': changed(module),
+              'is-flash': highlightedCode === module.code,
+            }"
             role="row"
           >
-            <div class="perm-row__name">
-              <span class="perm-row__label">{{ module.name }}</span>
-              <span
-                v-if="levelOf(module.code) !== 'NONE'"
-                class="perm-level-pill"
-                :class="`is-${badgeLevel(module).toLowerCase()}`"
-              >
-                {{ SHORT_LEVEL_TEXT[badgeLevel(module)] }}
-              </span>
-              <span
-                v-if="downloadOn(module)"
-                class="perm-level-pill is-download"
-              >
-                可下载
-              </span>
-              <el-tooltip
-                v-if="locked(module)"
-                :content="lockReason(module.code, roleCode)"
-                placement="top"
-              >
-                <el-icon
-                  class="perm-row__lock"
-                  aria-hidden="true"
-                >
-                  <Lock />
-                </el-icon>
-              </el-tooltip>
-              <span
-                v-if="changed(module)"
-                class="perm-row__changed"
-              >已修改</span>
-              <button
-                v-if="scopeBadges?.[module.code]"
-                type="button"
-                class="perm-scope-chip"
-                :class="{ 'is-all-warn': isScopeWarn(module.code) }"
-                :title="isScopeWarn(module.code) ? '尚未选定文件类型或行业范围，点击前往「智库数据权限」正向勾选' : '点击前往「智库数据权限」调整数据范围'"
-                @click="emit('openScope', module.code)"
-              >
-                <span>{{ scopeBadges[module.code] }}</span>
-                <el-icon :size="11">
-                  <ArrowRight />
-                </el-icon>
-              </button>
-            </div>
+            <PermissionRowMeta
+              :module="module"
+              :grants="modelValue"
+              :original="original"
+              :role-code="roleCode"
+              :scope-badge="scopeBadges?.[module.code]"
+              :inherited="inherited"
+              :dependency-hint="dependencyHints?.[module.code]"
+              @open-scope="emit('openScope', $event)"
+              @jump-dependency="jumpToModule"
+            />
             <PermissionCells
               :module="module"
               :grants="modelValue"

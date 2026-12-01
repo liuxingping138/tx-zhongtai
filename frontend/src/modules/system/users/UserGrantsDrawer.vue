@@ -1,13 +1,18 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, nextTick, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 
 import { errorMessage } from '@/api/errors'
-import { getUserGrants, listResourceTree, replaceUserGrants } from '@/api/system'
+import { getUserGrants, getUserPermissions, listResourceTree, replaceUserGrants } from '@/api/system'
 import type { ResourceNode } from '@/api/types'
 import { collectGrants } from '@/composables/useRoleGrants'
 import { useUnsavedForm } from '@/composables/useUnsavedForm'
 import { grantChangeLine, isThinktankDownloadCode, moduleGroups, moduleNames } from '@/permissions/catalog'
+import {
+  buildInheritedGrants,
+  collectDependencyHints,
+  findBlockingDependencyHints,
+} from '@/permissions/dependencies'
 import { grantDiff, grantsFromTree, type GrantLevel } from '@/permissions/levels'
 import {
   buildScopeBadges,
@@ -37,6 +42,7 @@ const emit = defineEmits<{ saved: [result: { count: number; version: number }] }
 const tree = ref<ResourceNode[]>([])
 const selected = ref<Grants>({})
 const original = ref<Grants>({})
+const inherited = ref<Grants>({})
 const version = ref(0)
 const loading = ref(false)
 const saving = ref(false)
@@ -44,6 +50,7 @@ const loadError = ref('')
 const activeTab = ref<'menu' | 'data-scopes'>('menu')
 const scopeFocusLib = ref('')
 const diffDialogVisible = ref(false)
+const permTableRef = ref<{ jumpToModule: (groupCode: string, moduleCode: string) => Promise<void> } | null>(null)
 
 const groups = computed(() => moduleGroups(tree.value))
 const thinktankLibs = computed(() => thinktankLibraries(tree.value))
@@ -58,6 +65,7 @@ const changes = computed(() =>
   ),
 )
 const scopeBadges = computed(() => buildScopeBadges(thinktankLibs.value, selected.value))
+const dependencyHints = computed(() => collectDependencyHints(selected.value, inherited.value))
 const splitDiffs = computed(() => splitGrantDiffs(thinktankLibs.value, changes.value))
 const opened = computed(
   () =>
@@ -69,6 +77,12 @@ const opened = computed(
 function onOpenScope(code: string): void {
   scopeFocusLib.value = code
   activeTab.value = 'data-scopes'
+}
+
+async function onJumpModule(groupCode: string, moduleCode: string): Promise<void> {
+  activeTab.value = 'menu'
+  await nextTick()
+  await permTableRef.value?.jumpToModule(groupCode, moduleCode)
 }
 
 function updateSelected(next: Grants): void {
@@ -89,9 +103,10 @@ async function load(): Promise<void> {
   loading.value = true
   loadError.value = ''
   try {
-    const [resources, current] = await Promise.all([
+    const [resources, current, perms] = await Promise.all([
       tree.value.length ? { tree: tree.value } : listResourceTree(),
       getUserGrants(target.id),
+      getUserPermissions(target.id).catch(() => null),
     ])
     if (seq !== loadSeq) return
     tree.value = resources.tree
@@ -99,6 +114,7 @@ async function load(): Promise<void> {
     for (const grant of current.grants) saved[grant.resource_code] = grant.level
     selected.value = collectGrants(tree.value, saved)
     original.value = { ...selected.value }
+    inherited.value = perms ? buildInheritedGrants(perms.items) : {}
     version.value = current.version
     markSaved()
   } catch (error) {
@@ -133,10 +149,33 @@ async function guardIncompleteScopes(): Promise<boolean> {
   }
 }
 
+async function guardMissingDependencies(): Promise<boolean> {
+  const missing = findBlockingDependencyHints(selected.value, inherited.value)
+  if (!missing.length) return true
+  const first = missing[0]!
+  try {
+    await ElMessageBox.confirm(
+      '已开通 AI「提示词模板」或「批量任务」，但角色与单独授权中均未勾选任何模板类型（政策 / 客户 / 招投标）。保存后对方进入页面将看不到任何模板与任务，建议先勾选至少一种模板类型。',
+      '尚未选定 AI 模板类型',
+      {
+        type: 'warning',
+        confirmButtonText: '去勾选模板类型',
+        cancelButtonText: '仍然保存',
+        distinguishCancelAndClose: true,
+      },
+    )
+    await onJumpModule(first.targetGroupCode, first.targetCode)
+    return false
+  } catch (action) {
+    return action === 'cancel'
+  }
+}
+
 async function save(): Promise<void> {
   const user = props.user
   if (!user || saving.value || !changes.value.length) return
   if (!await guardIncompleteScopes()) return
+  if (!await guardMissingDependencies()) return
   const summary = changes.value
     .map(
       item =>
@@ -180,8 +219,7 @@ async function save(): Promise<void> {
     class="editor-overlay grants-drawer"
   >
     <p class="grants__hint">
-      角色之外再给这个人的权限。这个人最终能做什么 = 其所有角色的权限加上这里，每个模块取最高一档；角色已经给到的不用再勾。
-      要给多个人同样的权限，建一个角色更好管。
+      角色之外再给这个人的权限。最终能力 = 其所有启用角色加上这里（按能力位合并）；行内已标出「角色已有」的权限，角色已覆盖的不用重复勾。要给多个人同样的权限，建一个角色更好管。
     </p>
     <el-alert
       v-if="loadError"
@@ -213,11 +251,14 @@ async function save(): Promise<void> {
             >+{{ splitDiffs.menuDiffs.length }}</span>
           </template>
           <PermissionTable
+            ref="permTableRef"
             :model-value="selected"
             :groups="groups"
             :original="original"
             :disabled="saving"
             :scope-badges="scopeBadges"
+            :inherited="inherited"
+            :dependency-hints="dependencyHints"
             @update:model-value="updateSelected"
             @open-scope="onOpenScope"
           />
@@ -236,6 +277,7 @@ async function save(): Promise<void> {
             :original="original"
             :disabled="saving"
             :initial-lib-code="scopeFocusLib"
+            :inherited="inherited"
             @update:model-value="replaceSelected"
           />
         </el-tab-pane>

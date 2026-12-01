@@ -6,6 +6,7 @@ import type {
   GrantItem,
   OnlineSession,
   Page,
+  PermissionHoldersResponse,
   ResourceNode,
   RoleItem,
   RoleMember,
@@ -191,4 +192,14 @@ export function removeRoleMember(roleId: string, userId: string): Promise<{ item
 /** 多个角色叠加后，这个人在每个模块上最终能做什么。 */
 export function getUserPermissions(userId: string): Promise<{ account_active: boolean; items: EffectivePermission[] }> {
   return request(http.get(`/system/users/${userId}/permissions`))
+}
+
+/** 按资源与能力反查具备该权限的全部账号（含角色与单独授权来源）。 */
+export function listPermissionHolders(params: {
+  resource_code: string
+  level?: 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'
+  include_disabled?: boolean
+  keyword?: string
+}): Promise<PermissionHoldersResponse> {
+  return request(http.get('/system/permissions/holders', { params }))
 }

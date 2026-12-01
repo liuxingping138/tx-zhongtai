@@ -11,6 +11,7 @@ import {
   moduleGroups,
   moduleNames,
 } from '@/permissions/catalog'
+import { findBlockingDependencyHints } from '@/permissions/dependencies'
 import { grantDiff, grantsFromTree, type GrantLevel } from '@/permissions/levels'
 import {
   collapseScopeDiffs,
@@ -35,6 +36,8 @@ interface RoleGrantsOptions {
   saved: () => void
   /** 资料库等智库子库数据范围为空时，引导管理员跳转至数据权限页签。 */
   openScope?: (libCode: string) => void
+  /** 跨模块强依赖未配置时，引导管理员跳转并高亮关联模块行。 */
+  jumpModule?: (groupCode: string, moduleCode: string) => void
 }
 
 /** 已发布的资源节点在授权表里的当前档位；没有记录按无权限。 */
@@ -172,25 +175,73 @@ export function useRoleGrants(options: RoleGrantsOptions) {
     }
   }
 
-  async function save(): Promise<void> {
-    const current = role.value
-    if (saving.value || !current || !changes.value.length || options.readonly()) return
-    if (!await guardIncompleteScopes()) return
-    const summary = changes.value
-      .map(
-        item =>
-          grantChangeLine(item.label ?? names.value[item.code] ?? item.code, item.code, item.from, item.to),
-      )
-      .join('\n')
-    saving.value = true
+  async function guardMissingDependencies(): Promise<boolean> {
+    const missing = findBlockingDependencyHints(selected.value)
+    if (!missing.length) return true
+    const first = missing[0]!
     try {
-      await ElMessageBox.confirm(summary, `保存「${current.name}」的 ${changes.value.length} 项权限修改？`, {
+      await ElMessageBox.confirm(
+        '已开通 AI「提示词模板」或「批量任务」，但尚未勾选任何模板类型（政策 / 客户 / 招投标）。保存后用户进入页面将看不到任何模板与任务，建议先勾选至少一种模板类型。',
+        '尚未选定 AI 模板类型',
+        {
+          type: 'warning',
+          confirmButtonText: '去勾选模板类型',
+          cancelButtonText: '仍然保存',
+          distinguishCancelAndClose: true,
+        },
+      )
+      options.jumpModule?.(first.targetGroupCode, first.targetCode)
+      return false
+    } catch (action) {
+      return action === 'cancel'
+    }
+  }
+
+  function impactNoticeLine(current: RoleItem): string {
+    const count = current.member_count ?? 0
+    if (current.status !== 'active') {
+      return `提示：角色当前已停用，本次保存暂不生效；重新启用后将影响 ${count} 位成员。`
+    }
+    if (count > 0) return `提示：保存后将立即影响 ${count} 位成员的线上权限。`
+    return '提示：当前角色还没有分配给任何成员。'
+  }
+
+  function buildSaveSummary(current: RoleItem): string {
+    const lines = changes.value.map(
+      item => grantChangeLine(item.label ?? names.value[item.code] ?? item.code, item.code, item.from, item.to),
+    )
+    return [impactNoticeLine(current), '', ...lines].join('\n')
+  }
+
+  async function confirmSave(current: RoleItem): Promise<boolean> {
+    return ElMessageBox.confirm(
+      buildSaveSummary(current),
+      `保存「${current.name}」的 ${changes.value.length} 项权限修改？`,
+      {
         type: 'warning',
         confirmButtonText: '保存',
         cancelButtonText: '再看看',
         customClass: 'confirm-lines',
-      })
-    } catch {
+      },
+    ).then(() => true, () => false)
+  }
+
+  async function handleSaveError(error: unknown): Promise<void> {
+    if (isStaleConflict(error)) {
+      markShown(error)
+      await ElMessageBox.alert('这个角色的权限刚被其他人修改过，将为你加载最新内容，请重新调整后再保存。', '权限已被修改')
+      await load()
+    } else {
+      ElMessage.error(errorMessage(error, '保存失败'))
+    }
+  }
+
+  async function save(): Promise<void> {
+    const current = role.value
+    if (saving.value || !current || !changes.value.length || options.readonly()) return
+    if (!await guardIncompleteScopes() || !await guardMissingDependencies()) return
+    saving.value = true
+    if (!await confirmSave(current)) {
       saving.value = false
       return
     }
@@ -207,13 +258,7 @@ export function useRoleGrants(options: RoleGrantsOptions) {
       )
       void refreshRole()
     } catch (error) {
-      if (isStaleConflict(error)) {
-        markShown(error)
-        await ElMessageBox.alert('这个角色的权限刚被其他人修改过，将为你加载最新内容，请重新调整后再保存。', '权限已被修改')
-        await load()
-      } else {
-        ElMessage.error(errorMessage(error, '保存失败'))
-      }
+      await handleSaveError(error)
     } finally {
       saving.value = false
     }
