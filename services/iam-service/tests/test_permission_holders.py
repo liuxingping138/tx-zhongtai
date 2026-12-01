@@ -37,16 +37,30 @@ def _user(username: str, display_name: str, *, status: str = UserStatus.ACTIVE) 
     return SimpleNamespace(id=uuid.uuid4(), username=username, display_name=display_name, status=status)
 
 
+@pytest.fixture(autouse=True)
+def departments(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
+    """部门查询换成替身：{用户 id: 部门}，测试里按需往里填。"""
+
+    names: dict[str, str] = {}
+    monkeypatch.setattr(
+        permission_holders.department_service, "names_for_users", AsyncMock(side_effect=lambda *_a: names)
+    )
+    return names
+
+
 def _role(name: str) -> SimpleNamespace:
     return SimpleNamespace(id=uuid.uuid4(), name=name)
 
 
-async def test_list_permission_holders_merges_role_and_direct_grants(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_list_permission_holders_merges_role_and_direct_grants(
+    monkeypatch: pytest.MonkeyPatch, departments: dict[str, str]
+) -> None:
     root = _res("codebook", "码表管理", node_type=NodeType.DIRECTORY)
     sub = _res("codebook.thinktank", "智库码表", node_type=NodeType.DIRECTORY, parent_id=root.id)
     target = _res("codebook.thinktank_industries", "行业类别码表", parent_id=sub.id)
     alice = _user("alice", "张爱丽")
     bob = _user("bob", "李波")
+    departments[str(bob.id)] = "研究中心 / 产品部"
     disabled = _user("carl", "王已停", status=UserStatus.DISABLED)
     r_exp = _role("导出角色")
     r_mgr = _role("管理角色")
@@ -111,6 +125,17 @@ async def test_list_permission_holders_merges_role_and_direct_grants(monkeypatch
         keyword="李波",
     )
     assert [u["username"] for u in res_kw["items"]] == ["bob"]
+    assert res_kw["items"][0]["department_name"] == "研究中心 / 产品部"
+
+    # 关键词也按部门找；没分配部门的人部门是空串
+    res_dept = await permission_holders.list_permission_holders(
+        object(),  # type: ignore[arg-type]
+        resource_code="codebook.thinktank_industries",
+        required_level="MANAGE",
+        keyword="产品部",
+    )
+    assert [u["username"] for u in res_dept["items"]] == ["bob"]
+    assert res_mgr["items"][0]["department_name"] == ""
 
 
 async def test_download_requires_parent_library_and_favorites_derives_from_libraries(
@@ -215,11 +240,12 @@ async def test_invalid_level_and_missing_resource(monkeypatch: pytest.MonkeyPatc
 
 
 async def test_export_permission_holders_escapes_formulas_and_enqueues_audit(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, departments: dict[str, str]
 ) -> None:
     tt = _res("thinktank", "智库", node_type=NodeType.DIRECTORY)
     know = _res("thinktank.knowledge", "资料库", parent_id=tt.id)
     evil = _user("alice", "=CMD|' /C calc'!A0")
+    departments[str(evil.id)] = "研究部"
     actor = _user("admin", "系统管理员")
     role = _role("智库导出")
     enqueued = AsyncMock()
@@ -243,11 +269,12 @@ async def test_export_permission_holders_escapes_formulas_and_enqueues_audit(
     ws = wb.active
     assert ws is not None
     rows = list(ws.iter_rows(values_only=True))
-    assert rows[0] == ("用户名", "姓名", "账号状态", "目标资源", "筛选能力", "实际生效档位", "权限来源")
+    assert rows[0] == ("用户名", "姓名", "部门", "账号状态", "目标资源", "筛选能力", "实际生效档位", "权限来源")
     assert rows[1][0] == "alice"
     assert rows[1][1] == "=CMD|' /C calc'!A0"
     assert ws["B2"].data_type == "s"
-    assert rows[1][5] == "查看和导出"
-    assert "智库导出（查看和导出）" in str(rows[1][6])
+    assert rows[1][2] == "研究部"
+    assert rows[1][6] == "查看和导出"
+    assert "智库导出（查看和导出）" in str(rows[1][7])
     enqueued.assert_awaited_once()
     assert enqueued.await_args.kwargs["event_type"] == "iam.permissions.holders_exported"

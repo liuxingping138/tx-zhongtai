@@ -6,9 +6,9 @@ from platform_common.errors import PermissionDeniedError
 from platform_common.internal_calls import verify_internal_caller
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import AuthenticateRequest, AuthorizeRequest
+from app.api.schemas import AuthenticateRequest, AuthorizeRequest, UserDepartmentsRequest
 from app.api.security import classified, principal_from_access_token
-from app.application import directory, outbox_delivery
+from app.application import departments, directory, outbox_delivery
 from app.application.authorization import audit_service_denial, authorize_access_context
 from app.application.network_access import assert_network_allowed
 from app.core.config import Settings, get_settings
@@ -91,6 +91,21 @@ async def users_directory(
     if require_internal_caller(request, settings) not in DIRECTORY_CALLERS:
         raise PermissionDeniedError("这个服务不能读取用户名录")
     return success_json({"items": await directory.list_user_directory(session)})
+
+
+@router.post("/users/departments")
+@classified(SecurityClass.INTERNAL)
+async def users_departments(
+    body: UserDepartmentsRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+    settings: Settings = Depends(get_settings),
+) -> JSONResponse:
+    """操作日志、登录日志显示操作人部门：{用户 id: 部门完整路径}，没分配部门的不返回。只给审计服务。"""
+
+    if require_internal_caller(request, settings) not in DIRECTORY_CALLERS:
+        raise PermissionDeniedError("这个服务不能读取用户部门")
+    return success_json({"items": await departments.names_for_users(session, body.user_ids)})
 
 
 @router.get("/outbox/metrics")

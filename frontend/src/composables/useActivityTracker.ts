@@ -43,6 +43,7 @@ const CANONICAL_TITLES: Record<string, string> = {
   '/ai/models': '模型配置',
   '/ai/billing': '费用账单',
   '/system/users': '用户管理',
+  '/system/departments': '部门管理',
   '/system/roles': '角色与权限',
   '/system/sessions': '在线用户',
   '/system/login-logs': '登录日志',

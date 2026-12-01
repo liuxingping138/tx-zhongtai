@@ -11,6 +11,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from app.application import user_excel
+from app.domain.departments import DepartmentRef
 from app.domain.enums import RoleStatus
 from app.domain.models import User, UserRole
 
@@ -21,10 +22,10 @@ OLD = SimpleNamespace(id=uuid.uuid4(), name="旧角色", status=RoleStatus.DISAB
 ACTOR = SimpleNamespace(id=uuid.uuid4(), display_name="超管")
 
 
-def _xlsx(*rows: list[str]) -> bytes:
+def _xlsx(*rows: list[str], headers: list[str] = HEADERS) -> bytes:
     book = Workbook()
     sheet = book.active
-    sheet.append(HEADERS)
+    sheet.append(headers)
     for row in rows:
         sheet.append(row)
     buffer = BytesIO()
@@ -153,7 +154,8 @@ async def test_result_file_carries_passwords_and_skipped_rows(env: SimpleNamespa
 
     passwords = list(book["初始密码"].iter_rows(values_only=True))
     assert passwords[0] == user_excel.RESULT_CREATED_HEADERS
-    assert passwords[1][:4] == ("liuyang", "刘洋", "政策编辑", outcome.created[0]["password"])
+    # 老模板没有「部门」列：照常导入，部门空着
+    assert passwords[1][:5] == ("liuyang", "刘洋", None, "政策编辑", outcome.created[0]["password"])
     skipped = list(book["跳过的行"].iter_rows(values_only=True))
     assert skipped[0][-1] == "校验说明"
     assert skipped[1][0] == "zhangmin"
@@ -175,3 +177,58 @@ async def test_overlong_names_and_emails_are_skipped_instead_of_failing_the_whol
     outcome = await user_excel.import_users(env.session, ACTOR, content, can_grant=False)
     assert [item["username"] for item in outcome.created] == ["zhaoliu"]
     assert "超过" in outcome.skipped[0]["skip_reason"]
+
+
+DEPT_HEADERS = ["用户名", "显示名", "电话", "邮箱", "部门", "角色"]
+PRODUCT = DepartmentRef(id=uuid.uuid4(), path="产品部", name="产品部", active=True)
+TEAM_A = DepartmentRef(id=uuid.uuid4(), path="研究中心 / 一组", name="一组", active=True)
+TEAM_B = DepartmentRef(id=uuid.uuid4(), path="产品部 / 一组", name="一组", active=True)
+OLD_DEPT = DepartmentRef(id=uuid.uuid4(), path="旧部门", name="旧部门", active=False)
+
+
+@pytest.mark.asyncio
+async def test_department_column_assigns_by_name_or_full_path(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+
+    async def refs(_session: object) -> list[DepartmentRef]:
+        nonlocal calls
+        calls += 1
+        return [PRODUCT, TEAM_A, TEAM_B, OLD_DEPT]
+
+    monkeypatch.setattr(user_excel.department_service, "import_refs", refs)
+    content = _xlsx(
+        ["liuxw", "刘晓婉", "", "", "产品部", ""],
+        ["zhengzy", "郑志远", "", "", "产品部/一组", ""],
+        ["mali", "马丽", "", "", "", ""],
+        ["heyun", "贺云", "", "", "一组", ""],
+        ["wangcz", "王传珍", "", "", "市场部", ""],
+        ["zhaojy", "赵佳莹", "", "", "旧部门", ""],
+        headers=DEPT_HEADERS,
+    )
+    outcome = await user_excel.import_users(env.session, ACTOR, content, can_grant=False)
+
+    assert calls == 1
+    by_name = {user.username: user.department_id for user in env.session.users}
+    assert by_name == {"liuxw": PRODUCT.id, "zhengzy": TEAM_B.id, "mali": None}
+    assert [item["department"] for item in outcome.created] == ["产品部", "产品部 / 一组", ""]
+    reasons = {row["username"]: row["skip_reason"] for row in outcome.skipped}
+    assert "写完整路径" in reasons["heyun"] and "研究中心 / 一组" in reasons["heyun"]
+    assert "没有叫「市场部」的部门" in reasons["wangcz"]
+    assert "已停用" in reasons["zhaojy"]
+    created = [ev.payload for ev in env.session.outbox if ev.event_type == "iam.user.created"]
+    assert [p["department"] for p in created] == ["产品部", "产品部 / 一组", "未分配"]
+
+
+@pytest.mark.asyncio
+async def test_department_table_not_read_when_column_is_empty(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def never(_session: object) -> list[DepartmentRef]:
+        raise AssertionError("部门列全空时不该查部门表")
+
+    monkeypatch.setattr(user_excel.department_service, "import_refs", never)
+    content = _xlsx(["xuming", "徐明", "", "", "", ""], headers=DEPT_HEADERS)
+    outcome = await user_excel.import_users(env.session, ACTOR, content, can_grant=False)
+    assert [item["username"] for item in outcome.created] == ["xuming"]

@@ -13,6 +13,7 @@ from platform_common.excel import active_worksheet, append_text_row
 from platform_common.request_context import get_request_id
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.application import departments as department_service
 from app.core.config import get_settings
 from app.domain.authorization import GRANTABLE_LEVELS, level_bits, level_from_bits, level_satisfies, max_level
 from app.domain.enums import GrantLevel, NodeType, UserStatus
@@ -116,10 +117,10 @@ def _apply_library_rules(
     return by_user
 
 
-def _matches_keyword(user: User, query: str) -> bool:
+def _matches_keyword(user: User, department: str, query: str) -> bool:
     if not query:
         return True
-    return query in user.username.lower() or query in user.display_name.lower()
+    return query in user.username.lower() or query in user.display_name.lower() or query in department.lower()
 
 
 def _scope_library(resource: Resource, by_id: dict[uuid.UUID, Resource]) -> Resource | None:
@@ -186,11 +187,14 @@ async def list_permission_holders(
     )
 
     query = (keyword or "").strip().lower()
+    # 部门一次查完；关键词也能按部门找（输入「产品部」列出产品部里有这个权限的人）。
+    departments = await department_service.names_for_users(session, [acc.user.id for acc in by_user.values()])
     matched: list[dict[str, object]] = []
     for acc in by_user.values():
         if not include_disabled and acc.user.status != UserStatus.ACTIVE:
             continue
-        if not _matches_keyword(acc.user, query):
+        department = departments.get(str(acc.user.id), "")
+        if not _matches_keyword(acc.user, department, query):
             continue
         effective = acc.effective()
         if not level_satisfies(effective, level_key):
@@ -200,6 +204,7 @@ async def list_permission_holders(
                 "user_id": str(acc.user.id),
                 "username": acc.user.username,
                 "display_name": acc.user.display_name,
+                "department_name": department,
                 "status": acc.user.status,
                 "effective_level": effective,
                 "sources": acc.sources,
@@ -228,7 +233,7 @@ def _build_holders_xlsx(
     wb = Workbook()
     ws = active_worksheet(wb)
     ws.title = "权限人员清单"
-    append_text_row(ws, ["用户名", "姓名", "账号状态", "目标资源", "筛选能力", "实际生效档位", "权限来源"])
+    append_text_row(ws, ["用户名", "姓名", "部门", "账号状态", "目标资源", "筛选能力", "实际生效档位", "权限来源"])
     for item in items:
         sources = item.get("sources")
         source_parts: list[str] = []
@@ -242,6 +247,7 @@ def _build_holders_xlsx(
             [
                 str(item.get("username") or ""),
                 str(item.get("display_name") or ""),
+                str(item.get("department_name") or ""),
                 _STATUS_TEXT.get(str(item.get("status") or ""), str(item.get("status") or "")),
                 resource_label,
                 required_label,

@@ -9,6 +9,8 @@ USER_IMPORT_COLUMNS: tuple[ColumnSpec, ...] = (
     ColumnSpec("display_name", "显示名"),
     ColumnSpec("phone", "电话"),
     ColumnSpec("email", "邮箱"),
+    # 部门名称，或同名时写完整路径「研究中心 / 行业研究部」。空着表示不分配部门。
+    ColumnSpec("department", "部门"),
     # 角色名称，多个用顿号或逗号分隔。只有能分配角色的人导入时才生效。
     ColumnSpec("roles", "角色"),
 )

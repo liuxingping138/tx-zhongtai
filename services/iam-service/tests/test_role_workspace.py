@@ -12,7 +12,7 @@ from fastapi.routing import RouteContext
 from platform_common.route_audit import iter_api_routes
 
 from app.api.schemas import RoleCreateRequest, UserCreateRequest
-from app.application import role_admin, user_admin
+from app.application import role_admin, user_admin, user_permissions
 from app.main import app
 
 
@@ -92,10 +92,10 @@ async def test_effective_permissions_takes_highest_active_role_and_lists_disable
 ) -> None:
     user = SimpleNamespace(id=uuid.uuid4(), status="active")
     reader, manager, disabled = _role("只读"), _role("信源配置员"), _role("停用角色", status="disabled")
-    monkeypatch.setattr(user_admin.user_repo, "get_user_by_id", AsyncMock(return_value=user))
-    monkeypatch.setattr(user_admin.grant_repo, "list_for_user", AsyncMock(return_value=[("ai.prompts", "READ")]))
+    monkeypatch.setattr(user_permissions.user_repo, "get_user_by_id", AsyncMock(return_value=user))
+    monkeypatch.setattr(user_permissions.grant_repo, "list_for_user", AsyncMock(return_value=[("ai.prompts", "READ")]))
     monkeypatch.setattr(
-        user_admin.user_repo,
+        user_permissions.user_repo,
         "list_user_grant_sources",
         AsyncMock(
             return_value=[
@@ -105,8 +105,8 @@ async def test_effective_permissions_takes_highest_active_role_and_lists_disable
             ]
         ),
     )
-    monkeypatch.setattr(user_admin.resource_repo, "list_all_resources", AsyncMock(return_value=[]))
-    result = await user_admin.effective_permissions(MagicMock(), user.id)
+    monkeypatch.setattr(user_permissions.resource_repo, "list_all_resources", AsyncMock(return_value=[]))
+    result = await user_permissions.effective_permissions(MagicMock(), user.id)
     by_code = {item["resource_code"]: item for item in result["items"]}  # type: ignore[union-attr]
     assert by_code["policy.sources"]["level"] == "FULL"
     # 只有停用角色给了权限：列出来源但最终是无权限，页面据此提示「角色已停用」。

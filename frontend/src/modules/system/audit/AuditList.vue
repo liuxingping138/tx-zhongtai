@@ -48,7 +48,6 @@ const outcomeLabel: Record<string, string> = {
   denied: '拒绝',
 }
 
-
 // 从用户管理「操作记录」跳过来时带着人员：人员名不写 URL（非共享条件），经 history.state 传入。
 const presetActor = typeof window.history.state?.auditActor === 'string' ? window.history.state.auditActor : ''
 if (presetActor) query.actor_name = [presetActor]
@@ -252,6 +251,15 @@ onMounted(() => {
           width="120"
         />
         <el-table-column
+          label="部门"
+          width="120"
+          show-overflow-tooltip
+        >
+          <template #default="{ row }">
+            {{ row.actor_department || '—' }}
+          </template>
+        </el-table-column>
+        <el-table-column
           label="业务模块"
           width="100"
         >
@@ -346,6 +354,9 @@ onMounted(() => {
         </el-descriptions-item>
         <el-descriptions-item label="人员">
           {{ detail.actor_name_snapshot || '-' }}
+        </el-descriptions-item>
+        <el-descriptions-item label="部门">
+          {{ detail.actor_department || '-' }}
         </el-descriptions-item>
         <el-descriptions-item label="模块">
           {{ moduleLabel(detail.module_code) }}

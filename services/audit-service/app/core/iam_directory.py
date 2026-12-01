@@ -127,6 +127,28 @@ class IamDirectoryClient:
             )
         return result
 
+    async def department_names(self, user_ids: list[str]) -> dict[str, str]:
+        """{用户 id: 部门完整路径}，操作日志显示操作人部门用。
+
+        部门只是辅助信息：身份服务连不上、出错时返回空，日志照常显示（部门列空着），不让整页 503。
+        """
+
+        wanted = [item for item in dict.fromkeys(user_ids) if item]
+        if not wanted:
+            return {}
+        try:
+            response = await self._client.post(
+                "/internal/v1/users/departments", json={"user_ids": wanted}, headers=self._headers()
+            )
+        except httpx.HTTPError as exc:
+            logger.warning("iam_departments_unavailable", error=str(exc))
+            return {}
+        if not response.is_success:
+            logger.warning("iam_departments_failed", status=response.status_code)
+            return {}
+        items = (response.json().get("data") or {}).get("items") or {}
+        return {str(key): str(value) for key, value in items.items() if value} if isinstance(items, dict) else {}
+
 
 @lru_cache(maxsize=4)
 def cached_iam_directory_client(

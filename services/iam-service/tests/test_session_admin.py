@@ -148,6 +148,8 @@ async def test_online_means_active_in_the_window_and_rows_say_what_i_can_do(
     monkeypatch.setattr(session_admin.session_repo, "list_active_sessions", AsyncMock(return_value=rows))
     manageable = AsyncMock(return_value={me.id, colleague.id})
     monkeypatch.setattr(session_admin, "manageable_ids", manageable)
+    names = AsyncMock(return_value={str(colleague.id): "研究部"})
+    monkeypatch.setattr(session_admin.department_service, "names_for_users", names)
 
     result = await session_admin.list_online(
         object(),  # type: ignore[arg-type]
@@ -166,3 +168,7 @@ async def test_online_means_active_in_the_window_and_rows_say_what_i_can_do(
     assert (items[str(idle.id)]["online"], items[str(idle.id)]["can_manage"]) == (False, True)
     assert (items[str(busy.id)]["online"], items[str(busy.id)]["can_manage"]) == (True, False)
     assert sorted(manageable.await_args.args[2]) == sorted({me.id, colleague.id, boss.id})
+    # 每台设备带上这个人的部门，没分配的是空串；部门一次查完，不逐台查。
+    assert items[str(idle.id)]["department_name"] == "研究部"
+    assert items[str(mine.id)]["department_name"] == ""
+    assert names.await_count == 1

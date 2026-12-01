@@ -256,6 +256,15 @@ onMounted(() => {
         </template>
       </el-table-column>
       <el-table-column
+        label="部门"
+        width="120"
+        show-overflow-tooltip
+      >
+        <template #default="{ row }">
+          {{ row.actor_department || '—' }}
+        </template>
+      </el-table-column>
+      <el-table-column
         label="结果"
         min-width="200"
       >

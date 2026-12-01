@@ -32,6 +32,7 @@ def _user(**overrides: Any) -> SimpleNamespace:
         "must_change_password": True,
         "last_login_at": None,
         "last_login_ip": "",
+        "department_id": None,
         "version": 1,
         "created_at": NOW,
         "updated_at": NOW,
@@ -86,12 +87,12 @@ def env(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     monkeypatch.setattr(user_admin.grant_repo, "list_for_user", AsyncMock(return_value=[]))
     state.effective_levels = {}
     monkeypatch.setattr(
-        user_admin.resource_repo,
+        user_guard.resource_repo,
         "list_effective_levels",
         AsyncMock(side_effect=lambda _s, uid: state.effective_levels.get(uid, {})),
     )
     monkeypatch.setattr(
-        user_admin.resource_repo,
+        user_guard.resource_repo,
         "list_effective_levels_for_users",
         AsyncMock(side_effect=lambda _s, uids: {uid: state.effective_levels.get(uid, {}) for uid in uids}),
     )
@@ -364,4 +365,4 @@ async def test_manageable_ids_looks_up_a_whole_page_in_one_query(env: SimpleName
     }
     result = await user_admin.manageable_ids(object(), ACTOR, [ACTOR.id, weaker, stronger])  # type: ignore[arg-type]
     assert result == {ACTOR.id, weaker}
-    assert user_admin.resource_repo.list_effective_levels_for_users.await_count == 1  # type: ignore[attr-defined]
+    assert user_guard.resource_repo.list_effective_levels_for_users.await_count == 1  # type: ignore[attr-defined]

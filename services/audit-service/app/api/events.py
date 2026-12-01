@@ -9,10 +9,11 @@ from platform_common.errors import ApiError, ErrorCode, NotFoundError
 from platform_common.responses import paginate
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.security import classified, require_audit_permission
+from app.api.security import classified, get_iam_directory_client, require_audit_permission
 from app.application import query as query_app
 from app.core.database import get_db_session
 from app.core.http_utils import success_json
+from app.core.iam_directory import IamDirectoryClient
 from app.domain.enums import SecurityClass
 from app.domain.filters import EventFilters
 
@@ -51,8 +52,10 @@ async def list_audit_events(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=20, ge=1, le=100),
     filters: EventFilters = Depends(event_filters),
+    iam_client: IamDirectoryClient = Depends(get_iam_directory_client),
 ) -> JSONResponse:
     items, total = await query_app.list_page(session, filters, page=page, page_size=page_size)
+    items = await query_app.with_departments(items, iam_client)
     page_data = paginate(
         [item.model_dump(mode="json") for item in items],
         total,
@@ -94,8 +97,10 @@ async def get_audit_event(
     event_id: uuid.UUID,
     _auth: None = Depends(require_audit_permission("read")),
     session: AsyncSession = Depends(get_db_session, scope="function"),
+    iam_client: IamDirectoryClient = Depends(get_iam_directory_client),
 ) -> JSONResponse:
     item = await query_app.get_one(session, event_id)
     if item is None:
         raise NotFoundError("审计事件不存在")
+    [item] = await query_app.with_departments([item], iam_client)
     return success_json(item.model_dump(mode="json"))

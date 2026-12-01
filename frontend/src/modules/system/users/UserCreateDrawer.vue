@@ -4,13 +4,20 @@ import { ElMessage, ElMessageBox, type FormInstance } from 'element-plus'
 
 import { createUser } from '@/api/system'
 import { errorMessage } from '@/api/errors'
+import type { DepartmentOption } from '@/api/departments'
 import type { RoleItem } from '@/api/types'
 import { useFieldValidation } from '@/composables/useFieldValidation'
 import { useUnsavedForm } from '@/composables/useUnsavedForm'
+import DepartmentPicker from '../departments/DepartmentPicker.vue'
 import RolePicker from './RolePicker.vue'
 
 /** 新增用户抽屉：建人和选角色一次完成；初始密码由服务端生成，经 created 事件交给列表页只显示一次。 */
-const props = defineProps<{ modelValue: boolean; roles: RoleItem[]; canGrant: boolean }>()
+const props = defineProps<{
+  modelValue: boolean
+  roles: RoleItem[]
+  canGrant: boolean
+  departments: DepartmentOption[]
+}>()
 const emit = defineEmits<{
   'update:modelValue': [open: boolean]
   created: [result: { username: string; temporaryPassword: string | null }]
@@ -20,7 +27,7 @@ const visible = computed({
   get: () => props.modelValue,
   set: (open: boolean) => emit('update:modelValue', open),
 })
-const createForm = reactive({ username: '', display_name: '', phone: '', email: '' })
+const createForm = reactive({ username: '', display_name: '', phone: '', email: '', department_id: '' })
 const createRoles = ref<string[]>([])
 const creating = ref(false)
 const createError = ref('')
@@ -33,6 +40,7 @@ function resetCreateForm() {
   createForm.display_name = ''
   createForm.phone = ''
   createForm.email = ''
+  createForm.department_id = ''
   createRoles.value = []
 }
 
@@ -71,6 +79,7 @@ function createPayload() {
     display_name: createForm.display_name,
     phone: createForm.phone.trim() || undefined,
     email: createForm.email.trim() || undefined,
+    department_id: createForm.department_id || undefined,
     role_ids: props.canGrant && createRoles.value.length ? createRoles.value : undefined,
   }
 }
@@ -189,6 +198,13 @@ async function onCreate() {
           />
         </el-form-item>
       </div>
+      <el-form-item label="部门">
+        <DepartmentPicker
+          v-model="createForm.department_id"
+          :departments="departments"
+          :disabled="creating"
+        />
+      </el-form-item>
       <!-- 初始密码不让手填：避免弱密码和一批人共用同一个密码，统一由系统生成、只显示一次。 -->
       <el-form-item label="初始密码">
         <p class="field-hint">

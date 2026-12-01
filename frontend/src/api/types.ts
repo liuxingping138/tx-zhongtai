@@ -72,6 +72,9 @@ export interface UserItem {
   /** 最近一次登录成功的时间和 IP；从没登录过是 null 和空串。 */
   last_login_at: string | null
   last_login_ip: string
+  /** 所属部门；没分配是 null。department_name 是完整路径（「研究中心 / 行业研究部」），没分配是空串。 */
+  department_id?: string | null
+  department_name?: string
   /** 密码连续输错被锁，还要锁多少秒；没锁是 0。 */
   locked_seconds?: number
   /** 角色之外单独授权了几个模块（列表里才有）。 */
@@ -91,6 +94,8 @@ export interface OnlineSession {
   user_agent: string
   created_at: string
   last_seen_at: string
+  /** 这个人所在部门的完整路径；没分配是空串。 */
+  department_name?: string
 }
 
 export interface RoleBrief {
@@ -145,6 +150,8 @@ export interface AuditEventItem {
   duration_ms: number | null
   /** 业务线（类型）：policy / customer / tender，系统管理、码表管理为空 */
   business_line: string | null
+  /** 操作人现在所在的部门（查看时现取，不是当时的快照）；没分配、对不上账号或身份服务暂时连不上时为 null。 */
+  actor_department?: string | null
 }
 
 export interface ResourceNode {
@@ -186,6 +193,8 @@ export interface PermissionHolderItem {
   user_id: string
   username: string
   display_name: string
+  /** 部门完整路径；没分配是空串。 */
+  department_name?: string
   status: 'active' | 'disabled'
   effective_level: 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'
   sources: PermissionHolderSource[]

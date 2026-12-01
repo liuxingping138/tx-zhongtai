@@ -31,6 +31,7 @@ class NewUser:
     email: str = ""
     # 建账号时一并分配的角色；是否有权分配由调用方先校验。
     role_ids: list[uuid.UUID] = field(default_factory=list)
+    department_id: uuid.UUID | None = None
     # 不给口令时生成临时口令。批量导入在线程池里先算好哈希放进 password_hash，跳过现算。
     password: str | None = None
     password_hash: str | None = None
@@ -45,6 +46,9 @@ class UserChanges:
     phone: str | None = None
     email: str | None = None
     status: str | None = None
+    # 部门要能区分「不改」和「改成未分配」：change_department 为 True 时才看 department_id（None 即移出部门）。
+    change_department: bool = False
+    department_id: uuid.UUID | None = None
 
 
 def validate_username(username: str) -> str:
@@ -118,6 +122,7 @@ def user_public(user: User) -> dict[str, object]:
         "phone": user.phone,
         "email": user.email,
         "status": user.status,
+        "department_id": str(user.department_id) if user.department_id else None,
         "must_change_password": user.must_change_password,
         "last_login_at": user.last_login_at.isoformat() if user.last_login_at else None,
         "last_login_ip": user.last_login_ip,

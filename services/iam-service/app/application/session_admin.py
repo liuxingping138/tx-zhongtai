@@ -14,6 +14,7 @@ from platform_common.clock import utcnow
 from platform_common.errors import ApiError, NotFoundError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.application import departments as department_service
 from app.application.user_admin import assert_can_manage_target, manageable_ids
 from app.core.rate_limit import LoginLockouts
 from app.domain.enums import UserStatus
@@ -47,9 +48,11 @@ async def list_online(
     rows = await session_repo.list_active_sessions(session, now=now)
     manageable = await manageable_ids(session, actor, list({user.id for _row, user in rows}))
     online_since = now - timedelta(seconds=online_window_seconds)
+    departments = await department_service.names_for_users(session, {user.id for _row, user in rows})
     items = []
     for row, user in rows:
         item = _session_public(row, user, online_since=online_since)
+        item["department_name"] = departments.get(str(user.id), "")
         current = row.id == current_session_id
         item["current"] = current
         # 正在用的这台不给下线：等于退出登录，已经有「退出登录」入口；误点会把自己踢出去、没保存的编辑也丢了。

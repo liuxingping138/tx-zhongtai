@@ -54,11 +54,60 @@ class User(Base):
     last_login_ip: Mapped[str] = mapped_column(
         String(64), nullable=False, default="", server_default="", comment="最近登录IP"
     )
+    # 人在哪个部门，只做组织归属和筛选，不参与权限判定（权限仍只看角色和单独授权）。
+    department_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("iam_departments.id", ondelete="SET NULL"),
+        nullable=True,
+        index=True,
+        comment="所属部门ID",
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="版本号")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="创建时间")
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="更新时间")
 
     user_roles: Mapped[list[UserRole]] = relationship(back_populates="user")
+
+
+class Department(Base):
+    """公司组织架构：部门树。上级为空的是顶层部门；同一上级下名称不重复。"""
+
+    __tablename__ = "iam_departments"
+    __table_args__ = (
+        Index(
+            "uq_iam_departments_top_name",
+            "name",
+            unique=True,
+            postgresql_where=text("parent_id IS NULL"),
+            sqlite_where=text("parent_id IS NULL"),
+        ),
+        Index(
+            "uq_iam_departments_parent_name",
+            "parent_id",
+            "name",
+            unique=True,
+            postgresql_where=text("parent_id IS NOT NULL"),
+            sqlite_where=text("parent_id IS NOT NULL"),
+        ),
+        {"comment": "部门"},
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=_uuid, comment="主键")
+    parent_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("iam_departments.id", ondelete="RESTRICT"),
+        nullable=True,
+        index=True,
+        comment="上级部门ID",
+    )
+    name: Mapped[str] = mapped_column(String(64), nullable=False, comment="部门名称")
+    sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0", comment="排序")
+    status: Mapped[str] = mapped_column(
+        String(16), nullable=False, default="active", server_default="active", comment="状态"
+    )
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="版本号")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="创建时间")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="更新时间")
 
 
 class Role(Base):

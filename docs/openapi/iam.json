@@ -358,6 +358,25 @@
               ],
               "title": "Keyword"
             }
+          },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
           }
         ],
         "responses": {
@@ -502,6 +521,25 @@
               ],
               "title": "Keyword"
             }
+          },
+          {
+            "name": "department_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Department Id"
+            }
           }
         ],
         "responses": {
@@ -553,6 +591,26 @@
           },
           "required": true
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/users/department-options": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "User Department Options",
+        "description": "用户管理里选部门、按部门筛选：只有用户管理权限、没有部门管理权限的人也要能选。",
+        "operationId": "user_department_options_api_v1_system_users_department_options_get",
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -1021,6 +1079,152 @@
             }
           }
         },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/departments": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "List Departments",
+        "operationId": "list_departments_api_v1_system_departments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Create Department",
+        "operationId": "create_department_api_v1_system_departments_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepartmentBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/system/departments/{department_id}": {
+      "put": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Update Department",
+        "operationId": "update_department_api_v1_system_departments__department_id__put",
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Department Id"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepartmentUpdateBody"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Delete Department",
+        "operationId": "delete_department_api_v1_system_departments__department_id__delete",
+        "parameters": [
+          {
+            "name": "department_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "format": "uuid",
+              "title": "Department Id"
+            }
+          }
+        ],
         "responses": {
           "200": {
             "description": "Successful Response",
@@ -2257,6 +2461,46 @@
         }
       }
     },
+    "/internal/v1/users/departments": {
+      "post": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Users Departments",
+        "description": "操作日志、登录日志显示操作人部门：{用户 id: 部门完整路径}，没分配部门的不返回。只给审计服务。",
+        "operationId": "users_departments_internal_v1_users_departments_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserDepartmentsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/v1/outbox/metrics": {
       "get": {
         "tags": [
@@ -2342,6 +2586,102 @@
           "action"
         ],
         "title": "AuthorizeRequest"
+      },
+      "DepartmentBody": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "部门名称"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id",
+            "description": "上级部门；不填为顶层部门"
+          },
+          "sort_order": {
+            "type": "integer",
+            "maximum": 99999.0,
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "description": "同一上级下按它从小到大排",
+            "default": 0
+          },
+          "status": {
+            "type": "string",
+            "pattern": "^(active|disabled)$",
+            "title": "Status",
+            "description": "停用后不能再把人放进去",
+            "default": "active"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name"
+        ],
+        "title": "DepartmentBody"
+      },
+      "DepartmentUpdateBody": {
+        "properties": {
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "minLength": 1,
+            "title": "Name",
+            "description": "部门名称"
+          },
+          "parent_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Parent Id",
+            "description": "上级部门；不填为顶层部门"
+          },
+          "sort_order": {
+            "type": "integer",
+            "maximum": 99999.0,
+            "minimum": 0.0,
+            "title": "Sort Order",
+            "description": "同一上级下按它从小到大排",
+            "default": 0
+          },
+          "status": {
+            "type": "string",
+            "pattern": "^(active|disabled)$",
+            "title": "Status",
+            "description": "停用后不能再把人放进去",
+            "default": "active"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1.0,
+            "title": "Version"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "name",
+          "version"
+        ],
+        "title": "DepartmentUpdateBody"
       },
       "GrantItem": {
         "properties": {
@@ -2682,6 +3022,18 @@
             },
             "type": "array",
             "title": "Role Ids"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
           }
         },
         "additionalProperties": false,
@@ -2691,6 +3043,24 @@
           "display_name"
         ],
         "title": "UserCreateRequest"
+      },
+      "UserDepartmentsRequest": {
+        "properties": {
+          "user_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "User Ids"
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "required": [
+          "user_ids"
+        ],
+        "title": "UserDepartmentsRequest"
       },
       "UserGrantsReplaceRequest": {
         "properties": {
@@ -2797,6 +3167,18 @@
               }
             ],
             "title": "Status"
+          },
+          "department_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Department Id"
           },
           "version": {
             "type": "integer",

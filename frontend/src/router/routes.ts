@@ -106,6 +106,12 @@ export const routes: RouteRecordRaw[] = [
         meta: { title: '操作日志', resource: 'system.audit' },
       },
       {
+        path: 'system/departments',
+        name: 'system-departments',
+        component: () => import('@/modules/system/departments/DepartmentList.vue'),
+        meta: { title: '部门管理', resource: 'system.departments' },
+      },
+      {
         path: 'system/ip-whitelist',
         name: 'system-ip-whitelist',
         component: () => import('@/modules/system/ip-whitelist/IpWhitelistList.vue'),

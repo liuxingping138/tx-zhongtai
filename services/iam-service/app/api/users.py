@@ -18,7 +18,8 @@ from app.api.schemas import (
     UserUpdateRequest,
 )
 from app.api.security import CurrentPrincipal, classified, require_permission
-from app.application import session_admin, user_admin, user_excel, user_grants
+from app.application import departments as department_service
+from app.application import session_admin, user_admin, user_excel, user_grants, user_permissions
 from app.application.authorization import assert_allowed, is_allowed
 from app.application.user_fields import NewUser, UserChanges
 from app.core.config import Settings, get_settings
@@ -39,8 +40,10 @@ def user_filters(
     role_id: list[str] | None = Query(default=None),
     # 同时匹配用户名、显示名、电话、邮箱。
     keyword: list[str] | None = Query(default=None),
+    # 部门 id 之外还接受 none，表示「未分配部门」；选上级部门连下级部门的人一起出来。
+    department_id: list[str] | None = Query(default=None),
 ) -> UserFilters:
-    return UserFilters(username=username, status=status, role_id=role_id, keyword=keyword)
+    return UserFilters(username=username, status=status, role_id=role_id, keyword=keyword, department_id=department_id)
 
 
 @router.get("/users")
@@ -118,6 +121,17 @@ async def import_users(
     )
 
 
+@router.get("/users/department-options")
+@classified(SecurityClass.RESOURCE_AUTHORIZED)
+async def user_department_options(
+    _: CurrentPrincipal = Depends(require_permission("system.users", "list")),
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+) -> JSONResponse:
+    """用户管理里选部门、按部门筛选：只有用户管理权限、没有部门管理权限的人也要能选。"""
+
+    return success_json({"items": await department_service.options(session)})
+
+
 @router.get("/users/{user_id}")
 @classified(SecurityClass.RESOURCE_AUTHORIZED)
 async def get_user(
@@ -139,7 +153,7 @@ async def get_user_permissions(
 ) -> JSONResponse:
     """多个角色叠加后，这个人在每个模块上最终能做什么，以及来自哪个角色。"""
 
-    return success_json(await user_admin.effective_permissions(session, user_id))
+    return success_json(await user_permissions.effective_permissions(session, user_id))
 
 
 @router.post("/users")
@@ -158,6 +172,7 @@ async def create_user(
         phone=body.phone,
         email=body.email,
         role_ids=body.role_ids,
+        department_id=body.department_id,
         password=body.password,
     )
     user, temporary = await user_admin.create_user(session, principal.user, data)
@@ -186,6 +201,8 @@ async def update_user(
                 phone=body.phone,
                 email=body.email,
                 status=body.status,
+                change_department="department_id" in body.model_fields_set,
+                department_id=body.department_id,
             ),
         )
     )

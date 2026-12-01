@@ -9,6 +9,7 @@ from platform_common.errors import ApiError, ErrorCode, NotFoundError, Permissio
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.application import departments as department_service
 from app.application.audit_outbox import enqueue_independent
 from app.application.user_fields import (
     NewUser,
@@ -23,15 +24,13 @@ from app.application.user_fields import (
     validate_username,
 )
 from app.application.user_guard import assert_can_manage_target, manageable_ids
-from app.domain.authorization import max_level, remaining_loginable_superadmins
+from app.domain.authorization import remaining_loginable_superadmins
 from app.domain.catalog import SUPERADMIN_ROLE_CODE
 from app.domain.enums import UserStatus
 from app.domain.filters import UserFilters
 from app.domain.models import Role, User
 from app.domain.password import hash_password_async, validate_password_policy
-from app.domain.resource_groups import group_name
 from app.repositories import outbox as outbox_repo
-from app.repositories import resources as resource_repo
 from app.repositories import roles as role_repo
 from app.repositories import sessions as session_repo
 from app.repositories import user_grants as grant_repo
@@ -83,8 +82,10 @@ async def list_users_page(
         raise ApiError("不支持的排序字段")
     page = max(page, 1)
     page_size = min(max(page_size, 1), 100)
+    filters = await department_service.resolve_filters(session, filters)
     total = await user_repo.count_users(session, filters)
     rows = await user_repo.list_users(session, filters, offset=(page - 1) * page_size, limit=page_size, sort=sort)
+    departments = await department_service.labels_for(session, [row.department_id for row in rows])
     # 列表直接带上角色：管理员一眼能看出「谁是政策管理员」，不必逐个打开。
     roles = await user_repo.roles_for_users(session, [row.id for row in rows])
     # 有单独授权的人在角色旁边标出来：权限不全来自角色，管理员要知道。
@@ -93,6 +94,7 @@ async def list_users_page(
     items: list[dict[str, object]] = []
     for row in rows:
         payload = user_public(row)
+        payload["department_name"] = departments.get(row.department_id, "") if row.department_id else ""
         payload["roles"] = [_role_brief(role) for role in roles.get(row.id, [])]
         payload["direct_grant_count"] = direct.get(row.id, 0)
         payload["can_manage"] = row.id in manageable
@@ -102,7 +104,7 @@ async def list_users_page(
 
 async def get_user(session: AsyncSession, actor: User, user_id: uuid.UUID) -> dict[str, object]:
     user = _require_live(await user_repo.get_user_by_id(session, user_id))
-    payload = user_public(user)
+    payload = await department_service.with_department(session, user)
     roles = (await user_repo.roles_for_users(session, [user.id])).get(user.id, [])
     payload["role_ids"] = [str(role.id) for role in roles]
     payload["roles"] = [_role_brief(role) for role in roles]
@@ -120,6 +122,7 @@ async def create_user(session: AsyncSession, actor: User, data: NewUser) -> tupl
     display = validate_display_name(data.display_name)
     phone = normalize_phone(data.phone)
     email = normalize_email(data.email)
+    await department_service.checked_id(session, data.department_id)
     temporary: str | None = None
     password_hash = data.password_hash
     if password_hash is None:
@@ -138,6 +141,7 @@ async def create_user(session: AsyncSession, actor: User, data: NewUser) -> tupl
         display_name=display,
         phone=phone,
         email=email,
+        department_id=data.department_id,
         password_hash=password_hash,
         status=UserStatus.ACTIVE,
         must_change_password=True,
@@ -157,8 +161,9 @@ async def create_user(session: AsyncSession, actor: User, data: NewUser) -> tupl
     )
     if data.role_ids:
         payload = await _set_roles(session, actor, user, data.role_ids)
+        payload["department_name"] = (await department_service.with_department(session, user))["department_name"]
         return payload, temporary
-    payload = user_public(user)
+    payload = await department_service.with_department(session, user)
     payload["role_ids"] = []
     payload["roles"] = []
     return payload, temporary
@@ -173,6 +178,16 @@ def _audit_diff(before: dict[str, str], after: dict[str, str]) -> dict[str, dict
         }
         for k in before
         if before[k] != after[k]
+    }
+
+
+async def _profile_snapshot(session: AsyncSession, user: User) -> dict[str, str]:
+    return {
+        "status": user.status,
+        "display_name": user.display_name,
+        "phone": user.phone,
+        "email": user.email,
+        "department": await department_service.audit_label(session, user.department_id),
     }
 
 
@@ -200,14 +215,16 @@ async def update_user(
     if user.version != changes.version:
         raise VersionConflictError()
     await assert_can_manage_target(session, actor, user)
-    before = {"status": user.status, "display_name": user.display_name, "phone": user.phone, "email": user.email}
+    before = await _profile_snapshot(session, user)
     if status is not None and status != user.status:
         if status != UserStatus.ACTIVE:
             await _guard_last_superadmin(session, user, new_status=status, locked=locked_superadmins)
             await session_repo.revoke_user_sessions(session, user.id)
         user.status = status
     _apply_profile_changes(user, changes)
-    after = {"status": user.status, "display_name": user.display_name, "phone": user.phone, "email": user.email}
+    if changes.change_department and changes.department_id != user.department_id:
+        user.department_id = await department_service.checked_id(session, changes.department_id)
+    after = await _profile_snapshot(session, user)
     diff = _audit_diff(before, after)
     user.updated_at = utcnow()
     user.version += 1
@@ -222,7 +239,7 @@ async def update_user(
             "outcome": "success",
         },
     )
-    return user_public(user)
+    return await department_service.with_department(session, user)
 
 
 async def reset_password(session: AsyncSession, actor: User, user_id: uuid.UUID) -> str:
@@ -320,37 +337,6 @@ async def remove_role_member(session: AsyncSession, actor: User, role_id: uuid.U
     await _set_roles(
         session, actor, user, [item for item in current if item != role_id], locked_superadmins=locked_superadmins
     )
-
-
-async def effective_permissions(session: AsyncSession, user_id: uuid.UUID) -> dict[str, object]:
-    """用户在每个模块上的最终权限，以及来自哪些角色或单独授权。停用角色列出但不计入。"""
-
-    user = _require_live(await user_repo.get_user_by_id(session, user_id))
-    grouped: dict[str, list[dict[str, object]]] = {}
-    for code, level, role in await user_repo.list_user_grant_sources(session, user.id):
-        grouped.setdefault(code, []).append(
-            {"role_id": str(role.id), "role_name": role.name, "level": level, "active": role.status == "active"}
-        )
-    for code, level in await grant_repo.list_for_user(session, user.id):
-        grouped.setdefault(code, []).append({"role_id": None, "role_name": "单独授权", "level": level, "active": True})
-    # 带上模块中文名和所属分组：只有用户管理权限的人拿不到资源树，也要能看懂。
-    resources = await resource_repo.list_all_resources(session)
-    by_id = {item.id: item for item in resources}
-    by_code = {item.code: item for item in resources}
-    items = []
-    for code, sources in grouped.items():
-        effective = max_level(str(item["level"]) for item in sources if item["active"])
-        resource = by_code.get(code)
-        items.append(
-            {
-                "resource_code": code,
-                "resource_name": resource.name if resource else code,
-                "group_name": group_name(code, resource, by_id),
-                "level": effective or "NONE",
-                "sources": sources,
-            }
-        )
-    return {"account_active": user.status == UserStatus.ACTIVE, "items": items}
 
 
 async def _set_roles(

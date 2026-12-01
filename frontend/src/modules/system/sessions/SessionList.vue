@@ -152,6 +152,15 @@ onMounted(load)
         </template>
       </el-table-column>
       <el-table-column
+        label="部门"
+        width="140"
+        show-overflow-tooltip
+      >
+        <template #default="{ row }">
+          <span :class="{ 'online-dept-empty': !row.department_name }">{{ row.department_name || '未分配' }}</span>
+        </template>
+      </el-table-column>
+      <el-table-column
         label="状态"
         width="100"
       >
@@ -224,6 +233,7 @@ onMounted(load)
 </template>
 
 <style scoped>
+.online-dept-empty { color: var(--zt-ink-500); }
 .online-user { display: inline-flex; align-items: center; gap: 10px; max-width: 100%; vertical-align: middle; }
 .online-user__name { color: var(--zt-ink-900); font-weight: 550; }
 .online-user__account { overflow: hidden; color: var(--zt-ink-500); font-size: 13px; text-overflow: ellipsis; }

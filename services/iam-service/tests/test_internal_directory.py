@@ -111,5 +111,16 @@ def test_internal_authenticate_and_directory_http(monkeypatch: pytest.MonkeyPatc
         # 其他服务带着自己合法的内部密钥也拿不到全员名录
         other = {"X-Internal-Service": "policy-service", "X-Internal-Token": "policy-secret"}
         assert client.get("/internal/v1/users/directory", headers=other).status_code == 403
+
+        # 操作日志按操作人查部门：同样只给审计服务
+        names = AsyncMock(return_value={str(uid): "研究部"})
+        monkeypatch.setattr(internal_api.departments, "names_for_users", names)
+        body = {"user_ids": [str(uid), "not-a-uuid"]}
+        resp_dept = client.post("/internal/v1/users/departments", json=body, headers=headers)
+        assert resp_dept.status_code == 200
+        assert resp_dept.json()["data"]["items"] == {str(uid): "研究部"}
+        assert client.post("/internal/v1/users/departments", json=body, headers=other).status_code == 403
+        too_many = {"user_ids": [str(uuid.uuid4()) for _ in range(201)]}
+        assert client.post("/internal/v1/users/departments", json=too_many, headers=headers).status_code == 422
     finally:
         app.dependency_overrides.clear()

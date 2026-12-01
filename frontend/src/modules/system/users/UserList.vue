@@ -4,6 +4,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Plus } from '@element-plus/icons-vue'
 
+import { NO_DEPARTMENT } from '@/api/departments'
 import { NO_ROLE, importUsers, listAllRoles, listUsers } from '@/api/system'
 import { errorMessage } from '@/api/errors'
 import { reportImportResult, runExcelImport } from '@/api/excelImport'
@@ -18,6 +19,8 @@ import { useListLoader } from '@/composables/useListLoader'
 import { filtersForExport, useListQuery } from '@/composables/useListQuery'
 import { useUserActions } from '@/composables/useUserActions'
 import { useAuthStore } from '@/stores/auth'
+import { selectOptions } from '../departments/departmentTree'
+import { useDepartmentOptions } from '../departments/useDepartmentOptions'
 import UserCreateDrawer from './UserCreateDrawer.vue'
 import UserTable from './UserTable.vue'
 
@@ -32,11 +35,18 @@ const canEditUsers = computed(() => auth.canFull('system.users'))
 const query = reactive({
   keyword: '',
   role_id: [] as string[],
+  department_id: [] as string[],
   status: [] as string[],
   page: 1,
   page_size: 20,
 })
 const allRoles = ref<RoleItem[]>([])
+const { departments, loadDepartments } = useDepartmentOptions()
+/** 按部门筛选的选项：最前面是「未分配部门」，选上级部门连下级部门的人一起出来。 */
+const departmentFilterOptions = computed(() => [
+  { value: NO_DEPARTMENT, label: '未分配部门' },
+  ...selectOptions(departments.value),
+])
 /** 还没分配角色的账号数，给能分配角色的人一个入口直接筛出来。 */
 const pendingCount = ref(0)
 
@@ -52,6 +62,7 @@ const { items, total, loading, loadError, resultFiltered, load } = useListLoader
       page_size: params.page_size,
       keyword: params.keyword.trim() || undefined,
       role_id: params.role_id || undefined,
+      department_id: params.department_id || undefined,
       status: params.status || undefined,
     })
   },
@@ -81,7 +92,8 @@ function showPending() {
   listQuery.search()
 }
 
-const IMPORT_HINT = '表头：用户名、显示名、电话、邮箱、角色。只新增不覆盖，已存在的用户名会跳过；'
+const IMPORT_HINT = '表头：用户名、显示名、电话、邮箱、部门、角色。只新增不覆盖，已存在的用户名会跳过；'
+  + '部门填名称，有同名部门时写完整路径（如「研究中心 / 一组」），空着就不分配；'
   + '结果文件里有每个人的初始密码，只下载这一次。'
 
 async function onImport(file: File) {
@@ -150,6 +162,7 @@ const actions = useUserActions({
 onMounted(() => {
   void load()
   void loadRoles()
+  void loadDepartments()
 })
 </script>
 
@@ -246,6 +259,21 @@ onMounted(() => {
               />
             </el-select>
           </el-form-item>
+          <el-form-item label="部门">
+            <el-tree-select
+              v-model="query.department_id"
+              :data="departmentFilterOptions"
+              multiple
+              check-strictly
+              default-expand-all
+              collapse-tags
+              collapse-tags-tooltip
+              clearable
+              filterable
+              :render-after-expand="false"
+              placeholder="全部"
+            />
+          </el-form-item>
           <el-form-item label="状态">
             <el-select
               v-model="query.status"
@@ -287,6 +315,7 @@ onMounted(() => {
       v-model="createVisible"
       :roles="allRoles"
       :can-grant="canGrant"
+      :departments="departments"
       @created="onCreated"
     />
 

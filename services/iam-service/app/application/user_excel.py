@@ -22,6 +22,7 @@ from platform_common.request_context import get_request_id
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.application import departments as department_service
 from app.application.user_fields import (
     NewUser,
     generate_temporary_password,
@@ -31,6 +32,7 @@ from app.application.user_fields import (
     validate_username,
 )
 from app.core.config import get_settings
+from app.domain.departments import DepartmentRef, resolve_import_value
 from app.domain.enums import RoleStatus, UserStatus
 from app.domain.fields import STATUS_TEXT, USER_EXPORT_COLUMNS, USER_IMPORT_COLUMNS
 from app.domain.filters import UserFilters
@@ -47,6 +49,7 @@ ROLES_IGNORED_NOTE = "角色列已忽略：分配角色需要超级管理员，�
 async def export_users(session: AsyncSession, filters: UserFilters, *, actor: User | None = None) -> bytes:
     """按列表同一套筛选导出，所见即所导。不含任何密码相关字段。"""
 
+    filters = await department_service.resolve_filters(session, filters)
     total = await user_repo.count_users(session, filters)
     limit = get_settings().export_max_rows
     if total > limit:
@@ -57,12 +60,14 @@ async def export_users(session: AsyncSession, filters: UserFilters, *, actor: Us
         )
     users = await user_repo.list_users(session, filters, offset=0, limit=max(total, 1), sort="username")
     roles = await user_repo.roles_for_users(session, [user.id for user in users])
+    departments = await department_service.labels_for(session, [user.department_id for user in users])
     rows = [
         {
             "username": user.username,
             "display_name": user.display_name,
             "phone": user.phone,
             "email": user.email,
+            "department": departments.get(user.department_id, "") if user.department_id else "",
             "roles": "、".join(role.name for role in roles.get(user.id, [])),
             "status": STATUS_TEXT.get(user.status, user.status),
             "created_at": format_beijing(user.created_at),
@@ -142,12 +147,14 @@ class _ValidatedRow:
     display_name: str
     phone: str
     email: str
+    raw_department: str
     raw_roles: str
 
 
 @dataclass(frozen=True, slots=True)
 class _ImportRow:
     user: NewUser
+    department: str
     note: str
 
 
@@ -174,6 +181,9 @@ async def import_users(session: AsyncSession, actor: User, content: bytes, *, ca
     index = _role_index(all_roles) if can_grant else None
     roles_by_id = {role.id: role for role in all_roles if role.status == RoleStatus.ACTIVE}
     taken = await user_repo.existing_usernames(session, candidate_usernames) if candidate_usernames else set()
+    # 部门列全空（老模板没有这一列）时不查部门表。
+    wants_department = any(isinstance(item, _ValidatedRow) and item.raw_department.strip() for _, item in validated)
+    departments = await department_service.import_refs(session) if wants_department else []
 
     outcome = ImportOutcome()
     ready: list[_ImportRow] = []
@@ -181,7 +191,7 @@ async def import_users(session: AsyncSession, actor: User, content: bytes, *, ca
         if isinstance(item, str):
             outcome.skipped.append({**row, SKIP_REASON_COLUMN.field: item})
             continue
-        prepared = _resolve_row(item, taken=taken, index=index)
+        prepared = _resolve_row(item, taken=taken, index=index, departments=departments)
         if isinstance(prepared, str):
             outcome.skipped.append({**row, SKIP_REASON_COLUMN.field: prepared})
         else:
@@ -226,13 +236,25 @@ def _validate_row(row: dict[str, str], seen: set[str]) -> _ValidatedRow | str:
         display_name=display_name,
         phone=phone,
         email=email,
+        raw_department=row["department"],
         raw_roles=row["roles"],
     )
 
 
-def _resolve_row(item: _ValidatedRow, *, taken: set[str], index: dict[str, list[Role]] | None) -> _ImportRow | str:
+def _resolve_row(
+    item: _ValidatedRow,
+    *,
+    taken: set[str],
+    index: dict[str, list[Role]] | None,
+    departments: list[DepartmentRef],
+) -> _ImportRow | str:
     if item.username in taken:
         return "用户名已存在，未改动原账号"
+    # 部门对不上就整行跳过，和角色对不上一样：免得建出一批「没部门」的人还得逐个补。
+    department_id, error = resolve_import_value(item.raw_department, departments)
+    if error:
+        return error
+    department_path = next((ref.path for ref in departments if ref.id == department_id), "")
     role_ids: list[uuid.UUID] = []
     note = ""
     if item.raw_roles.strip():
@@ -248,8 +270,11 @@ def _resolve_row(item: _ValidatedRow, *, taken: set[str], index: dict[str, list[
         phone=item.phone,
         email=item.email,
         role_ids=role_ids,
+        department_id=department_id,
     )
-    return _ImportRow(user=user, note=note or ("" if role_ids else "还没有角色，已放进「待分配角色」"))
+    return _ImportRow(
+        user=user, department=department_path, note=note or ("" if role_ids else "还没有角色，已放进「待分配角色」")
+    )
 
 
 async def _persist_imported(
@@ -277,6 +302,7 @@ async def _persist_imported(
             display_name=item.user.display_name,
             phone=item.user.phone,
             email=item.user.email,
+            department_id=item.user.department_id,
             password_hash=hashed,
             status=UserStatus.ACTIVE,
             must_change_password=True,
@@ -294,6 +320,7 @@ async def _persist_imported(
             {
                 "username": user.username,
                 "display_name": user.display_name,
+                "department": item.department,
                 "roles": "、".join(role_names),
                 "password": temporary,
                 "note": item.note,
@@ -307,7 +334,7 @@ async def _persist_imported(
         raise ApiError("用户名已存在", code=ErrorCode.DUPLICATE, http_status=409) from exc
     if user_roles:
         session.add_all(user_roles)
-    for user in users:
+    for user, item in zip(users, ready, strict=True):
         await outbox_repo.enqueue(
             session,
             event_type="iam.user.created",
@@ -315,6 +342,7 @@ async def _persist_imported(
                 "actor_id": str(actor.id),
                 "target_id": str(user.id),
                 "username": user.username,
+                "department": item.department or "未分配",
                 "outcome": "success",
             },
         )
@@ -335,7 +363,7 @@ async def _persist_imported(
     return created
 
 
-RESULT_CREATED_HEADERS = ("用户名", "显示名", "角色", "初始密码", "备注")
+RESULT_CREATED_HEADERS = ("用户名", "显示名", "部门", "角色", "初始密码", "备注")
 
 
 async def build_import_result(outcome: ImportOutcome) -> bytes:
@@ -349,7 +377,8 @@ def _build_import_result(outcome: ImportOutcome) -> bytes:
     append_text_row(created, list(RESULT_CREATED_HEADERS))
     for item in outcome.created:
         append_text_row(
-            created, [item["username"], item["display_name"], item["roles"], item["password"], item["note"]]
+            created,
+            [item["username"], item["display_name"], item["department"], item["roles"], item["password"], item["note"]],
         )
     if outcome.skipped:
         skipped = book.create_sheet("跳过的行")

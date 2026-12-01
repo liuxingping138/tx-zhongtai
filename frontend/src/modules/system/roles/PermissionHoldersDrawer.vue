@@ -211,7 +211,7 @@ async function onExport(): Promise<void> {
           v-model="keyword"
           clearable
           size="small"
-          placeholder="按姓名或账号筛选"
+          placeholder="按姓名、账号或部门筛选"
           aria-label="按人员筛选"
           class="holders__search"
         >
@@ -320,6 +320,16 @@ async function onExport(): Promise<void> {
             </el-tag>
             <span class="holders__username">{{ row.username }}</span>
           </div>
+        </template>
+      </el-table-column>
+
+      <el-table-column
+        label="部门"
+        min-width="120"
+        show-overflow-tooltip
+      >
+        <template #default="{ row }">
+          <span :class="{ holders__username: !row.department_name }">{{ row.department_name || '未分配' }}</span>
         </template>
       </el-table-column>
 

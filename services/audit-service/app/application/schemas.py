@@ -54,3 +54,5 @@ class AuditEventOut(BaseModel):
     summary: str | None
     duration_ms: int | None
     business_line: str | None = None
+    # 操作人现在所在的部门（查日志时从身份服务现取，不是发生当时的快照）；没分配或查不到为 None。
+    actor_department: str | None = None

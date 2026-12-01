@@ -49,6 +49,7 @@ class UserCreateRequest(StrictModel):
     password: str | None = Field(default=None, min_length=8, max_length=128)
     # 建账号时一并分配的角色；非空时要求操作人有「权限分配」可管理。
     role_ids: list[uuid.UUID] = Field(default_factory=list)
+    department_id: uuid.UUID | None = None
 
 
 class UserUpdateRequest(StrictModel):
@@ -57,6 +58,8 @@ class UserUpdateRequest(StrictModel):
     phone: str | None = Field(default=None, max_length=32)
     email: str | None = Field(default=None, max_length=254)
     status: Literal["active", "disabled"] | None = None
+    # 不传表示不改；传 null 表示移出部门（未分配）。
+    department_id: uuid.UUID | None = None
     version: int = Field(ge=1)
 
 
@@ -115,6 +118,11 @@ class AuthorizeRequest(StrictModel):
     scope_prefixes: list[str] = Field(default_factory=list, max_length=16)
     # 终端用户的来源 IP：限定公司网络的模块（智库）据此核对公司网络和访问白名单，业务服务开了 send_client_ip 才带
     client_ip: str | None = Field(default=None, max_length=64)
+
+
+class UserDepartmentsRequest(StrictModel):
+    # 操作日志一页最多 100 行，操作人去重后不会更多；字符串照收，非法的跳过（登录失败等事件没有真实用户 id）。
+    user_ids: list[str] = Field(max_length=200)
 
 
 class AuthenticateRequest(StrictModel):

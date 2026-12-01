@@ -88,6 +88,15 @@ function roleNames(user: ManagedUser): string {
       show-overflow-tooltip
     />
     <el-table-column
+      label="部门"
+      min-width="120"
+      show-overflow-tooltip
+    >
+      <template #default="{ row }">
+        <span :class="{ 'department-empty': !row.department_name }">{{ row.department_name || '未分配' }}</span>
+      </template>
+    </el-table-column>
+    <el-table-column
       label="角色"
       min-width="136"
     >
@@ -330,6 +339,7 @@ function roleNames(user: ManagedUser): string {
 </template>
 
 <style scoped>
+.department-empty { color: var(--zt-ink-500); }
 .muted {
   color: var(--zt-ink-500);
 }

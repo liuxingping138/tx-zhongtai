@@ -40,6 +40,8 @@ export function listUsers(params: {
   status?: FilterParam
   /** 角色 id，或 NO_ROLE 表示待分配角色。 */
   role_id?: FilterParam
+  /** 部门 id，或 NO_DEPARTMENT 表示未分配部门；选上级部门连下级部门的人一起出来。 */
+  department_id?: FilterParam
   sort?: string
 }): Promise<Page<ManagedUser>> {
   return request(http.get('/system/users', { params }))
@@ -61,13 +63,22 @@ export function createUser(payload: {
   email?: string
   password?: string
   role_ids?: string[]
+  department_id?: string
 }): Promise<{ user: UserItem; temporary_password?: string }> {
   return request(http.post('/system/users', payload))
 }
 
 export function updateUser(
   userId: string,
-  payload: { display_name?: string; phone?: string; email?: string; status?: 'active' | 'disabled'; version: number },
+  payload: {
+    display_name?: string
+    phone?: string
+    email?: string
+    status?: 'active' | 'disabled'
+    /** 不传不改；传 null 移出部门。 */
+    department_id?: string | null
+    version: number
+  },
 ): Promise<UserItem> {
   return request(http.patch(`/system/users/${userId}`, payload))
 }

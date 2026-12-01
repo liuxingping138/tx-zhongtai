@@ -3,6 +3,7 @@ export const MODULE_LABELS: Record<string, string> = {
   iam: '身份认证',
   system: '系统管理',
   'system.users': '用户管理',
+  'system.departments': '部门管理',
   'system.roles': '角色与权限',
   'system.permissions': '权限分配',
   'system.audit': '操作日志',

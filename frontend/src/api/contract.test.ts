@@ -27,6 +27,7 @@ import * as auth from './auth'
 import * as codebook from './codebook'
 import * as crawlerConfig from './crawlerConfig'
 import * as crawler from './crawlerMonitoring'
+import * as departments from './departments'
 import * as filterOptions from './filterOptions'
 import * as ipWhitelist from './ipWhitelist'
 import * as overview from './overview'
@@ -62,6 +63,7 @@ const modules = {
   codebook,
   crawlerConfig,
   crawler,
+  departments,
   filterOptions,
   ipWhitelist,
   overview,

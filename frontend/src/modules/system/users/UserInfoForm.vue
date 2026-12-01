@@ -2,22 +2,25 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { Edit } from '@element-plus/icons-vue'
+import type { DepartmentOption } from '@/api/departments'
 import type { ManagedUser } from '@/api/system'
+import DepartmentPicker from '../departments/DepartmentPicker.vue'
 
 const props = defineProps<{
   user: ManagedUser
   canEdit: boolean
   saving: boolean
   saveError: string
+  departments: DepartmentOption[]
 }>()
 
 const emit = defineEmits<{
-  save: [form: { display_name: string; phone: string; email: string }]
+  save: [form: { display_name: string; phone: string; email: string; department_id: string | null }]
   dirty: [value: boolean]
 }>()
 
 const editing = ref(false)
-const form = reactive({ display_name: '', phone: '', email: '' })
+const form = reactive({ display_name: '', phone: '', email: '', department_id: '' })
 
 watch(() => props.user, (u, prev) => {
   if (!u) return
@@ -27,6 +30,7 @@ watch(() => props.user, (u, prev) => {
     form.display_name = u.display_name
     form.phone = u.phone ?? ''
     form.email = u.email ?? ''
+    form.department_id = u.department_id ?? ''
   }
 }, { immediate: true })
 
@@ -35,6 +39,7 @@ const dirty = computed(() =>
     form.display_name.trim() !== props.user.display_name
     || form.phone.trim() !== (props.user.phone ?? '')
     || form.email.trim() !== (props.user.email ?? '')
+    || form.department_id !== (props.user.department_id ?? '')
   ),
 )
 watch(dirty, value => emit('dirty', value), { immediate: true })
@@ -43,6 +48,7 @@ function onCancel() {
   form.display_name = props.user.display_name
   form.phone = props.user.phone ?? ''
   form.email = props.user.email ?? ''
+  form.department_id = props.user.department_id ?? ''
   editing.value = false
 }
 
@@ -56,6 +62,7 @@ function onSubmit() {
     display_name,
     phone: form.phone.trim(),
     email: form.email.trim(),
+    department_id: form.department_id || null,
   })
 }
 
@@ -105,6 +112,10 @@ watch(() => props.saving, (cur, prev) => {
         <div class="user-kv">
           <span class="user-kv__label">用户姓名</span>
           <span class="user-kv__val">{{ user.display_name }}</span>
+        </div>
+        <div class="user-kv">
+          <span class="user-kv__label">所属部门</span>
+          <span class="user-kv__val">{{ user.department_name || '未分配' }}</span>
         </div>
         <div class="user-kv">
           <span class="user-kv__label">联系电话</span>
@@ -164,6 +175,13 @@ watch(() => props.saving, (cur, prev) => {
             />
           </el-form-item>
         </div>
+        <el-form-item label="所属部门">
+          <DepartmentPicker
+            v-model="form.department_id"
+            :departments="departments"
+            :disabled="saving"
+          />
+        </el-form-item>
       </div>
       <div class="user-form-actions">
         <span

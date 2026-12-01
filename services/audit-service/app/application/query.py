@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import replace
-from typing import Any
+from typing import Any, Protocol
 
 from platform_common.clock import assume_beijing
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -12,6 +12,20 @@ from app.application.schemas import AuditEventOut
 from app.domain.filters import EventFilters
 from app.domain.models import AuditEvent
 from app.repositories import events as event_repo
+
+
+class DepartmentLookup(Protocol):
+    async def department_names(self, user_ids: list[str]) -> dict[str, str]: ...
+
+
+async def with_departments(items: list[AuditEventOut], lookup: DepartmentLookup) -> list[AuditEventOut]:
+    """给每行补上操作人的部门，一页只调一次身份服务。"""
+
+    names = await lookup.department_names([item.actor_id for item in items if item.actor_id])
+    for item in items:
+        if item.actor_id:
+            item.actor_department = names.get(item.actor_id)
+    return items
 
 
 def to_out(row: AuditEvent) -> AuditEventOut:

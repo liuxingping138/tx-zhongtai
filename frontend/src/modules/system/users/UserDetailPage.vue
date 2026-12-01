@@ -18,6 +18,7 @@ import UserInfoForm from './UserInfoForm.vue'
 import UserRoleAssign from './UserRoleAssign.vue'
 import { canManageRow } from './userRows'
 import { saveFailureText } from './userSave'
+import { useDepartmentOptions } from '../departments/useDepartmentOptions'
 
 const route = useRoute()
 const router = useRouter()
@@ -53,6 +54,7 @@ const directCount = computed(() =>
 )
 
 let loadSeq = 0
+const { departments, loadDepartments } = useDepartmentOptions()
 
 async function confirmDiscard(): Promise<boolean> {
   if (!pendingInfoChange.value && !pendingRoleChange.value) return true
@@ -80,7 +82,10 @@ function onBeforeUnload(event: BeforeUnloadEvent) {
     event.returnValue = ''
   }
 }
-onMounted(() => window.addEventListener('beforeunload', onBeforeUnload))
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  void loadDepartments()
+})
 onBeforeUnmount(() => window.removeEventListener('beforeunload', onBeforeUnload))
 
 async function load() {
@@ -114,7 +119,7 @@ async function load() {
   }
 }
 
-async function onSaveInfo(formData: { display_name: string; phone: string; email: string }) {
+async function onSaveInfo(formData: { display_name: string; phone: string; email: string; department_id: string | null }) {
   if (!user.value || infoSaving.value) return
   infoSaving.value = true
   infoSaveError.value = ''
@@ -311,6 +316,7 @@ watch(userId, () => {
               :can-edit="canEditInfo"
               :saving="infoSaving"
               :save-error="infoSaveError"
+              :departments="departments"
               @save="onSaveInfo"
               @dirty="pendingInfoChange = $event"
             />

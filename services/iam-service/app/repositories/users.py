@@ -57,6 +57,14 @@ def _apply_user_filters(stmt: Any, filters: UserFilters) -> Any:
         if NO_ROLE in raw_roles:
             clauses.append(User.id.not_in(has_any_role))
         stmt = stmt.where(or_(*clauses)) if clauses else stmt.where(false())
+    scope = filters.department_scope
+    if scope is not None:
+        dept_clauses = []
+        if scope.ids:
+            dept_clauses.append(User.department_id.in_(sorted(scope.ids)))
+        if scope.include_none:
+            dept_clauses.append(User.department_id.is_(None))
+        stmt = stmt.where(or_(*dept_clauses)) if dept_clauses else stmt.where(false())
     names = filter_values(filters.username)
     if names:
         stmt = stmt.where(or_(*(contains_ilike(User.username, name) for name in names)))
