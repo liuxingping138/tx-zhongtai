@@ -263,7 +263,9 @@ function postLibraryUpload<T>(path: string, file: File, metadata: object): Promi
     if (typeof value === 'number' || (typeof value === 'string' && value !== '')) form.append(key, String(value))
   }
   form.append('file', file)
-  return request(http.post(path, form, { timeout: 180_000 }))
+  // 和下载一样给 10 分钟：50MB 走 3～4 Mbps 要两分钟上下，服务端三个上传名额满了还要排队。原来 3 分钟到点前端报超时，
+  // 服务端却可能照样传完建了记录，用户再传一次就多一条重复资料。
+  return request(http.post(path, form, { timeout: 600_000 }))
 }
 
 /* 资料库（/thinktank/knowledge） */

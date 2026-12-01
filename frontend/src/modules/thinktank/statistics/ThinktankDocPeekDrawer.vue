@@ -15,19 +15,26 @@ const router = useRouter()
 
 const loading = ref(false)
 const detail = ref<DocPeekPayload | null>(null)
+// 换了文档、关掉再开都加一：先点的那篇晚回来时不能盖掉现在这篇（「打开预览」会跳到上一篇去）。
+let requestSeq = 0
 
 watch(
   () => [visible.value, props.target?.id, props.target?.library] as const,
   async ([open, id, lib]) => {
-    if (!open || !id || !lib) return
+    const seq = ++requestSeq
+    if (!open || !id || !lib) {
+      loading.value = false
+      return
+    }
     loading.value = true
     detail.value = null
     try {
-      detail.value = await getThinktankDocPeek(lib, id)
+      const data = await getThinktankDocPeek(lib, id)
+      if (seq === requestSeq) detail.value = data
     } catch (err) {
-      ElMessage.error(errorMessage(err, '加载文档动态失败'))
+      if (seq === requestSeq) ElMessage.error(errorMessage(err, '加载文档动态失败'))
     } finally {
-      loading.value = false
+      if (seq === requestSeq) loading.value = false
     }
   },
 )

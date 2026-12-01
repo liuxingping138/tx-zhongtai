@@ -23,6 +23,8 @@ import * as api from '@/api/thinktank'
 function expectUploadFields(path: string, fields: Record<string, string>) {
   const call = mockHttp.post.mock.calls.filter(([url]) => url === path).at(-1) as [string, FormData, Record<string, unknown>]
   expect(call[2]).not.toHaveProperty('params')
+  // 大文件走慢出口、还可能排队等上传名额：和下载同样给 10 分钟，前端先超时会让人重传出重复资料
+  expect(call[2]).toMatchObject({ timeout: 600_000 })
   const form = call[1]
   expect(form.get('file')).toBeInstanceOf(File)
   expect(Object.fromEntries([...form.entries()].filter(([key]) => key !== 'file'))).toEqual(fields)
