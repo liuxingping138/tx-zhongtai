@@ -163,6 +163,7 @@ describe('前端接口封装与后端 OpenAPI 一致', () => {
     '/thinktank/reports/export',
     '/thinktank/proposals/export',
     '/thinktank/statistics/export',
+    '/thinktank/statistics/export-ppt',
   ]
 
   it.each(EXPORT_PATHS)('导出接口 GET /api/v1%s 在后端 OpenAPI 中存在', path => {

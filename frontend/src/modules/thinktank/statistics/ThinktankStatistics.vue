@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { Download, Lightning, Refresh } from '@element-plus/icons-vue'
+import { ArrowDown, Download, Lightning, Refresh } from '@element-plus/icons-vue'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -81,7 +81,13 @@ function buildQueryParams(): Record<string, string> {
   }
 }
 
-const { exporting, onExport } = useExcelExport({
+const { exporting: exportingPpt, onExport: onExportPpt } = useExcelExport({
+  path: '/thinktank/statistics/export-ppt',
+  filename: () => `智库统计汇报_${windowLabel.value}.pptx`,
+  filters: buildQueryParams,
+})
+
+const { exporting: exportingExcel, onExport: onExportExcel } = useExcelExport({
   path: '/thinktank/statistics/export',
   filename: () => `智库统计简报_${scopeLabel.value}_${windowLabel.value}.xlsx`,
   filters: buildQueryParams,
@@ -234,16 +240,40 @@ onMounted(() => { void load() })
             @click="load"
           />
         </el-tooltip>
-        <el-button
-          v-if="canExport"
-          size="small"
-          type="primary"
-          :icon="Download"
-          :loading="exporting"
-          @click="onExport"
-        >
-          导出报表
-        </el-button>
+        <el-button-group v-if="canExport">
+          <el-button
+            size="small"
+            type="primary"
+            :icon="Download"
+            :loading="exportingPpt"
+            @click="onExportPpt"
+          >
+            导出汇报 PPT
+          </el-button>
+          <el-dropdown
+            trigger="click"
+            @command="onExportExcel"
+          >
+            <el-button
+              size="small"
+              type="primary"
+              :loading="exportingExcel"
+              aria-label="更多导出选项"
+            >
+              <el-icon><ArrowDown /></el-icon>
+            </el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item
+                  command="excel"
+                  :disabled="exportingExcel"
+                >
+                  导出明细 Excel
+                </el-dropdown-item>
+              </el-dropdown-menu>
+            </template>
+          </el-dropdown>
+        </el-button-group>
       </div>
     </header>
 
