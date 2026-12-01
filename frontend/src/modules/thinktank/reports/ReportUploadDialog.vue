@@ -1,9 +1,7 @@
 <script setup lang="ts">
-import { UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage, type UploadFile } from 'element-plus'
-import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { computed, reactive, watch } from 'vue'
 
-import { errorMessage } from '@/api/errors'
 import { uploadReportFile } from '@/api/thinktank'
 import { useUnsavedForm } from '@/composables/useUnsavedForm'
 import {
@@ -12,10 +10,10 @@ import {
   joinPipeTags,
   preferOptions,
   PROVINCE_FALLBACK,
-  UPLOAD_ACCEPT,
-  uploadSizeError,
   YES_NO_OPTIONS,
 } from '../shared/options'
+import BatchUploadField from '../shared/BatchUploadField.vue'
+import { useBatchUpload } from '../shared/useBatchUpload'
 import { REPORT_TYPE_FALLBACK, type ReportDynamicOptions } from './fields'
 
 const props = defineProps<{
@@ -28,8 +26,16 @@ const emit = defineEmits<{
   uploaded: []
 }>()
 
-const selectedFile = ref<File | null>(null)
-const uploading = ref(false)
+const batch = useBatchUpload({
+  upload: file => uploadReportFile(file, uploadMetadata()),
+  ready: formReady,
+  onUploaded: () => emit('uploaded'),
+  onAllDone: () => {
+    markSaved()
+    emit('update:modelValue', false)
+  },
+})
+const uploading = batch.uploading
 const form = reactive({
   report_name: '',
   project_name: '',
@@ -60,7 +66,7 @@ const visible = computed({
 
 watch(() => props.modelValue, open => {
   if (!open) return
-  selectedFile.value = null
+  batch.reset()
   Object.assign(form, {
     report_name: '',
     project_name: '',
@@ -81,58 +87,43 @@ watch(() => props.modelValue, open => {
 
 const { markSaved, close: closeDialog, beforeClose } = useUnsavedForm(
   visible,
-  () => ({ file: selectedFile.value?.name ?? '', ...form, industry_tags: [...form.industry_tags] }),
+  () => ({ files: batch.unsavedKeys(), ...form, industry_tags: [...form.industry_tags] }),
   uploading,
 )
 
-function onPickFile(uploadFile: UploadFile) {
-  const raw = uploadFile.raw ?? null
-  const tooBig = raw ? uploadSizeError(raw) : ''
-  if (tooBig) {
-    ElMessage.warning(tooBig)
-    return false
+// 一批文件共用这套标签；标签在发出那一刻读，失败后改了再重传用新的
+function uploadMetadata() {
+  return {
+    // 多个文件时不能一个名字套给所有文件：留空，服务端用各自的文件名
+    report_name: batch.multiple.value ? '' : form.report_name.trim(),
+    project_name: form.project_name.trim(),
+    customer_name: form.customer_name.trim(),
+    report_type: form.report_type.trim(),
+    industry_tags: joinPipeTags(form.industry_tags),
+    region_tag: form.region_tag,
+    delivery_dept: form.delivery_dept.trim(),
+    participants: form.participants.trim(),
+    is_temp_support: form.is_temp_support,
+    delivery_date: form.delivery_date || '',
+    summary: form.summary.trim(),
+    keywords: form.keywords.trim(),
+    data_sources: form.data_sources.trim(),
+    remark: form.remark.trim(),
   }
-  selectedFile.value = raw
-  return false
 }
 
-async function onSubmit() {
-  if (!selectedFile.value) {
-    ElMessage.warning('请先选择需要上传的文件')
-    return
-  }
+function formReady(): boolean {
   if (form.summary.trim().length > 100) {
     ElMessage.warning('核心结论摘要不能超过 100 字')
-    return
+    return false
   }
-  uploading.value = true
-  try {
-    await uploadReportFile(selectedFile.value, {
-      report_name: form.report_name.trim(),
-      project_name: form.project_name.trim(),
-      customer_name: form.customer_name.trim(),
-      report_type: form.report_type.trim(),
-      industry_tags: joinPipeTags(form.industry_tags),
-      region_tag: form.region_tag,
-      delivery_dept: form.delivery_dept.trim(),
-      participants: form.participants.trim(),
-      is_temp_support: form.is_temp_support,
-      delivery_date: form.delivery_date || '',
-      summary: form.summary.trim(),
-      keywords: form.keywords.trim(),
-      data_sources: form.data_sources.trim(),
-      remark: form.remark.trim(),
-    })
-    ElMessage.success('上传成功')
-    markSaved()
-    emit('update:modelValue', false)
-    emit('uploaded')
-  } catch (error) {
-    ElMessage.error(errorMessage(error, '上传失败'))
-  } finally {
-    uploading.value = false
-  }
+  return true
 }
+
+// 多选后名称框清空并禁用，免得以为填的名字会用上
+watch(batch.multiple, multi => {
+  if (multi) form.report_name = ''
+})
 </script>
 
 <template>
@@ -147,20 +138,14 @@ async function onSubmit() {
     :before-close="beforeClose"
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <el-upload
-      drag
-      :auto-upload="false"
-      :show-file-list="false"
-      :accept="UPLOAD_ACCEPT"
-      :on-change="onPickFile"
-    >
-      <el-icon class="el-icon--upload">
-        <UploadFilled />
-      </el-icon>
-      <div class="el-upload__text">
-        {{ selectedFile ? `已选择：${selectedFile.name}` : '拖拽文件到此，或点击选择 PDF / Word / PPT / Excel（50MB 以内）' }}
-      </div>
-    </el-upload>
+    <BatchUploadField
+      :items="batch.items.value"
+      :running="uploading"
+      title-label="报告名称"
+      @pick="batch.pick"
+      @remove="batch.remove"
+      @retry="batch.retry"
+    />
 
     <el-form
       class="upload-tags-form"
@@ -173,7 +158,8 @@ async function onSubmit() {
             <el-input
               v-model="form.report_name"
               maxlength="500"
-              placeholder="留空默认使用上传文件名"
+              :disabled="batch.multiple.value"
+              :placeholder="batch.multiple.value ? '多个文件时各用自己的文件名' : '留空默认使用上传文件名'"
               clearable
             />
           </el-form-item>
@@ -359,9 +345,9 @@ async function onSubmit() {
       <el-button
         type="primary"
         :loading="uploading"
-        @click="onSubmit"
+        @click="batch.submit"
       >
-        确认上传
+        {{ batch.submitText.value }}
       </el-button>
     </template>
   </el-dialog>

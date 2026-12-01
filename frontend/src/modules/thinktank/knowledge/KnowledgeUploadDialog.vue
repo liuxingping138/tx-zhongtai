@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { UploadFilled } from '@element-plus/icons-vue'
-import { ElMessage, type UploadFile } from 'element-plus'
-import { computed, reactive, ref, watch } from 'vue'
+import { ElMessage } from 'element-plus'
+import { computed, reactive, watch } from 'vue'
 
-import { errorMessage } from '@/api/errors'
 import { uploadKnowledgeFile } from '@/api/thinktank'
 import { useUnsavedForm } from '@/composables/useUnsavedForm'
-import { preferOptions, scopedOptions, UPLOAD_ACCEPT, uploadSizeError } from '../shared/options'
+import BatchUploadField from '../shared/BatchUploadField.vue'
+import { preferOptions, scopedOptions } from '../shared/options'
+import { useBatchUpload } from '../shared/useBatchUpload'
 import {
   DEPARTMENT_OPTIONS,
   EDITABLE_FILE_TYPE_OPTIONS,
@@ -32,9 +32,18 @@ const emit = defineEmits<{
   uploaded: []
 }>()
 
-const selectedFile = ref<File | null>(null)
-const uploading = ref(false)
-const form = reactive({
+const batch = useBatchUpload({
+  upload: file => uploadKnowledgeFile(file, uploadMetadata()),
+  ready: tagsReady,
+  onUploaded: () => emit('uploaded'),
+  onAllDone: () => {
+    markSaved()
+    emit('update:modelValue', false)
+  },
+})
+const uploading = batch.uploading
+
+const emptyForm = () => ({
   file_type: '',
   operator_type: '',
   depart_affiliation: '',
@@ -47,6 +56,7 @@ const form = reactive({
   data_time: '',
   remark: '',
 })
+const form = reactive(emptyForm())
 
 const fileTypeChoices = computed(() =>
   scopedOptions(props.options?.file_type, EDITABLE_FILE_TYPE_OPTIONS, props.editableFileTypes, ['未定义']),
@@ -70,76 +80,42 @@ const visible = computed({
 
 watch(() => props.modelValue, open => {
   if (!open) return
-  selectedFile.value = null
-  Object.assign(form, {
-    file_type: '',
-    operator_type: '',
-    depart_affiliation: '',
-    industry_types: [],
-    app_scenario: '',
-    market_category: '',
-    product_types: [],
-    product_sub_type: '',
-    prov_name: '',
-    data_time: '',
-    remark: '',
-  })
+  batch.reset()
+  Object.assign(form, emptyForm())
 }, { flush: 'sync' })
 
 const { markSaved, close: closeDialog, beforeClose } = useUnsavedForm(
   visible,
-  () => ({ file: selectedFile.value?.name ?? '', ...form }),
+  () => ({ files: batch.unsavedKeys(), ...form }),
   uploading,
 )
 
-function onPickFile(uploadFile: UploadFile) {
-  const raw = uploadFile.raw ?? null
-  const tooBig = raw ? uploadSizeError(raw) : ''
-  if (tooBig) {
-    ElMessage.warning(tooBig)
-    return false
+function uploadMetadata() {
+  return {
+    file_type: form.file_type,
+    operator_type: form.operator_type,
+    depart_affiliation: form.depart_affiliation.trim(),
+    industry_type: joinPipeTags(form.industry_types),
+    app_scenario: form.app_scenario.trim(),
+    market_category: form.market_category,
+    product_type: joinPipeTags(form.product_types),
+    product_sub_type: form.product_sub_type.trim(),
+    prov_name: form.prov_name,
+    data_time: form.data_time.trim(),
+    remark: form.remark.trim(),
   }
-  selectedFile.value = raw
-  return false
 }
 
-async function onSubmit() {
-  if (!selectedFile.value) {
-    ElMessage.warning('请先选择需要上传的文件')
-    return
-  }
+function tagsReady(): boolean {
   if (!form.file_type && !canLeaveUndefined.value) {
     ElMessage.warning('当前账号无「未定义」文件类型管理权限，请选择具体文件类型')
-    return
+    return false
   }
   if (!form.industry_types.length && !canLeaveNoIndustry.value) {
     ElMessage.warning('当前账号无「无」行业类型管理权限，请选择具体行业类型')
-    return
+    return false
   }
-  uploading.value = true
-  try {
-    await uploadKnowledgeFile(selectedFile.value, {
-      file_type: form.file_type,
-      operator_type: form.operator_type,
-      depart_affiliation: form.depart_affiliation.trim(),
-      industry_type: joinPipeTags(form.industry_types),
-      app_scenario: form.app_scenario.trim(),
-      market_category: form.market_category,
-      product_type: joinPipeTags(form.product_types),
-      product_sub_type: form.product_sub_type.trim(),
-      prov_name: form.prov_name,
-      data_time: form.data_time.trim(),
-      remark: form.remark.trim(),
-    })
-    ElMessage.success('上传成功')
-    markSaved()
-    emit('update:modelValue', false)
-    emit('uploaded')
-  } catch (error) {
-    ElMessage.error(errorMessage(error, '上传失败'))
-  } finally {
-    uploading.value = false
-  }
+  return true
 }
 </script>
 
@@ -155,20 +131,14 @@ async function onSubmit() {
     :before-close="beforeClose"
     @update:model-value="$emit('update:modelValue', $event)"
   >
-    <el-upload
-      drag
-      :auto-upload="false"
-      :show-file-list="false"
-      :accept="UPLOAD_ACCEPT"
-      :on-change="onPickFile"
-    >
-      <el-icon class="el-icon--upload">
-        <UploadFilled />
-      </el-icon>
-      <div class="el-upload__text">
-        {{ selectedFile ? `已选择：${selectedFile.name}` : '拖拽文件到此，或点击选择 PDF / Word / PPT / Excel（50MB 以内）' }}
-      </div>
-    </el-upload>
+    <BatchUploadField
+      :items="batch.items.value"
+      :running="uploading"
+      title-label="资料名称"
+      @pick="batch.pick"
+      @remove="batch.remove"
+      @retry="batch.retry"
+    />
 
     <el-form
       class="upload-tags-form"
@@ -354,9 +324,9 @@ async function onSubmit() {
       <el-button
         type="primary"
         :loading="uploading"
-        @click="onSubmit"
+        @click="batch.submit"
       >
-        确认上传
+        {{ batch.submitText.value }}
       </el-button>
     </template>
   </el-dialog>
