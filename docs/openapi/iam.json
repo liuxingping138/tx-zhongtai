@@ -2197,6 +2197,7 @@
               "NONE",
               "READ",
               "EXPORT",
+              "MANAGE",
               "FULL"
             ],
             "title": "Level"

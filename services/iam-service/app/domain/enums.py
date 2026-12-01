@@ -23,11 +23,15 @@ class NodeType(StrEnum):
 
 
 class GrantLevel(StrEnum):
-    """授权档位，逐档包含：查看 < 查看+导出 < 管理（含新增、编辑、导入等写操作）。"""
+    """授权档位。按能力位算（见 domain/authorization.LEVEL_BITS）：查看 1、导出 2、管理 4，导出和管理互不包含。
+
+    MANAGE 是后加的「查看 + 管理、不能导出」；库里原有的 FULL 仍是查看 + 导出 + 管理，存量授权不变。
+    """
 
     READ = "READ"
-    # 导出单列一档：能看不等于能把整表数据带走。
+    # 导出单列：能看不等于能把整表数据带走。
     EXPORT = "EXPORT"
+    MANAGE = "MANAGE"
     FULL = "FULL"
 
 

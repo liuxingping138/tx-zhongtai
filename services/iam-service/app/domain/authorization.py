@@ -8,16 +8,19 @@ from enum import StrEnum
 
 from app.domain.enums import GrantLevel, UserStatus
 
-LEVEL_RANK = {
+# 能力位：查看 1、导出 2、管理 4。任何档位都含查看；导出和管理互不包含，合并时按位或。
+CAP_READ, CAP_EXPORT, CAP_MANAGE = 1, 2, 4
+LEVEL_BITS: dict[str | None, int] = {
     None: 0,
     "NONE": 0,
-    GrantLevel.READ: 1,
-    "READ": 1,
-    GrantLevel.EXPORT: 2,
-    "EXPORT": 2,
-    GrantLevel.FULL: 3,
-    "FULL": 3,
+    GrantLevel.READ: CAP_READ,
+    GrantLevel.EXPORT: CAP_READ | CAP_EXPORT,
+    GrantLevel.MANAGE: CAP_READ | CAP_MANAGE,
+    GrantLevel.FULL: CAP_READ | CAP_EXPORT | CAP_MANAGE,
 }
+# 角色、单独授权可写入的档位（NONE 表示不授权，不落库）。
+GRANTABLE_LEVELS = frozenset({GrantLevel.READ, GrantLevel.EXPORT, GrantLevel.MANAGE, GrantLevel.FULL})
+_LEVEL_BY_BITS: dict[int, str] = {bits: str(level) for level, bits in LEVEL_BITS.items() if level}
 SYSTEM_PERMISSIONS_CODE = "system.permissions"
 
 
@@ -29,29 +32,42 @@ class AuthzDecision(StrEnum):
     DENY_ACCOUNT = "deny_account"
 
 
-def max_level(levels: Iterable[str | None]) -> str | None:
-    """多个启用角色取最高档；NONE/缺席不抵消其他角色。"""
+def level_bits(level: str | None) -> int:
+    return LEVEL_BITS.get(level, 0)
 
-    best_rank = 0
-    result: str | None = None
+
+def level_from_bits(bits: int) -> str | None:
+    """能力位换回档位名；单有导出或管理位的也补上查看（任何档位都含查看）。"""
+
+    if not bits:
+        return None
+    return _LEVEL_BY_BITS[(bits | CAP_READ) & (CAP_READ | CAP_EXPORT | CAP_MANAGE)]
+
+
+def max_level(levels: Iterable[str | None]) -> str | None:
+    """多个启用角色 / 单独授权合并成最终档位：能力取并集（EXPORT + MANAGE = FULL）。NONE/缺席不抵消其他来源。"""
+
+    bits = 0
     for level in levels:
-        rank = LEVEL_RANK.get(level, 0)
-        if rank > best_rank:
-            best_rank = rank
-            result = str(level)
-    return result
+        bits |= level_bits(level)
+    return level_from_bits(bits)
 
 
 def level_satisfies(effective: str | None, required: str) -> bool:
-    return LEVEL_RANK.get(effective, 0) >= LEVEL_RANK.get(required, 99)
+    """有效档位是否具备所需档位的全部能力。未知的所需档位一律不满足。"""
+
+    need = LEVEL_BITS.get(required)
+    if not need:
+        return False
+    return level_bits(effective) & need == need
 
 
 def levels_dominated(actor_levels: dict[str, str], target_levels: dict[str, str]) -> bool:
-    """判断操作人权限是否覆盖目标账号的全部资源档位。"""
+    """判断操作人权限是否覆盖目标账号的全部资源档位（每个模块上目标有的能力操作人都有）。"""
 
     for res_code, target_lvl in target_levels.items():
-        actor_lvl = actor_levels.get(res_code)
-        if actor_lvl is None or max_level([actor_lvl, target_lvl]) != actor_lvl:
+        target_bits = level_bits(target_lvl)
+        if target_bits and level_bits(actor_levels.get(res_code)) & target_bits != target_bits:
             return False
     return True
 

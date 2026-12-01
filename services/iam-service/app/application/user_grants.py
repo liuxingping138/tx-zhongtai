@@ -1,6 +1,6 @@
 """角色之外单独给某个人授权。
 
-和角色授权同一套规则：只授已发布的叶子模块，档位只有查看 / 导出 / 管理。「权限分配」永远不单独给人：
+和角色授权同一套规则：只授已发布的叶子模块，档位是查看 / 查看+导出 / 查看+管理 / 全部。「权限分配」永远不单独给人：
 它能给别人（包括自己）加权限，只跟着超级管理员角色走。调用方先校验「权限分配」可管理。
 """
 
@@ -13,15 +13,13 @@ from platform_common.errors import ApiError, NotFoundError, PermissionDeniedErro
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.user_admin import assert_can_manage_target
-from app.domain.authorization import SYSTEM_PERMISSIONS_CODE
-from app.domain.enums import GrantLevel, NodeType, UserStatus
+from app.domain.authorization import GRANTABLE_LEVELS, SYSTEM_PERMISSIONS_CODE
+from app.domain.enums import NodeType, UserStatus
 from app.domain.models import User
 from app.repositories import outbox as outbox_repo
 from app.repositories import resources as resource_repo
 from app.repositories import user_grants as grant_repo
 from app.repositories import users as user_repo
-
-LEVELS = {GrantLevel.READ, GrantLevel.EXPORT, GrantLevel.FULL}
 
 
 async def _live_user(session: AsyncSession, user_id: uuid.UUID, *, lock: bool = False) -> User:
@@ -59,7 +57,7 @@ async def replace_grants(
     for resource_code, level in grants:
         if level == "NONE":
             continue
-        if level not in LEVELS:
+        if level not in GRANTABLE_LEVELS:
             raise ApiError("授权等级无效")
         resource = await resource_repo.get_resource_by_code(session, resource_code)
         if resource is None or not resource.published or resource.node_type != NodeType.RESOURCE:

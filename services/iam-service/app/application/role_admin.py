@@ -13,7 +13,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.audit_outbox import enqueue_independent
-from app.domain.authorization import SYSTEM_PERMISSIONS_CODE, levels_dominated
+from app.domain.authorization import GRANTABLE_LEVELS, SYSTEM_PERMISSIONS_CODE, level_satisfies, levels_dominated
 from app.domain.catalog import SUPERADMIN_ROLE_CODE
 from app.domain.enums import GrantLevel, NodeType, RoleStatus
 from app.domain.models import Role, User
@@ -68,6 +68,7 @@ async def _with_stats(session: AsyncSession, roles: list[Role]) -> list[dict[str
         payload["grant_counts"] = {
             "read": counts.get("READ", 0),
             "export": counts.get("EXPORT", 0),
+            "manage": counts.get("MANAGE", 0),
             "full": counts.get("FULL", 0),
         }
         out.append(payload)
@@ -162,7 +163,9 @@ async def _assert_can_modify_role(session: AsyncSession, actor: User, role: Role
     if not role_levels:
         return
     actor_levels = await resource_repo.list_effective_levels(session, actor.id)
-    if actor_levels.get(SYSTEM_PERMISSIONS_CODE) == "FULL" or levels_dominated(actor_levels, role_levels):
+    if level_satisfies(actor_levels.get(SYSTEM_PERMISSIONS_CODE), GrantLevel.MANAGE) or levels_dominated(
+        actor_levels, role_levels
+    ):
         return
     await enqueue_independent(
         event_type="iam.role.protect_denied",
@@ -242,7 +245,7 @@ async def _normalize_grants(
     for resource_code, level in grants:
         if level == "NONE":
             continue
-        if level not in {GrantLevel.READ, GrantLevel.EXPORT, GrantLevel.FULL}:
+        if level not in GRANTABLE_LEVELS:
             raise ApiError("授权等级无效")
         resource = await resource_repo.get_resource_by_code(session, resource_code)
         if resource is None:

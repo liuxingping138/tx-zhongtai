@@ -67,10 +67,10 @@ def _library_actions(resource_code: str) -> tuple[ActionSpec, ...]:
         ActionSpec(resource_code, "favorite", GrantLevel.READ),
         ActionSpec(resource_code, "export", GrantLevel.EXPORT),
         ActionSpec(resource_code, "export_undefined", GrantLevel.EXPORT),
-        ActionSpec(resource_code, "create", GrantLevel.FULL),
-        ActionSpec(resource_code, "update", GrantLevel.FULL),
-        ActionSpec(resource_code, "upload_tags", GrantLevel.FULL),
-        ActionSpec(resource_code, "delete", GrantLevel.FULL),
+        ActionSpec(resource_code, "create", GrantLevel.MANAGE),
+        ActionSpec(resource_code, "update", GrantLevel.MANAGE),
+        ActionSpec(resource_code, "upload_tags", GrantLevel.MANAGE),
+        ActionSpec(resource_code, "delete", GrantLevel.MANAGE),
     )
 
 
@@ -78,7 +78,7 @@ def _scope_actions(resource_code: str) -> tuple[ActionSpec, ...]:
     return (
         ActionSpec(resource_code, "list", GrantLevel.READ),
         ActionSpec(resource_code, "export", GrantLevel.EXPORT),
-        ActionSpec(resource_code, "update", GrantLevel.FULL),
+        ActionSpec(resource_code, "update", GrantLevel.MANAGE),
     )
 
 

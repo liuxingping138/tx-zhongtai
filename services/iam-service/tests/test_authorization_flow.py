@@ -48,9 +48,9 @@ def repo(monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
     state = SimpleNamespace(
         resources=[_resource("policy.sources", rid=SOURCES_ID)],
         actions=[
-            SimpleNamespace(resource_id=SOURCES_ID, action_code="update", required_level="FULL"),
+            SimpleNamespace(resource_id=SOURCES_ID, action_code="update", required_level="MANAGE"),
             SimpleNamespace(resource_id=SOURCES_ID, action_code="list", required_level="READ"),
-            SimpleNamespace(resource_id=SOURCES_ID, action_code="purge", required_level="FULL"),
+            SimpleNamespace(resource_id=SOURCES_ID, action_code="purge", required_level="MANAGE"),
         ],
         level="FULL",
         superadmin=False,
@@ -154,7 +154,7 @@ class TestCatalogCache:
         await _resolve(_user())
         repo.actions = [
             *repo.actions,
-            SimpleNamespace(resource_id=SOURCES_ID, action_code="sync", required_level="FULL"),
+            SimpleNamespace(resource_id=SOURCES_ID, action_code="sync", required_level="MANAGE"),
         ]
         repo.clock.now += authz_catalog.MISS_RELOAD_SECONDS
         assert (await _resolve(_user(), "policy.sources", "sync"))[0] == AuthzDecision.ALLOW

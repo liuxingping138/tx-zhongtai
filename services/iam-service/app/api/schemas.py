@@ -90,7 +90,7 @@ class RoleUpdateRequest(StrictModel):
 
 class GrantItem(StrictModel):
     resource_code: str = Field(min_length=1, max_length=128)
-    level: Literal["NONE", "READ", "EXPORT", "FULL"]
+    level: Literal["NONE", "READ", "EXPORT", "MANAGE", "FULL"]
 
 
 class RoleGrantsReplaceRequest(StrictModel):

@@ -305,7 +305,7 @@ class TestQueries:
         )
         payload = await role_admin.get_role(object(), env.role.id)  # type: ignore[arg-type]
         assert payload["member_count"] == 3
-        assert payload["grant_counts"] == {"read": 2, "export": 0, "full": 1}
+        assert payload["grant_counts"] == {"read": 2, "export": 0, "manage": 0, "full": 1}
 
     async def test_members_and_grants_of_missing_role(self, env: SimpleNamespace) -> None:
         env.role = None
@@ -328,7 +328,7 @@ class TestQueries:
         )
         child = _resource("policy.sources", service_code="policy-service", sort_order=2, parent_id=parent.id)
         actions = [
-            SimpleNamespace(resource_id=child.id, action_code="update", required_level="FULL"),
+            SimpleNamespace(resource_id=child.id, action_code="update", required_level="MANAGE"),
             SimpleNamespace(resource_id=child.id, action_code="list", required_level="READ"),
         ]
         monkeypatch.setattr(role_admin.resource_repo, "list_all_resources", AsyncMock(return_value=[parent, child]))

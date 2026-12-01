@@ -8,7 +8,8 @@ from platform_common.errors import PermissionDeniedError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.audit_outbox import enqueue_independent
-from app.domain.authorization import SYSTEM_PERMISSIONS_CODE, levels_dominated
+from app.domain.authorization import SYSTEM_PERMISSIONS_CODE, level_satisfies, levels_dominated
+from app.domain.enums import GrantLevel
 from app.domain.models import User
 from app.repositories import resources as resource_repo
 from app.repositories import users as user_repo
@@ -30,7 +31,7 @@ async def assert_can_manage_target(session: AsyncSession, actor: User, target: U
         raise PermissionDeniedError("不能管理受保护的超级管理员账号")
     if not actor_is_super and actor.id != target.id:
         actor_levels = await resource_repo.list_effective_levels(session, actor.id)
-        if actor_levels.get(SYSTEM_PERMISSIONS_CODE) != "FULL":
+        if not level_satisfies(actor_levels.get(SYSTEM_PERMISSIONS_CODE), GrantLevel.MANAGE):
             target_levels = await resource_repo.list_effective_levels(session, target.id)
             if not levels_dominated(actor_levels, target_levels):
                 await enqueue_independent(
@@ -52,7 +53,7 @@ async def manageable_ids(session: AsyncSession, actor: User, user_ids: list[uuid
         return set(user_ids)
     candidates = set(user_ids) - await user_repo.builtin_superadmin_ids(session, user_ids)
     actor_levels = await resource_repo.list_effective_levels(session, actor.id)
-    if actor_levels.get(SYSTEM_PERMISSIONS_CODE) == "FULL":
+    if level_satisfies(actor_levels.get(SYSTEM_PERMISSIONS_CODE), GrantLevel.MANAGE):
         return candidates
     # 一页几十个人一次查完，不逐人查一遍授权。
     others = [uid for uid in candidates if uid != actor.id]

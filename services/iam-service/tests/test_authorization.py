@@ -5,8 +5,14 @@ import uuid
 import pytest
 
 from app.domain.authorization import (
+    CAP_EXPORT,
+    CAP_MANAGE,
+    GRANTABLE_LEVELS,
     AuthzDecision,
     evaluate_authorization,
+    level_from_bits,
+    level_satisfies,
+    levels_dominated,
     max_level,
     remaining_loginable_superadmins,
 )
@@ -105,7 +111,7 @@ def test_last_superadmin_cannot_be_removed() -> None:
         ("READ", "EXPORT", False),  # 只读不能导出：能看不等于能把整表带走
         ("EXPORT", "READ", True),
         ("EXPORT", "EXPORT", True),
-        ("EXPORT", "FULL", False),  # 能导出不等于能改
+        ("EXPORT", "MANAGE", False),  # 能导出不等于能改
         ("FULL", "EXPORT", True),
     ],
 )
@@ -127,3 +133,49 @@ def test_every_export_action_requires_export_tier() -> None:
     exports = [spec for spec in ACTION_SPECS if spec.action_code == "export"]
     assert exports
     assert all(spec.required_level == "EXPORT" for spec in exports)
+
+
+@pytest.mark.parametrize(
+    ("effective", "required", "allowed"),
+    [
+        ("MANAGE", "READ", True),
+        ("MANAGE", "MANAGE", True),
+        ("MANAGE", "EXPORT", False),  # 能管理不等于能把整表带走
+        ("EXPORT", "MANAGE", False),  # 能导出不等于能改
+        ("FULL", "MANAGE", True),  # 存量 FULL 授权仍能做全部写操作，没有人掉权
+        ("FULL", "EXPORT", True),
+        ("READ", "MANAGE", False),
+        (None, "READ", False),
+        ("FULL", "BOGUS", False),  # 未知的所需档位一律不放行
+    ],
+)
+def test_export_and_manage_are_independent_capabilities(effective: str | None, required: str, allowed: bool) -> None:
+    assert level_satisfies(effective, required) is allowed
+
+
+def test_merging_export_and_manage_from_two_roles_gives_full() -> None:
+    assert max_level(["EXPORT", "MANAGE"]) == "FULL"
+    assert max_level(["READ", "MANAGE"]) == "MANAGE"
+    assert max_level(["MANAGE", None, "NONE"]) == "MANAGE"
+    assert max_level(["FULL", "MANAGE"]) == "FULL"
+
+
+def test_level_from_bits_always_includes_read() -> None:
+    assert level_from_bits(0) is None
+    assert level_from_bits(CAP_EXPORT) == "EXPORT"
+    assert level_from_bits(CAP_MANAGE) == "MANAGE"
+    assert level_from_bits(CAP_EXPORT | CAP_MANAGE) == "FULL"
+
+
+def test_dominance_compares_each_capability_not_a_rank() -> None:
+    """只能导出的人管不了能管理的人，反过来也一样；FULL 两样都盖住。"""
+
+    assert not levels_dominated({"policy.sources": "EXPORT"}, {"policy.sources": "MANAGE"})
+    assert not levels_dominated({"policy.sources": "MANAGE"}, {"policy.sources": "EXPORT"})
+    assert levels_dominated({"policy.sources": "FULL"}, {"policy.sources": "MANAGE"})
+    assert levels_dominated({"policy.sources": "MANAGE"}, {"policy.sources": "READ"})
+    assert not levels_dominated({}, {"policy.sources": "READ"})
+
+
+def test_grantable_levels_include_manage() -> None:
+    assert {"READ", "EXPORT", "MANAGE", "FULL"} == GRANTABLE_LEVELS

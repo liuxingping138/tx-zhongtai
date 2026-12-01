@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from app.domain.catalog import ACTION_SPECS, MENU_SPECS, RESOURCE_SPECS, RETIRED_ACTIONS, RETIRED_RESOURCE_CODES
-from app.domain.enums import GrantLevel
+from app.domain.enums import GrantLevel, NodeType
 
 
 def test_unpublished_business_resources_have_no_actions() -> None:
@@ -68,18 +68,18 @@ def test_template_category_needs_full_to_edit_and_has_no_menu() -> None:
     levels = {(spec.resource_code, spec.action_code): spec.required_level for spec in ACTION_SPECS}
     menu_resources = {spec.resource_code for spec in MENU_SPECS}
     for code in ("ai.category.policy", "ai.category.customer", "ai.category.tender"):
-        assert (levels[(code, "list")], levels[(code, "update")]) == ("READ", "FULL")
+        assert (levels[(code, "list")], levels[(code, "update")]) == ("READ", "MANAGE")
         assert code not in menu_resources
 
 
 def test_ai_actions_that_spend_money_need_the_right_tier() -> None:
     levels = {(spec.resource_code, spec.action_code): spec.required_level for spec in ACTION_SPECS}
-    assert levels[("ai.prompts", "ask")] == "FULL"
-    assert levels[("ai.batch_runs", "run")] == "FULL"
+    assert levels[("ai.prompts", "ask")] == "MANAGE"
+    assert levels[("ai.batch_runs", "run")] == "MANAGE"
     # 模型配置决定单价和调用参数，改它等于改所有人的花费口径。
-    assert levels[("ai.models", "update")] == "FULL"
+    assert levels[("ai.models", "update")] == "MANAGE"
     # 上线让模板进定时任务按真实数据花钱，必须是完整档，且不挂菜单（按钮在提问配置页）。
-    assert levels[("ai.releases", "publish")] == "FULL"
+    assert levels[("ai.releases", "publish")] == "MANAGE"
     assert "ai.releases" not in {spec.resource_code for spec in MENU_SPECS}
 
 
@@ -89,7 +89,7 @@ def test_crawler_config_report_is_read_for_leaders_and_full_to_sync() -> None:
     levels = {
         spec.action_code: spec.required_level for spec in ACTION_SPECS if spec.resource_code == "policy.crawler_config"
     }
-    assert levels == {"list": GrantLevel.READ, "export": GrantLevel.EXPORT, "sync": GrantLevel.FULL}
+    assert levels == {"list": GrantLevel.READ, "export": GrantLevel.EXPORT, "sync": GrantLevel.MANAGE}
     menu = {spec.code: spec for spec in MENU_SPECS}["menu.policy.crawler_config"]
     assert (menu.route_name, menu.parent_code, menu.enabled) == ("policy-crawler-config", "menu.policy", True)
 
@@ -98,7 +98,7 @@ def test_scenario_review_has_its_own_resource_and_the_old_sync_action_is_retired
     by_code = {spec.code: spec for spec in RESOURCE_SPECS}
     assert by_code["policy.scenario_candidates"].published is True
     levels = {(spec.resource_code, spec.action_code): spec.required_level for spec in ACTION_SPECS}
-    assert levels[("policy.scenario_candidates", "decide")] == GrantLevel.FULL
+    assert levels[("policy.scenario_candidates", "decide")] == GrantLevel.MANAGE
     assert levels[("policy.scenario_candidates", "list")] == GrantLevel.READ
     for retired in RETIRED_ACTIONS:
         assert retired not in levels  # 留在清单里会被建回来，又被退役步骤删掉
@@ -126,11 +126,42 @@ def test_codebook_has_dictionary_and_thinktank_directories() -> None:
     for idx, menu in enumerate(thinktank_menus, start=54):
         assert menu.resource_code is not None
         res = res_by_code[menu.resource_code]
-        assert (res.parent_code, res.sort_order, res.published) == ("codebook", idx, True)
+        assert (res.parent_code, res.sort_order, res.published) == ("codebook.thinktank", idx, True)
         assert levels[(res.code, "list")] == GrantLevel.READ
         assert levels[(res.code, "export")] == GrantLevel.EXPORT
         for write_action in ("create", "update", "delete", "import"):
-            assert levels[(res.code, write_action)] == GrantLevel.FULL
+            assert levels[(res.code, write_action)] == GrantLevel.MANAGE
+
+
+def test_codebook_resources_split_into_dictionary_and_thinktank_directories() -> None:
+    """权限页按资源树分组：码表叶子挂在两个子目录下，编码不变（已有授权按编码对上，不丢）。"""
+
+    by_code = {spec.code: spec for spec in RESOURCE_SPECS}
+    for code, name in (("codebook.dictionary", "数据字典"), ("codebook.thinktank", "智库码表")):
+        assert (by_code[code].name, by_code[code].node_type, by_code[code].parent_code) == (
+            name,
+            NodeType.DIRECTORY,
+            "codebook",
+        )
+
+    def children(parent: str) -> list[str]:
+        return [spec.code for spec in RESOURCE_SPECS if spec.parent_code == parent]
+
+    assert children("codebook") == ["codebook.dictionary", "codebook.thinktank"]
+    assert children("codebook.dictionary") == ["codebook.policy_types", "codebook.scenarios", "codebook.area_codes"]
+    assert len(children("codebook.thinktank")) == 6
+    assert by_code["codebook.area_codes"].name == "省市区码表"
+    # seed 按清单顺序建行、取父节点：目录必须排在子节点前面
+    order = [spec.code for spec in RESOURCE_SPECS]
+    for spec in RESOURCE_SPECS:
+        if spec.parent_code:
+            assert order.index(spec.parent_code) < order.index(spec.code)
+
+
+def test_no_action_requires_the_combined_full_level() -> None:
+    """写操作只要求管理能力：要 FULL 就等于同时要导出，「查看 + 管理」的人会被挡在写操作外。"""
+
+    assert {spec.required_level for spec in ACTION_SPECS} == {GrantLevel.READ, GrantLevel.EXPORT, GrantLevel.MANAGE}
 
 
 def test_thinktank_catalog_has_knowledge_reports_proposals_favorites_and_scopes() -> None:
@@ -161,7 +192,7 @@ def test_thinktank_catalog_has_knowledge_reports_proposals_favorites_and_scopes(
         assert by_code[dl_code].parent_code == lib_code
         assert levels[(dl_code, "download")] == GrantLevel.READ
         for act in ("create", "update", "upload_tags", "delete"):
-            assert levels[(lib_code, act)] == GrantLevel.FULL
+            assert levels[(lib_code, act)] == GrantLevel.MANAGE
     assert levels[("thinktank.statistics", "list")] == GrantLevel.READ
     assert levels[("thinktank.statistics", "export")] == GrantLevel.EXPORT
     assert levels[("thinktank.favorites", "list")] == GrantLevel.READ

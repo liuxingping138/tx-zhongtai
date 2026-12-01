@@ -51,9 +51,9 @@ def test_whitelist_lives_in_system_management_and_old_thinktank_entry_is_retired
     levels = {s.action_code: s.required_level for s in ACTION_SPECS if s.resource_code == "system.ip_whitelist"}
     assert levels == {
         "list": GrantLevel.READ,
-        "create": GrantLevel.FULL,
-        "update": GrantLevel.FULL,
-        "delete": GrantLevel.FULL,
+        "create": GrantLevel.MANAGE,
+        "update": GrantLevel.MANAGE,
+        "delete": GrantLevel.MANAGE,
     }
     menu = next(m for m in MENU_SPECS if m.code == "menu.system.ip_whitelist")
     assert (menu.route_name, menu.parent_code, menu.resource_code) == (
