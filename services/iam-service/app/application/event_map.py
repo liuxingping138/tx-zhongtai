@@ -35,6 +35,7 @@ _EVENT_META: dict[str, tuple[str, str, str, str]] = {
     "iam.role.updated": ("system.roles", "update", "role", "更新角色"),
     "iam.role.grants_replaced": ("system.permissions", "grant", "role", "替换角色授权"),
     "iam.role.grant_denied": ("system.permissions", "grant", "role", "拒绝角色授权"),
+    "iam.permissions.holders_exported": ("system.permissions", "read", "resource", "导出权限人员清单"),
     "iam.catalog.synced": ("system", "catalog_sync", "catalog", "同步资源清单"),
     "iam.admin.created": ("system.users", "admin_create", "user", "创建初始管理员"),
     "iam.authz.denied": ("system", "authorize", "resource", "鉴权拒绝"),

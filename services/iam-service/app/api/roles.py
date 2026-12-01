@@ -5,7 +5,8 @@ from __future__ import annotations
 import uuid
 
 from fastapi import APIRouter, Depends, Query
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
+from platform_common.http_utils import content_disposition
 from platform_common.responses import paginate
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -17,13 +18,14 @@ from app.api.schemas import (
     RoleUpdateRequest,
 )
 from app.api.security import CurrentPrincipal, classified, require_permission
-from app.application import role_admin, user_admin
+from app.application import permission_holders, role_admin, user_admin
 from app.application.authorization import assert_allowed, is_allowed
 from app.core.database import get_db_session
 from app.core.http_utils import success_json
 from app.domain.enums import SecurityClass
 
 router = APIRouter()
+XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 
 
 @router.get("/roles")
@@ -118,6 +120,60 @@ async def list_resources(
     session: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> JSONResponse:
     return success_json({"tree": await role_admin.resource_tree(session)})
+
+
+@router.get("/permissions/holders")
+@classified(SecurityClass.RESOURCE_AUTHORIZED)
+async def list_permission_holders(
+    resource_code: str = Query(..., min_length=1, max_length=128),
+    level: str = Query(default="READ"),
+    include_disabled: bool = Query(default=False),
+    keyword: str | None = Query(default=None, max_length=64),
+    _principal: CurrentPrincipal = Depends(require_permission("system.permissions", "read")),
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+) -> JSONResponse:
+    """按资源与能力反查具备该权限的人员清单（含多角色叠加与单独授权来源）。"""
+
+    return success_json(
+        await permission_holders.list_permission_holders(
+            session,
+            resource_code=resource_code,
+            required_level=level,
+            include_disabled=include_disabled,
+            keyword=keyword,
+        )
+    )
+
+
+@router.get("/permissions/holders/export")
+@classified(SecurityClass.RESOURCE_AUTHORIZED)
+async def export_permission_holders(
+    resource_code: str = Query(..., min_length=1, max_length=128),
+    level: str = Query(default="READ"),
+    include_disabled: bool = Query(default=False),
+    keyword: str | None = Query(default=None, max_length=64),
+    principal: CurrentPrincipal = Depends(require_permission("system.permissions", "read")),
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+) -> Response:
+    """导出按资源与能力反查出的人员清单 Excel。"""
+
+    payload, filename = await permission_holders.export_permission_holders(
+        session,
+        resource_code=resource_code,
+        required_level=level,
+        include_disabled=include_disabled,
+        keyword=keyword,
+        actor=principal.user,
+    )
+    return Response(
+        content=payload,
+        media_type=XLSX,
+        headers={
+            "Cache-Control": "no-store",
+            "Content-Disposition": content_disposition("attachment", filename),
+            "Access-Control-Expose-Headers": "Content-Disposition",
+        },
+    )
 
 
 @router.post("/roles/{role_id}/copy")

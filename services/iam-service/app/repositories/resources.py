@@ -7,8 +7,8 @@ from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.authorization import max_level
-from app.domain.enums import NodeType, RoleStatus
-from app.domain.models import MenuItem, Resource, ResourceAction, Role, RoleGrant, UserGrant, UserRole
+from app.domain.enums import NodeType, RoleStatus, UserStatus
+from app.domain.models import MenuItem, Resource, ResourceAction, Role, RoleGrant, User, UserGrant, UserRole
 
 
 async def get_resource_by_code(session: AsyncSession, code: str) -> Resource | None:
@@ -155,3 +155,39 @@ async def list_effective_levels_by_prefixes(
     for code, level in result.all():
         grouped.setdefault(code, []).append(level)
     return {code: chosen for code, levels in grouped.items() if (chosen := max_level(levels))}
+
+
+async def list_resource_grant_sources(
+    session: AsyncSession, resource_ids: Sequence[uuid.UUID]
+) -> list[tuple[uuid.UUID, User, str, Role | None]]:
+    """按资源 ID 反查所有未删除账号的有效授权来源（启用角色 + 单独直配）。"""
+
+    if not resource_ids:
+        return []
+    role_rows = (
+        await session.execute(
+            select(RoleGrant.resource_id, User, RoleGrant.level, Role)
+            .join(Role, Role.id == RoleGrant.role_id)
+            .join(UserRole, UserRole.role_id == Role.id)
+            .join(User, User.id == UserRole.user_id)
+            .where(
+                RoleGrant.resource_id.in_(resource_ids),
+                Role.status == RoleStatus.ACTIVE,
+                User.status != UserStatus.DELETED,
+            )
+            .order_by(User.username, Role.is_builtin.desc(), Role.name)
+        )
+    ).all()
+    direct_rows = (
+        await session.execute(
+            select(UserGrant.resource_id, User, UserGrant.level)
+            .join(User, User.id == UserGrant.user_id)
+            .where(UserGrant.resource_id.in_(resource_ids), User.status != UserStatus.DELETED)
+            .order_by(User.username)
+        )
+    ).all()
+    out: list[tuple[uuid.UUID, User, str, Role | None]] = [
+        (res_id, user, str(level), role) for res_id, user, level, role in role_rows
+    ]
+    out.extend((res_id, user, str(level), None) for res_id, user, level in direct_rows)
+    return out
