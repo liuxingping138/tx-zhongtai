@@ -156,6 +156,48 @@ async def test_download_requires_parent_library_and_favorites_derives_from_libra
     assert fav_res["items"][0]["sources"][0]["role_name"] == "智库子库自动包含"
 
 
+async def test_scope_holders_are_capped_by_library_level(monkeypatch: pytest.MonkeyPatch) -> None:
+    """数据范围的实际能力 = 范围档位 ∩ 子库档位：子库被收回的不算持有人，子库只给 MANAGE 的范围 FULL 只剩管理。"""
+
+    tt = _res("thinktank", "智库", node_type=NodeType.DIRECTORY)
+    know = _res("thinktank.knowledge", "资料库", parent_id=tt.id)
+    dim = _res("thinktank.knowledge.file_type", "文件类型范围", node_type=NodeType.DIRECTORY, parent_id=know.id)
+    scope = _res("thinktank.file_type.product", "文件类型：产品", parent_id=dim.id)
+    manager = _user("m1", "子库管理")
+    orphan = _user("m2", "子库已收回")
+    role = _role("资料库管理")
+
+    monkeypatch.setattr(
+        permission_holders.resource_repo, "list_all_resources", AsyncMock(return_value=[tt, know, dim, scope])
+    )
+    monkeypatch.setattr(
+        permission_holders.resource_repo,
+        "list_resource_grant_sources",
+        AsyncMock(
+            return_value=[
+                (know.id, manager, "MANAGE", role),
+                (scope.id, manager, "FULL", role),
+                (scope.id, orphan, "FULL", None),
+            ]
+        ),
+    )
+
+    read = await permission_holders.list_permission_holders(
+        object(),  # type: ignore[arg-type]
+        resource_code="thinktank.file_type.product",
+        required_level="READ",
+    )
+    assert [u["username"] for u in read["items"]] == ["m1"]
+    assert read["items"][0]["effective_level"] == "MANAGE"
+
+    export = await permission_holders.list_permission_holders(
+        object(),  # type: ignore[arg-type]
+        resource_code="thinktank.file_type.product",
+        required_level="EXPORT",
+    )
+    assert export["total"] == 0
+
+
 async def test_invalid_level_and_missing_resource(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(permission_holders.resource_repo, "list_all_resources", AsyncMock(return_value=[]))
     with pytest.raises(ApiError):

@@ -319,7 +319,7 @@ IAM 在权限通过后由 `application/network_access.py` 核对：在 `IAM_OFFI
 新增模块时导出动作必须标 `GrantLevel.EXPORT`、写操作标 `GrantLevel.MANAGE`，`test_every_export_action_requires_export_tier` 会拦；前端导出按钮用 `auth.canExport`，写操作按钮用 `auth.canFull`（判断的是管理能力）。
 业务服务自己解读档位的（智库 `app/common/levels.py`、AI `domain/categories.py`）按同一口径：能改 = MANAGE 或 FULL，能导出 = EXPORT 或 FULL。
 角色权限页的「导出」「管理」两列各自开关；没有导出动作的模块勾「管理」存 `FULL`（和存量授权一致，不出假修改）。智库数据权限每项是「查 / 导 / 管」三个独立开关，菜单档位没有的能力置灰。
-角色权限页左侧提供「按权限查人」（`GET /api/v1/system/permissions/holders` 与 `/holders/export`，挂 `system.permissions:read`，导出记审计 `iam.permissions.holders_exported`），按模块/下载权/智库范围反查当前有权限的人员及来源（下载权要求同时具备对应子库查看权，`thinktank.favorites` 沿子库访问推导）。单独授权抽屉行内展示启用角色已继承的能力；权限矩阵对非菜单资源（`ai.category.*`、`ai.releases`、`policy.ai_tagging`）标出「数据范围 / 功能开关」，并在保存前对跨模块强依赖缺口（如开通 AI 提示词/批量任务却未选任何模板类型）与影响成员数做提醒。
+角色权限页左侧提供「按权限查人」（`GET /api/v1/system/permissions/holders` 与 `/holders/export`，挂 `system.permissions:read`，导出记审计 `iam.permissions.holders_exported`），按模块/下载权/智库范围反查当前有权限的人员及来源（下载权要求同时具备对应子库查看权，智库范围同样要求子库可见、实际档位按子库档位封顶（同智库服务 `cap_level`），`thinktank.favorites` 沿子库访问推导）。单独授权抽屉行内展示启用角色已继承的能力；权限矩阵对非菜单资源（`ai.category.*`、`ai.releases`、`policy.ai_tagging`）标出「数据范围 / 功能开关」，并在保存前对跨模块强依赖缺口（如开通 AI 提示词/批量任务却未选任何模板类型）与影响成员数做提醒。
 越权探针 `tests/authz_probe.py` 会自建 `越权探测-*` 角色与 `probe.*` 账号，在开发栈跑完记得清掉。
 
 ### 审计走 Outbox

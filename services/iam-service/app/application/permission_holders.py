@@ -14,7 +14,7 @@ from platform_common.request_context import get_request_id
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
-from app.domain.authorization import GRANTABLE_LEVELS, level_satisfies, max_level
+from app.domain.authorization import GRANTABLE_LEVELS, level_bits, level_from_bits, level_satisfies, max_level
 from app.domain.enums import GrantLevel, NodeType, UserStatus
 from app.domain.models import Resource, Role, User
 from app.domain.resource_groups import group_name
@@ -23,6 +23,7 @@ from app.domain.thinktank_catalog import (
     THINKTANK_DOWNLOAD_CODES,
     THINKTANK_FAVORITES_CODE,
     THINKTANK_LIBRARY_CODES,
+    THINKTANK_SCOPE_PREFIXES,
 )
 from app.repositories import outbox as outbox_repo
 from app.repositories import resources as resource_repo
@@ -42,6 +43,14 @@ class _UserAccumulator:
     user: User
     levels: list[str] = field(default_factory=list)
     sources: list[dict[str, object]] = field(default_factory=list)
+    # 智库数据范围按所在子库的档位封顶（能力取交集，同 thinktank-service app/common/levels.cap_level）。
+    cap: list[str] | None = None
+
+    def effective(self) -> str | None:
+        merged = max_level(self.levels)
+        if self.cap is None:
+            return merged
+        return level_from_bits(level_bits(merged) & level_bits(max_level(self.cap)))
 
 
 def _format_level(resource_code: str, level: str) -> str:
@@ -62,20 +71,41 @@ def _collect_holders(
     *,
     library_ids: set[uuid.UUID],
     parent_lib_id: uuid.UUID | None,
+    cap_by_library: bool = False,
 ) -> dict[uuid.UUID, _UserAccumulator]:
     by_user: dict[uuid.UUID, _UserAccumulator] = {}
     lib_users: dict[uuid.UUID, User] = {}
+    lib_levels: dict[uuid.UUID, list[str]] = {}
     for res_id, user, level, role in rows:
-        if res_id in library_ids and level_satisfies(level, GrantLevel.READ):
-            lib_users[user.id] = user
+        if res_id in library_ids:
+            lib_levels.setdefault(user.id, []).append(level)
+            if level_satisfies(level, GrantLevel.READ):
+                lib_users[user.id] = user
         if res_id != target_id:
             continue
         acc = by_user.setdefault(user.id, _UserAccumulator(user=user))
         acc.levels.append(level)
         acc.sources.append(_source_entry(role, level))
+    return _apply_library_rules(
+        by_user, lib_users, lib_levels, parent_lib_id=parent_lib_id, library_ids=library_ids, cap=cap_by_library
+    )
+
+
+def _apply_library_rules(
+    by_user: dict[uuid.UUID, _UserAccumulator],
+    lib_users: dict[uuid.UUID, User],
+    lib_levels: dict[uuid.UUID, list[str]],
+    *,
+    parent_lib_id: uuid.UUID | None,
+    library_ids: set[uuid.UUID],
+    cap: bool,
+) -> dict[uuid.UUID, _UserAccumulator]:
     if parent_lib_id is not None:
-        # 下载原文件建立在对应子库可见之上；去掉子库已撤回的残留下载授权。
+        # 下载原文件、数据范围都建立在对应子库可见之上；去掉子库已撤回的残留授权。
         by_user = {uid: acc for uid, acc in by_user.items() if uid in lib_users}
+        if cap:
+            for uid, acc in by_user.items():
+                acc.cap = lib_levels.get(uid, [])
     elif library_ids:
         # 拥有任意智库子库查看权限时自动包含「我的收藏」查看权。
         for uid, user in lib_users.items():
@@ -92,11 +122,25 @@ def _matches_keyword(user: User, query: str) -> bool:
     return query in user.username.lower() or query in user.display_name.lower()
 
 
+def _scope_library(resource: Resource, by_id: dict[uuid.UUID, Resource]) -> Resource | None:
+    """数据范围资源（thinktank.file_type.* 等）挂在「子库 → 范围目录」下，顺着上级找到所在子库。"""
+
+    if not resource.code.startswith(THINKTANK_SCOPE_PREFIXES):
+        return None
+    node = by_id.get(resource.parent_id) if resource.parent_id else None
+    while node is not None:
+        if node.code in THINKTANK_LIBRARY_CODES:
+            return node
+        node = by_id.get(node.parent_id) if node.parent_id else None
+    return None
+
+
 def _related_libraries(
-    code: str, by_code: dict[str, Resource]
+    resource: Resource, by_code: dict[str, Resource], by_id: dict[uuid.UUID, Resource]
 ) -> tuple[list[uuid.UUID], set[uuid.UUID], uuid.UUID | None]:
+    code = resource.code
     parent_lib_code = _LIBRARY_BY_DOWNLOAD.get(code)
-    parent_lib = by_code.get(parent_lib_code) if parent_lib_code else None
+    parent_lib = by_code.get(parent_lib_code) if parent_lib_code else _scope_library(resource, by_id)
     if parent_lib is not None:
         return [parent_lib.id], {parent_lib.id}, parent_lib.id
     if code == THINKTANK_FAVORITES_CODE:
@@ -131,9 +175,15 @@ async def list_permission_holders(
     if resource is None or not resource.published or resource.node_type != NodeType.RESOURCE:
         raise NotFoundError("资源不存在或尚未发布")
 
-    extra_ids, library_ids, parent_lib_id = _related_libraries(code, by_code)
+    extra_ids, library_ids, parent_lib_id = _related_libraries(resource, by_code, by_id)
     rows = await resource_repo.list_resource_grant_sources(session, [resource.id, *extra_ids])
-    by_user = _collect_holders(resource.id, rows, library_ids=library_ids, parent_lib_id=parent_lib_id)
+    by_user = _collect_holders(
+        resource.id,
+        rows,
+        library_ids=library_ids,
+        parent_lib_id=parent_lib_id,
+        cap_by_library=code.startswith(THINKTANK_SCOPE_PREFIXES),
+    )
 
     query = (keyword or "").strip().lower()
     matched: list[dict[str, object]] = []
@@ -142,7 +192,7 @@ async def list_permission_holders(
             continue
         if not _matches_keyword(acc.user, query):
             continue
-        effective = max_level(acc.levels)
+        effective = acc.effective()
         if not level_satisfies(effective, level_key):
             continue
         matched.append(
