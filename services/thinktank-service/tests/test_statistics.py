@@ -12,7 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from platform_common.actors import Actor
-from platform_common.errors import NotFoundError, PermissionDeniedError
+from platform_common.errors import ApiError, NotFoundError, PermissionDeniedError
 from platform_common.route_audit import iter_api_routes
 
 from app.core.database import get_db_session
@@ -331,3 +331,16 @@ def test_statistics_export_writes_formula_like_titles_as_text() -> None:
     cell = ws.cell(row=2, column=1)
     assert cell.data_type == "s"
     assert cell.value == '=HYPERLINK("http://x","点我")'
+
+
+@pytest.mark.parametrize(
+    ("date_from", "date_to"),
+    [(date(1, 1, 1), date(2026, 1, 1)), (date(2026, 1, 1), date(9999, 12, 31))],
+)
+def test_custom_range_out_of_bounds_is_rejected_not_500(date_from: date, date_to: date) -> None:
+    """极端日期往前推环比窗口、往后推一天会溢出 date：回 422，不是 OverflowError → 500。"""
+
+    with pytest.raises(ApiError) as caught:
+        now = datetime(2026, 11, 30, tzinfo=UTC)
+        resolve_time_window(preset="30d", date_from=date_from, date_to=date_to, now_utc=now)
+    assert caught.value.http_status == 422

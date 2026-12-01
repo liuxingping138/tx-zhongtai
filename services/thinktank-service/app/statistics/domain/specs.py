@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Literal
 
+from platform_common.errors import ApiError, ErrorCode
+
 LibraryKey = Literal["knowledge", "reports", "proposals"]
 LibraryScope = Literal["all", "knowledge", "reports", "proposals"]
 Granularity = Literal["day", "week", "month", "quarter", "year"]
@@ -158,6 +160,21 @@ def libraries_for_scope(scope: LibraryScope) -> tuple[LibraryKey, ...]:
     return ALL_LIBRARIES if scope == "all" else (scope,)
 
 
+# 自定义区间允许的日期：页面日期框不会给出这之外的值；不拦的话 0001-01-01 / 9999-12-31 往前推环比窗口、
+# 往后推一天都会溢出 date，接口回 500。
+CUSTOM_DATE_MIN = date(1970, 1, 1)
+CUSTOM_DATE_MAX = date(2099, 12, 31)
+
+
+def _check_custom_day(d: date) -> None:
+    if not CUSTOM_DATE_MIN <= d <= CUSTOM_DATE_MAX:
+        raise ApiError(
+            f"日期超出支持范围（{CUSTOM_DATE_MIN.isoformat()} 至 {CUSTOM_DATE_MAX.isoformat()}）",
+            code=ErrorCode.VALIDATION_ERROR,
+            http_status=422,
+        )
+
+
 def _day_start_utc(d: date) -> datetime:
     return datetime.combine(d, time.min, tzinfo=BJ_TZ).astimezone(UTC)
 
@@ -178,6 +195,8 @@ def resolve_time_window(
     today = now_utc.astimezone(BJ_TZ).date()
     if date_from is not None and date_to is not None:
         start_day, end_day = (date_from, date_to) if date_from <= date_to else (date_to, date_from)
+        _check_custom_day(start_day)
+        _check_custom_day(end_day)
         span_days = max(1, (end_day - start_day).days + 1)
         start_utc = _day_start_utc(start_day)
         end_utc = _day_end_exclusive_utc(end_day)
