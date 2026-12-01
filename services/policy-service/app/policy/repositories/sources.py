@@ -73,6 +73,7 @@ async def list_site_codes_for_district(session: AsyncSession, district_code: str
     result = await session.execute(
         select(Source.site_code)
         .where(or_(Source.district_code == prefix, Source.site_code.startswith(prefix)))
+        .order_by(Source.id)
         .with_for_update()
     )
     return list(result.scalars())

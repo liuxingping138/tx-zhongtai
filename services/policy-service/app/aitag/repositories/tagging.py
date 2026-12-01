@@ -178,15 +178,18 @@ async def interpretations_by_ids(session: AsyncSession, ids: list[uuid.UUID]) ->
 async def ai_interpretations(session: AsyncSession, source_ids: list[str]) -> dict[str, list[Interpretation]]:
     if not source_ids:
         return {}
+    # 按主键顺序加锁以与场景审核/批量修改保持一致，防止死锁；返回前再按创建时间排序。
     rows = await session.scalars(
         select(Interpretation)
         .where(Interpretation.source_content_id.in_(source_ids))
-        .order_by(Interpretation.created_at, Interpretation.id)
+        .order_by(Interpretation.id)
         .with_for_update()
     )
     grouped: dict[str, list[Interpretation]] = {}
     for row in rows:
         grouped.setdefault(str(row.source_content_id), []).append(row)
+    for items in grouped.values():
+        items.sort(key=lambda item: (item.created_at, item.id))
     return grouped
 
 
@@ -244,8 +247,11 @@ async def type_retag_queue(session: AsyncSession, limit: int) -> list[BaseTag]:
 async def base_tags_by_source_ids(session: AsyncSession, source_ids: list[str]) -> list[BaseTag]:
     if not source_ids:
         return []
+    # 和 base_tags_by_ids 一样按主键顺序加锁：两个重新打标请求勾到同一批政策时不互相死锁。
     return list(
-        await session.scalars(select(BaseTag).where(BaseTag.source_content_id.in_(source_ids)).with_for_update())
+        await session.scalars(
+            select(BaseTag).where(BaseTag.source_content_id.in_(source_ids)).order_by(BaseTag.id).with_for_update()
+        )
     )
 
 

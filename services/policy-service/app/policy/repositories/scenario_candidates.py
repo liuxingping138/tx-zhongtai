@@ -116,7 +116,7 @@ async def by_ids(session: AsyncSession, ids: list[uuid.UUID]) -> list[ScenarioCa
 async def pending(session: AsyncSession) -> list[ScenarioCandidate]:
     """待审的候选，锁住取（重算相似场景用，几千个以内）。"""
 
-    return list(await session.scalars(select(C).where(C.status == STATUS_PENDING).with_for_update()))
+    return list(await session.scalars(select(C).where(C.status == STATUS_PENDING).order_by(C.id).with_for_update()))
 
 
 async def stats(session: AsyncSession, ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[Any, ...]]:
@@ -357,13 +357,15 @@ async def codeless_rows_with_prefix(session: AsyncSession, path: tuple[str, ...]
     result = await session.scalars(
         select(Interpretation)
         .where(*_prefix(_NAME_COLUMNS, path), Interpretation.industry_scenario_code == "")
+        .order_by(Interpretation.id)
         .with_for_update()
     )
     return list(result)
 
 
 async def candidates_with_prefix(session: AsyncSession, path: tuple[str, ...]) -> list[ScenarioCandidate]:
-    return list(await session.scalars(select(C).where(*_prefix(_CANDIDATE_COLUMNS, path)).with_for_update()))
+    statement = select(C).where(*_prefix(_CANDIDATE_COLUMNS, path)).order_by(C.id).with_for_update()
+    return list(await session.scalars(statement))
 
 
 async def key_taken(session: AsyncSession, key: str) -> bool:
