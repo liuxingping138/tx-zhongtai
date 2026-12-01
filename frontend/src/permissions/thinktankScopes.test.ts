@@ -267,4 +267,25 @@ describe('thinktankScopes', () => {
     })
     expect(closedWithDl['thinktank.knowledge.download']).toBe('NONE')
   })
+
+  it('导出和管理互不包含：菜单去掉导出时范围项只去导出，可选档位只留菜单具备的能力', () => {
+    const libs = thinktankLibraries(SAMPLE_TREE)
+    const fileTypeDim = libs[0]!.dimensions[0]!
+    expect(fileTypeDim.modules[0]!.levels).toEqual(['NONE', 'READ', 'EXPORT', 'MANAGE', 'FULL'])
+
+    const prev = {
+      'thinktank.knowledge': 'FULL' as const,
+      'thinktank.file_type.product': 'FULL' as const,
+      'thinktank.file_type.undefined': 'EXPORT' as const,
+      'thinktank.industry_type.sme': 'READ' as const,
+    }
+    const next = syncThinktankScopesWithMenu(libs, prev, { ...prev, 'thinktank.knowledge': 'MANAGE' })
+    expect(next['thinktank.file_type.product']).toBe('MANAGE')
+    expect(next['thinktank.file_type.undefined']).toBe('READ')
+    expect(next['thinktank.industry_type.sme']).toBe('READ')
+
+    const capped = capDimensionToMenuLevel(fileTypeDim, 'MANAGE')
+    expect(capped.modules[0]!.levels).toEqual(['NONE', 'READ', 'MANAGE'])
+    expect(capDimensionToMenuLevel(fileTypeDim, 'EXPORT').modules[0]!.levels).toEqual(['NONE', 'READ', 'EXPORT'])
+  })
 })

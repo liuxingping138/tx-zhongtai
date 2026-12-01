@@ -35,6 +35,13 @@ describe('v-perm', () => {
     expect(display('policy.sources:FULL')).toBe('none')
   })
 
+  it('导出和管理互不包含，写成 FULL 的按管理能力判断', () => {
+    levels.value = new Map([['policy.sources', 'MANAGE']])
+    expect(display('policy.sources:MANAGE')).toBe('')
+    expect(display('policy.sources:FULL')).toBe('')
+    expect(display('policy.sources:EXPORT')).toBe('none')
+  })
+
   it('权限变化后更新时重新判断', () => {
     levels.value = new Map()
     const el = { style: { display: '' } } as HTMLElement

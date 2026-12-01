@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { formatGrantLevel, isThinktankDownloadCode } from '@/permissions/catalog'
+import { capabilityChangeText, formatGrantLevel, isThinktankDownloadCode } from '@/permissions/catalog'
+import type { GrantLevel } from '@/permissions/levels'
 import type { DiffEntry } from '@/permissions/thinktankScopes'
 
 defineProps<{
@@ -10,6 +11,14 @@ defineProps<{
 
 const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ save: [] }>()
+
+function toTagType(code: string, level: GrantLevel): 'info' | 'success' | 'warning' | 'primary' {
+  if (level === 'NONE') return 'info'
+  if (isThinktankDownloadCode(code)) return 'success'
+  if (level === 'EXPORT') return 'success'
+  if (level === 'MANAGE') return 'warning'
+  return 'primary'
+}
 
 function onConfirm() {
   visible.value = false
@@ -40,9 +49,13 @@ function onConfirm() {
           <span>→</span>
           <el-tag
             size="small"
-            :type="item.to === 'NONE' ? 'info' : isThinktankDownloadCode(item.code) ? 'success' : 'primary'"
+            :type="toTagType(item.code, item.to)"
             effect="plain"
           >{{ formatGrantLevel(item.code, item.to) }}</el-tag>
+          <span
+            v-if="capabilityChangeText(item.code, item.from, item.to)"
+            class="diff-item__caps"
+          >{{ capabilityChangeText(item.code, item.from, item.to) }}</span>
         </span>
       </div>
     </div>
@@ -82,6 +95,11 @@ function onConfirm() {
   border: 1px solid var(--zt-border);
   font-size: 13px;
   color: var(--zt-ink-900);
+}
+
+.diff-item__caps {
+  color: var(--zt-ink-400);
+  font-size: 11.5px;
 }
 
 .diff-item__flow {

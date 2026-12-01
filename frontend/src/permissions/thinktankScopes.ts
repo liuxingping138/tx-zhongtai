@@ -1,6 +1,6 @@
 import type { ResourceNode } from '@/api/types'
-import { isThinktankDownloadCode, rank, type ModuleEntry, type ModuleGroup } from './catalog'
-import type { GrantLevel } from './levels'
+import { isThinktankDownloadCode, isWriteRequirement, levelsFor, type ModuleEntry, type ModuleGroup } from './catalog'
+import { capLevel, levelWithin, type GrantLevel } from './levels'
 import { levelOf, type Grants } from './matrix'
 
 const WRITE_LABELS: Record<string, string> = {
@@ -28,11 +28,9 @@ function toScopeEntry(node: ResourceNode): ModuleEntry {
   const actions = node.actions ?? []
   const hasExport = actions.some(a => a.required_level === 'EXPORT')
   const writes = actions
-    .filter(a => a.required_level === 'FULL')
+    .filter(a => isWriteRequirement(a.required_level))
     .map(a => WRITE_LABELS[a.action_code] ?? a.action_code)
-  const levels: GrantLevel[] = ['NONE', 'READ']
-  if (hasExport) levels.push('EXPORT')
-  if (writes.length) levels.push('FULL')
+  const levels = levelsFor(hasExport, writes.length > 0)
   return {
     code: node.code,
     name: cleanScopeItemName(node.name),
@@ -97,7 +95,7 @@ export function isDimensionAllMode(dimension: ModuleGroup, grants: Grants, menuL
   return dimension.modules.every(item => levelOf(grants, item.code) === menuLevel)
 }
 
-/** 将某数据维度一键设为指定档位（用于「全部清空 / 全设为仅查看 / 查看和导出 / 可管理」批量操作）。 */
+/** 将某数据维度一键设为指定档位（用于「清空 / 仅查看 / 查看和导出 / 查看和管理 / 全部权限」批量操作）。 */
 export function setDimensionLevel(dimension: ModuleGroup, grants: Grants, level: GrantLevel): Grants {
   const next = { ...grants }
   for (const item of dimension.modules) {
@@ -184,14 +182,16 @@ export function splitGrantDiffs(
   return { menuDiffs, scopeDiffs }
 }
 
-/** 按子库菜单档位上限收敛维度内各项可选档位（例如菜单为仅查看时，数据范围不可勾导出/管理）。 */
+/**
+ * 按子库菜单档位收敛维度内各项可选档位：只留菜单具备的能力
+ * （菜单为仅查看时不可勾导出 / 管理；菜单只有管理时不可勾导出，反之亦然）。
+ */
 export function capDimensionToMenuLevel(dimension: ModuleGroup, menuLevel: GrantLevel): ModuleGroup {
-  const maxRank = rank(menuLevel)
   return {
     ...dimension,
     modules: dimension.modules.map(item => ({
       ...item,
-      levels: item.levels.filter(lvl => rank(lvl) <= maxRank),
+      levels: item.levels.filter(lvl => levelWithin(lvl, menuLevel)),
     })),
   }
 }
@@ -264,9 +264,7 @@ function syncDimensionOnMenuChange(
   }
   // 首次从无权限开通子库时保持数据范围为空（正向勾选、最小权限），不再后台强行全选 28 项造成「反选」困扰。
   if (prevMenu === 'NONE') {
-    for (const item of dim.modules) {
-      if (rank(levelOf(out, item.code)) > rank(nextMenu)) out[item.code] = nextMenu
-    }
+    for (const item of dim.modules) out[item.code] = capLevel(levelOf(out, item.code), nextMenu)
     return
   }
   // 原本已经处于「全部范围」模式的子库，随菜单升/降档自动保持同步。
@@ -274,17 +272,15 @@ function syncDimensionOnMenuChange(
     for (const item of dim.modules) out[item.code] = nextMenu
     return
   }
-  // 处于「指定范围」模式且菜单降档时，将高于新菜单档位的项封顶收敛。
-  for (const item of dim.modules) {
-    if (rank(levelOf(out, item.code)) > rank(nextMenu)) out[item.code] = nextMenu
-  }
+  // 处于「指定范围」模式时，去掉新菜单档位没有的能力（例如菜单取消导出，范围项的导出一并取消）。
+  for (const item of dim.modules) out[item.code] = capLevel(levelOf(out, item.code), nextMenu)
 }
 
 /**
  * 当管理员在「菜单权限」修改了智库某个子库（如资料库）的档位时，联动同步其数据维度：
  * 1. 子库关闭（NONE）-> 清空该子库下全部数据范围与独立下载权限；
  * 2. 子库首次开通（NONE -> 其他）-> 保持数据范围为空，引导正向勾选或一键全部放行；
- * 3. 已开通子库调档 -> 原为「全部范围」时自动同步至新档位；原为「指定范围」且降档时收敛超出项。
+ * 3. 已开通子库调档 -> 原为「全部范围」时自动同步至新档位；原为「指定范围」时去掉菜单不再具备的能力。
  */
 export function syncThinktankScopesWithMenu(
   libraries: ThinktankLibraryScope[],

@@ -47,6 +47,7 @@ export const useAuthStore = defineStore('auth', {
       (state) =>
       (code: string): boolean =>
         canExport(state.resources.find((item) => item.code === code)?.level),
+    /** 能做写操作：具备管理能力（MANAGE 或 FULL），不要求能导出。 */
     canFull:
       (state) =>
       (code: string): boolean =>

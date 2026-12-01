@@ -7,7 +7,8 @@ function apply(el: HTMLElement, binding: DirectiveBinding<string>) {
   const auth = useAuthStore()
   const raw = binding.value || ''
   const [resource, level] = raw.split(':')
-  const required = (level as GrantLevel) || 'READ'
+  // 写成 `:FULL` 的沿用旧含义「能做写操作」：按管理能力判断，只管理不导出的 MANAGE 也显示。
+  const required: GrantLevel = level === 'FULL' ? 'MANAGE' : (level as GrantLevel) || 'READ'
   const allowed = levelSatisfies(auth.resourceLevel(resource ?? ''), required)
   el.style.display = allowed ? '' : 'none'
 }

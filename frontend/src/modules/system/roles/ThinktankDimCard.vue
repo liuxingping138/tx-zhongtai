@@ -2,16 +2,32 @@
 import { computed, ref } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 
-import { LEVEL_TEXT, rank, type ModuleEntry, type ModuleGroup } from '@/permissions/catalog'
-import type { GrantLevel } from '@/permissions/levels'
+import { LEVEL_TEXT, normalizeForModule, type ModuleEntry, type ModuleGroup } from '@/permissions/catalog'
+import {
+  CAP_EXPORT,
+  CAP_MANAGE,
+  CAP_READ,
+  capLevel,
+  levelBits,
+  levelWithin,
+  type GrantLevel,
+} from '@/permissions/levels'
 import { isChanged, levelOf, openedCount, type Grants } from '@/permissions/matrix'
 import { countDimensionChanges } from '@/permissions/thinktankScopes'
 
-const LEVEL_OPTIONS: { level: GrantLevel; short: string; batch: string; label: string }[] = [
-  { level: 'NONE', short: '无', batch: '清空', label: '无权限' },
-  { level: 'READ', short: '查', batch: '查看', label: '仅查看' },
-  { level: 'EXPORT', short: '导', batch: '导出', label: '查看和导出' },
-  { level: 'FULL', short: '管', batch: '管理', label: '可管理' },
+/** 每项三个独立开关：查看、导出、管理各管一项能力，点导出和点管理互不取消。 */
+const CAP_OPTIONS: { cap: number; key: 'read' | 'export' | 'manage'; short: string; label: string }[] = [
+  { cap: CAP_READ, key: 'read', short: '查', label: '查看' },
+  { cap: CAP_EXPORT, key: 'export', short: '导', label: '导出' },
+  { cap: CAP_MANAGE, key: 'manage', short: '管', label: '管理' },
+]
+
+const BATCH_OPTIONS: { level: GrantLevel; batch: string }[] = [
+  { level: 'NONE', batch: '清空' },
+  { level: 'READ', batch: '仅查看' },
+  { level: 'EXPORT', batch: '查看和导出' },
+  { level: 'MANAGE', batch: '查看和管理' },
+  { level: 'FULL', batch: '全部权限' },
 ]
 
 const props = defineProps<{
@@ -36,6 +52,10 @@ const onlyChanged = ref(false)
 const shortLabel = computed(() => props.dimension.name.replace(/范围$/, '').trim() || props.dimension.name)
 const opened = computed(() => openedCount(props.dimension, props.grants))
 const changesCount = computed(() => countDimensionChanges(props.dimension, props.grants, props.original))
+/** 批量按钮：菜单档位不具备的能力置灰；各项都不支持的档位（如范围项没有管理动作）不出现。 */
+const batchOptions = computed(() =>
+  BATCH_OPTIONS.filter(opt => opt.level === 'NONE' || props.dimension.modules.some(item => item.levels.includes(opt.level))),
+)
 
 const filteredItems = computed(() => {
   const query = keyword.value.trim().toLowerCase()
@@ -46,24 +66,36 @@ const filteredItems = computed(() => {
   })
 })
 
-function isBlocked(item: ModuleEntry, level: GrantLevel): boolean {
-  if (rank(level) > rank(props.menuLevel)) return true
-  return level !== 'NONE' && !item.levels.includes(level)
+const itemSupportsCap = (item: ModuleEntry, cap: number): boolean =>
+  cap === CAP_READ || item.levels.includes(cap === CAP_EXPORT ? 'EXPORT' : 'MANAGE')
+const menuHasCap = (cap: number): boolean => (levelBits(props.menuLevel) & cap) === cap
+const capOn = (item: ModuleEntry, cap: number): boolean => (levelBits(levelOf(props.grants, item.code)) & cap) === cap
+
+function isBlocked(item: ModuleEntry, cap: number): boolean {
+  return !menuHasCap(cap) || !itemSupportsCap(item, cap)
 }
 
-function levelTitle(item: ModuleEntry, option: { level: GrantLevel; label: string }): string {
-  if (rank(option.level) > rank(props.menuLevel)) {
-    return `不可高于「${props.libraryName}」菜单档位（${LEVEL_TEXT[props.menuLevel]}）`
+function capTitle(item: ModuleEntry, option: { cap: number; label: string }): string {
+  if (!menuHasCap(option.cap)) {
+    return `「${props.libraryName}」菜单没有${option.label}权限（当前${LEVEL_TEXT[props.menuLevel]}），先在菜单权限里勾上`
   }
-  if (option.level !== 'NONE' && !item.levels.includes(option.level)) {
-    return `${item.name}不支持「${option.label}」`
-  }
-  return `${item.name}：${option.label}`
+  if (!itemSupportsCap(item, option.cap)) return `${item.name}不支持「${option.label}」`
+  return `${item.name}：${capOn(item, option.cap) ? '取消' : '开通'}${option.label}`
+}
+
+/** 查看：取消即清空这一项；导出 / 管理：只开关自己，空着时自动补上查看。 */
+function onToggleCap(item: ModuleEntry, cap: number) {
+  if (props.disabled || isBlocked(item, cap)) return
+  const bits = levelBits(levelOf(props.grants, item.code))
+  let target: GrantLevel
+  if (cap === CAP_READ) target = bits & CAP_READ ? 'NONE' : 'READ'
+  else target = normalizeForModule(item, bits & cap ? bits & ~cap : bits | cap | CAP_READ)
+  emit('setItem', item, capLevel(target, props.menuLevel))
 }
 
 function highestAllowed(item: ModuleEntry): GrantLevel {
-  const candidates = item.levels.filter(lvl => lvl !== 'NONE' && rank(lvl) <= rank(props.menuLevel))
-  return candidates[candidates.length - 1] ?? 'NONE'
+  const candidates = item.levels.filter(lvl => lvl !== 'NONE' && levelWithin(lvl, props.menuLevel))
+  return candidates.reduce<GrantLevel>((best, lvl) => (levelWithin(best, lvl) ? lvl : best), 'NONE')
 }
 
 function onQuickToggle(item: ModuleEntry) {
@@ -78,6 +110,11 @@ function quickToggleTitle(item: ModuleEntry): string {
   if (props.disabled) return item.name
   if (current === 'NONE') return `${item.name}：点击快速设为「${LEVEL_TEXT[highestAllowed(item)]}」`
   return `${item.name}：点击快速关闭此项`
+}
+
+function batchTitle(level: GrantLevel, batch: string): string {
+  if (!levelWithin(level, props.menuLevel)) return `超出子库菜单档位（${LEVEL_TEXT[props.menuLevel]}）`
+  return `将${props.dimension.name}全部项设为${batch}`
 }
 </script>
 
@@ -185,12 +222,12 @@ function quickToggleTitle(item: ModuleEntry): string {
         <div class="tt-batch-bar">
           <span>批量：</span>
           <button
-            v-for="opt in LEVEL_OPTIONS"
+            v-for="opt in batchOptions"
             :key="opt.level"
             type="button"
             class="tt-batch-btn"
-            :disabled="disabled || rank(opt.level) > rank(menuLevel)"
-            :title="rank(opt.level) > rank(menuLevel) ? `不可高于子库菜单档位（${LEVEL_TEXT[menuLevel]}）` : `将${dimension.name}全部项设为${opt.label}`"
+            :disabled="disabled || !levelWithin(opt.level, menuLevel)"
+            :title="batchTitle(opt.level, opt.batch)"
             @click="emit('batchSet', opt.level)"
           >
             {{ opt.batch }}
@@ -230,24 +267,20 @@ function quickToggleTitle(item: ModuleEntry): string {
           </button>
           <div
             class="tt-seg"
-            role="radiogroup"
-            :aria-label="`${item.name}权限档位`"
+            role="group"
+            :aria-label="`${item.name}权限`"
           >
             <button
-              v-for="opt in LEVEL_OPTIONS"
-              :key="opt.level"
+              v-for="opt in CAP_OPTIONS"
+              :key="opt.key"
               type="button"
-              role="radio"
-              :aria-checked="levelOf(grants, item.code) === opt.level"
+              :aria-pressed="capOn(item, opt.cap)"
               :aria-label="`${item.name} ${opt.label}`"
               class="tt-seg__btn"
-              :class="[
-                `is-${opt.level.toLowerCase()}`,
-                { 'is-active': levelOf(grants, item.code) === opt.level },
-              ]"
-              :disabled="disabled || isBlocked(item, opt.level)"
-              :title="levelTitle(item, opt)"
-              @click="emit('setItem', item, opt.level)"
+              :class="[`is-${opt.key}`, { 'is-active': capOn(item, opt.cap) }]"
+              :disabled="disabled || isBlocked(item, opt.cap)"
+              :title="capTitle(item, opt)"
+              @click="onToggleCap(item, opt.cap)"
             >
               {{ opt.short }}
             </button>

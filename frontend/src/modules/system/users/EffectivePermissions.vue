@@ -6,7 +6,7 @@ import type { EffectivePermission } from '@/api/types'
 import { formatGrantLevel, isThinktankDownloadCode } from '@/permissions/catalog'
 import { isThinktankScopeCode } from '@/permissions/thinktankScopes'
 
-/** 用户的实际权限：多个角色叠加后每个模块取最高一档，并写明每档来自哪个角色。 */
+/** 用户的实际权限：多个角色叠加后每个模块的能力取并集（一个给导出、一个给管理就是全部权限），并写明每档来自哪个角色。 */
 const props = defineProps<{
   permissions: EffectivePermission[]
   accountActive: boolean
@@ -47,10 +47,11 @@ function sourceText(item: EffectivePermission): string {
     .join('、')
 }
 
-function pillVariant(item: EffectivePermission): 'none' | 'download' | 'read' | 'export' | 'full' {
+function pillVariant(item: EffectivePermission): 'none' | 'download' | 'read' | 'export' | 'manage' | 'full' {
   if (item.level === 'NONE') return 'none'
   if (isThinktankDownloadCode(item.resource_code)) return 'download'
   if (item.level === 'EXPORT') return 'export'
+  if (item.level === 'MANAGE') return 'manage'
   return item.level === 'FULL' ? 'full' : 'read'
 }
 
@@ -90,7 +91,7 @@ const effectiveCount = computed(
         <h3 class="block__title">
           最终生效权限穿透分析
         </h3>
-        <span class="block__hint">多个角色叠加与单独直接授权后取最高一档，共 {{ effectiveCount }} 个模块可用</span>
+        <span class="block__hint">多个角色叠加与单独直接授权后能力取并集，共 {{ effectiveCount }} 个模块可用</span>
       </div>
       <el-input
         v-if="permissions.length > 4"
@@ -285,12 +286,14 @@ const effectiveCount = computed(
 .module-code { font-family: var(--zt-font-mono, monospace); font-size: 11.5px; color: var(--zt-ink-400); margin-top: 2px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .perm-pill { display: inline-flex; align-items: center; gap: 5px; padding: 2px 9px; border-radius: 12px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.perm-pill--manage,
 .perm-pill--full { background: var(--el-color-primary-light-9); color: var(--zt-blue-600); border: 1px solid var(--el-color-primary-light-7); }
 .perm-pill--export { background: var(--zt-success-soft); color: var(--zt-success-text); border: 1px solid var(--zt-success-border); }
 .perm-pill--download { background: var(--zt-teal-soft); color: var(--zt-teal-text); border: 1px solid var(--zt-teal-line); }
 .perm-pill--read { background: var(--zt-soft); color: var(--zt-ink-700); border: 1px solid var(--zt-border); }
 .perm-pill--none { background: var(--zt-surface-subtle); color: var(--zt-ink-400); border: 1px solid var(--zt-border); }
 .pill-dot { width: 6px; height: 6px; border-radius: 50%; }
+.pill-dot.is-manage,
 .pill-dot.is-full { background: var(--zt-blue-600); }
 .pill-dot.is-export { background: var(--zt-success); }
 .pill-dot.is-download { background: var(--zt-teal-text); }

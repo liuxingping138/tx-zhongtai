@@ -62,7 +62,7 @@ test('audit: clearing the date range still submits the query', async ({ page }) 
 const sourcesTree = [{
   id: 'g', code: 'policy', name: '政策', node_type: 'directory', published: true, children: [
     { id: 'r', code: 'policy.sources', name: '信源管理', node_type: 'resource', published: true, children: [],
-      actions: [{ action_code: 'list', required_level: 'READ' }, { action_code: 'export', required_level: 'EXPORT' }, { action_code: 'create', required_level: 'FULL' }] },
+      actions: [{ action_code: 'list', required_level: 'READ' }, { action_code: 'export', required_level: 'EXPORT' }, { action_code: 'create', required_level: 'MANAGE' }] },
     { id: 'c', code: 'policy.crawler_monitoring', name: '爬虫监测', node_type: 'resource', published: true, children: [],
       actions: [{ action_code: 'list', required_level: 'READ' }, { action_code: 'export', required_level: 'EXPORT' }] },
   ],
@@ -148,10 +148,10 @@ test('roles: permission matrix cascades columns; saving locks the row and confir
   await page.goto('/system/roles/1')
   const sources = page.locator('.perm-table__row').filter({ hasText: '信源管理' })
   const cell = (name: string) => sources.getByRole('checkbox', { name: `信源管理 ${name}`, exact: true })
-  // 勾「管理」自动带上查看和导出，保存档位是 FULL。
+  // 勾「管理」自动补上查看、不带导出（导出和管理是两项独立能力），档位是 MANAGE。
   await cell('管理').check()
   await expect(cell('查看')).toBeChecked()
-  await expect(cell('导出')).toBeChecked()
+  await expect(cell('导出')).not.toBeChecked()
   await expect(page.getByText('有 1 项修改还没保存')).toBeVisible()
   // 取消「查看」整行清空，等于没改。
   await cell('查看').uncheck()
@@ -400,14 +400,14 @@ test('users: detail page shows effective permissions and their source roles', as
   }))
   await page.route('**/api/v1/system/users/u1/permissions', route => respond(route, {
     account_active: true,
-    items: [{ resource_code: 'policy.sources', resource_name: '信源管理', group_name: '政策', level: 'FULL', sources: [{ role_id: '1', role_name: '角色1', level: 'FULL', active: true }] }],
+    items: [{ resource_code: 'policy.sources', resource_name: '信源管理', group_name: '政策', level: 'MANAGE', sources: [{ role_id: '1', role_name: '角色1', level: 'MANAGE', active: true }] }],
   }))
   await page.goto('/system/users')
   await page.getByRole('button', { name: 'zhangsan', exact: true }).click()
   await expect(page).toHaveURL(/\/system\/users\/u1/)
   await expect(page.getByText('最终生效权限穿透分析')).toBeVisible()
   const permRow = page.locator('.perm-table .data-row').filter({ hasText: '信源管理' })
-  await expect(permRow).toContainText('可管理')
+  await expect(permRow).toContainText('查看和管理')
   await expect(permRow.locator('.source-badge')).toContainText('角色1')
-  await expect(permRow.locator('.source-badge')).toContainText('可管理')
+  await expect(permRow.locator('.source-badge')).toContainText('查看和管理')
 })

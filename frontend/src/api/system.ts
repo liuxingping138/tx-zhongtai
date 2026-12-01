@@ -150,7 +150,7 @@ export function listRoleGrants(roleId: string): Promise<{ role: RoleItem; grants
 
 export function replaceRoleGrants(
   roleId: string,
-  payload: { version: number; grants: { resource_code: string; level: 'NONE' | 'READ' | 'EXPORT' | 'FULL' }[] },
+  payload: { version: number; grants: { resource_code: string; level: 'NONE' | 'READ' | 'EXPORT' | 'MANAGE' | 'FULL' }[] },
 ): Promise<{ role: RoleItem; grants: GrantItem[] }> {
   return request(http.put(`/system/roles/${roleId}/grants`, payload))
 }

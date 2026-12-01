@@ -7,7 +7,7 @@ import { getUserGrants, listResourceTree, replaceUserGrants } from '@/api/system
 import type { ResourceNode } from '@/api/types'
 import { collectGrants } from '@/composables/useRoleGrants'
 import { useUnsavedForm } from '@/composables/useUnsavedForm'
-import { formatGrantLevel, isThinktankDownloadCode, moduleGroups, moduleNames } from '@/permissions/catalog'
+import { grantChangeLine, isThinktankDownloadCode, moduleGroups, moduleNames } from '@/permissions/catalog'
 import { grantDiff, grantsFromTree, type GrantLevel } from '@/permissions/levels'
 import {
   buildScopeBadges,
@@ -140,7 +140,7 @@ async function save(): Promise<void> {
   const summary = changes.value
     .map(
       item =>
-        `${item.label ?? names.value[item.code] ?? item.code}：${formatGrantLevel(item.code, item.from)} → ${formatGrantLevel(item.code, item.to)}`,
+        grantChangeLine(item.label ?? names.value[item.code] ?? item.code, item.code, item.from, item.to),
     )
     .join('\n')
   const sure = await ElMessageBox.confirm(summary, `给「${user.display_name}」单独授权，共 ${changes.value.length} 项修改？`, {

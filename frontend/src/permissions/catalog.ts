@@ -1,12 +1,13 @@
 import type { ResourceNode } from '@/api/types'
-import type { GrantLevel } from './levels'
+import { CAP_EXPORT, CAP_MANAGE, CAP_READ, levelBits, levelFromBits, type GrantLevel } from './levels'
 
-/** 授权档位的界面名称，逐档包含。与后端 NONE / READ / EXPORT / FULL 一一对应。 */
+/** 授权档位的界面名称，与后端 NONE / READ / EXPORT / MANAGE / FULL 一一对应。导出和管理互不包含。 */
 export const LEVEL_TEXT: Record<GrantLevel, string> = {
   NONE: '无权限',
   READ: '仅查看',
   EXPORT: '查看和导出',
-  FULL: '可管理',
+  MANAGE: '查看和管理',
+  FULL: '全部权限',
 }
 
 /**
@@ -59,10 +60,38 @@ export function isThinktankDownloadCode(code: string): boolean {
   return THINKTANK_DOWNLOAD_CODES.has(code)
 }
 
-/** 展示某一资源的档位文案：独立下载权显示「不可下载 / 可下载」，其余模块显示四档文案。 */
+const CAP_NAMES: [cap: number, name: string][] = [
+  [CAP_READ, '查看'],
+  [CAP_EXPORT, '导出'],
+  [CAP_MANAGE, '管理'],
+]
+
+/**
+ * 两个档位之间具体加了、去了哪几项能力，例如「全部权限 → 查看和管理」是「−导出」。
+ * 导出和管理互不包含后，单看两个档位名不容易看出少了什么。下载原文件只有开关，不写。
+ */
+export function capabilityChangeText(code: string, from: GrantLevel, to: GrantLevel): string {
+  if (isThinktankDownloadCode(code)) return ''
+  const before = levelBits(from)
+  const after = levelBits(to)
+  const parts: string[] = []
+  for (const [cap, name] of CAP_NAMES) {
+    if (!(before & cap) && after & cap) parts.push(`+${name}`)
+    if (before & cap && !(after & cap)) parts.push(`−${name}`)
+  }
+  return parts.join(' ')
+}
+
+/** 展示某一资源的档位文案：独立下载权显示「不可下载 / 可下载」，其余模块显示档位文案。 */
 export function formatGrantLevel(code: string, level: GrantLevel): string {
   if (isThinktankDownloadCode(code)) return level === 'NONE' ? '不可下载' : '可下载'
   return LEVEL_TEXT[level]
+}
+
+/** 保存确认里的一行：「名称：仅查看 → 查看和管理（+管理）」。 */
+export function grantChangeLine(name: string, code: string, from: GrantLevel, to: GrantLevel): string {
+  const caps = capabilityChangeText(code, from, to)
+  return `${name}：${formatGrantLevel(code, from)} → ${formatGrantLevel(code, to)}${caps ? `（${caps}）` : ''}`
 }
 
 export interface ModuleEntry {
@@ -70,7 +99,7 @@ export interface ModuleEntry {
   name: string
   /**
    * 这个模块可选的档位，由它实际有哪些动作决定：没有导出就没有「导出」档，没有写操作就没有「管理」档，
-   * 免得管理员以为多给了权限。
+   * 两样都有才有 FULL，免得管理员以为多给了权限。
    */
   levels: GrantLevel[]
   /** 「管理」档包含的写操作。 */
@@ -85,22 +114,28 @@ export interface ModuleGroup {
   modules: ModuleEntry[]
 }
 
-const RANK: Record<GrantLevel, number> = { NONE: 0, READ: 1, EXPORT: 2, FULL: 3 }
+/** 写操作所需档位：新清单是 MANAGE，旧清单（迁移前）是 FULL，两种都认。 */
+export function isWriteRequirement(requiredLevel: string): boolean {
+  return requiredLevel === 'MANAGE' || requiredLevel === 'FULL'
+}
 
-export function rank(level: GrantLevel): number {
-  return RANK[level]
+/** 按模块有哪些动作得出可选档位：查看总有，导出、管理各看有没有对应动作，两样都有才有 FULL。 */
+export function levelsFor(hasExport: boolean, hasWrites: boolean): GrantLevel[] {
+  const levels: GrantLevel[] = ['NONE', 'READ']
+  if (hasExport) levels.push('EXPORT')
+  if (hasWrites) levels.push('MANAGE')
+  if (hasExport && hasWrites) levels.push('FULL')
+  return levels
 }
 
 function toEntry(node: ResourceNode): ModuleEntry {
   const actions = node.actions ?? []
   const hasExport = actions.some(action => action.required_level === 'EXPORT')
   const writes = actions
-    .filter(action => action.required_level === 'FULL')
+    .filter(action => isWriteRequirement(action.required_level))
     .sort((a, b) => (WRITE_ORDER.get(a.action_code) ?? 99) - (WRITE_ORDER.get(b.action_code) ?? 99))
     .map(action => WRITE_LABEL_BY_RESOURCE[node.code]?.[action.action_code] ?? WRITE_LABEL.get(action.action_code) ?? action.action_code)
-  const levels: GrantLevel[] = ['NONE', 'READ']
-  if (hasExport) levels.push('EXPORT')
-  if (writes.length) levels.push('FULL')
+  const levels = levelsFor(hasExport, writes.length > 0)
   const downloadChild = (node.children ?? []).find(
     child => child.node_type === 'resource' && child.published && isThinktankDownloadCode(child.code),
   )
@@ -113,9 +148,24 @@ function toEntry(node: ResourceNode): ModuleEntry {
   }
 }
 
+function grantableModules(node: ResourceNode): ModuleEntry[] {
+  return (node.children ?? [])
+    .filter(child => child.node_type === 'resource' && child.published && !SUPERADMIN_ONLY.has(child.code))
+    .map(toEntry)
+}
+
+/** 目录下的子目录各成一组，名称写成「父目录 · 子目录」；没有可授权模块的子目录不出现。 */
+function subDirectoryGroups(node: ResourceNode): ModuleGroup[] {
+  return (node.children ?? [])
+    .filter(sub => sub.node_type === 'directory' && sub.published)
+    .map(sub => ({ code: sub.code, name: `${node.name} · ${sub.name}`, modules: grantableModules(sub) }))
+    .filter(group => group.modules.length > 0)
+}
+
 /**
  * 把资源树整理成页面上的分组。只保留已发布模块：未开发的客户、招投标不出现在授权页，
- * 避免管理员以为勾了就能用。
+ * 避免管理员以为勾了就能用。目录下再分子目录的（码表管理 → 数据字典 / 智库码表）每个子目录自成一组，
+ * 名称写成「码表管理 · 数据字典」，各自能快捷定位、整组勾选。
  */
 export function moduleGroups(tree: ResourceNode[]): ModuleGroup[] {
   const groups: ModuleGroup[] = []
@@ -125,10 +175,9 @@ export function moduleGroups(tree: ResourceNode[]): ModuleGroup[] {
       if (node.published && !SUPERADMIN_ONLY.has(node.code)) loose.push(toEntry(node))
       continue
     }
-    const modules = (node.children ?? [])
-      .filter(child => child.node_type === 'resource' && child.published && !SUPERADMIN_ONLY.has(child.code))
-      .map(toEntry)
+    const modules = grantableModules(node)
     if (modules.length) groups.push({ code: node.code, name: node.name, modules })
+    groups.push(...subDirectoryGroups(node))
   }
   if (loose.length) groups.push({ code: '_other', name: '其他', modules: loose })
   return groups
@@ -154,19 +203,45 @@ export function supports(entry: ModuleEntry, level: GrantLevel): boolean {
   return entry.levels.includes(level)
 }
 
-/** 当前档位下这一列是否勾选：档位逐档包含，高档自然覆盖低档。 */
+/** 当前档位下这一列（查看 / 导出 / 管理）是否勾选：按能力位判断，导出和管理互不包含。 */
 export function isChecked(current: GrantLevel, column: GrantLevel): boolean {
-  return rank(current) >= rank(column)
+  const need = levelBits(column)
+  return need > 0 && (levelBits(current) & need) === need
 }
 
 /**
- * 勾选或取消某一列后的新档位。
- * 勾上：升到这一列；取消：降到这个模块支持的、比这一列低的最高一档。
+ * 把能力位收成这个模块能存的档位：去掉模块没有的能力；没有导出动作的模块勾了管理就存 FULL，
+ * 和库里原有的 FULL 一致，不会凭空多出一条「FULL → MANAGE」的修改。
+ */
+export function normalizeForModule(entry: ModuleEntry, bits: number): GrantLevel {
+  const out = supportedBits(entry, bits)
+  const exportless = entry.levels.includes('MANAGE') && !entry.levels.includes('EXPORT')
+  return levelFromBits(exportless && out & CAP_MANAGE ? out | CAP_EXPORT : out)
+}
+
+/** 去掉这个模块没有的能力（没有导出动作就没有导出位，没有写操作就没有管理位）。 */
+function supportedBits(entry: ModuleEntry, bits: number): number {
+  let out = bits
+  if (!entry.levels.includes('EXPORT')) out &= ~CAP_EXPORT
+  if (!entry.levels.includes('MANAGE')) out &= ~CAP_MANAGE
+  return out
+}
+
+/**
+ * 勾选或取消某一列后的新档位。导出和管理各自独立开关，互不连带：
+ * 查看：勾上只给查看，取消清空整行；导出 / 管理：只开关这一项，空着时勾任意一项自动补上查看。
  */
 export function toggleColumn(entry: ModuleEntry, current: GrantLevel, column: GrantLevel): GrantLevel {
-  if (!isChecked(current, column)) return column
-  const lower = entry.levels.filter(level => rank(level) < rank(column))
-  return lower[lower.length - 1] ?? 'NONE'
+  const bits = levelBits(current)
+  if (column === 'READ') return bits & CAP_READ ? 'NONE' : normalizeForModule(entry, bits | CAP_READ)
+  const cap = levelBits(column) & ~CAP_READ
+  if (!cap) return current
+  return normalizeForModule(entry, bits & cap ? bits & ~cap : bits | cap | CAP_READ)
+}
+
+/** 行上的状态徽章：按模块实际有的能力显示（没有导出的模块存 FULL 也只显示「可管理」）。 */
+export function effectiveModuleLevel(entry: ModuleEntry, level: GrantLevel): GrantLevel {
+  return levelFromBits(supportedBits(entry, levelBits(level)))
 }
 
 /**
@@ -187,11 +262,11 @@ export function writesHint(entry: ModuleEntry): string {
 
 /** 一句话说明某个档位能做什么，用于用户的实际权限等只读展示。 */
 export function levelHint(entry: ModuleEntry, level: GrantLevel): string {
-  if (level === 'NONE') return '看不到这个模块'
-  if (level === 'READ') return '可查看'
-  if (level === 'EXPORT') return '可查看、导出 Excel'
-  const base = entry.levels.includes('EXPORT') ? '可查看、导出 Excel' : '可查看'
-  return entry.writes.length ? `${base}，还可${entry.writes.join('、')}` : base
+  const bits = levelBits(level)
+  if (!(bits & CAP_READ)) return '看不到这个模块'
+  const exportable = Boolean(bits & CAP_EXPORT) && entry.levels.includes('EXPORT')
+  const base = exportable ? '可查看、导出 Excel' : '可查看'
+  return bits & CAP_MANAGE && entry.writes.length ? `${base}，还可${entry.writes.join('、')}` : base
 }
 
 /** 该模块对这个角色是否锁定（不能授予），返回锁定原因。 */

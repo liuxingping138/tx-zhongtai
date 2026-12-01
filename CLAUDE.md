@@ -144,9 +144,9 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 - `thinktank-service`（库 `thinktank_db`）目前只有知识库（`app/knowledge/`，预留报告库、方案库）。菜单「智库 → 知识库」`/thinktank/knowledge`，
   单个文件的预览工作台 `/thinktank/knowledge/:id`。码表管理下的「智库码表」目录（`menu.codebook.thinktank`）目前没有子菜单
 - 两层授权：模块资源 `thinktank.knowledge` 决定能做什么（查看档：列表、详情、预览、收藏；导出档：导出、导出未定义、下载源文件；
-  完整档：上传、编辑、导入标签表、删除）；数据范围资源 `thinktank.file_type.*`、`thinktank.industry_type.*` 决定能碰哪些文件
+  管理档：上传、编辑、导入标签表、删除）；数据范围资源 `thinktank.file_type.*`、`thinktank.industry_type.*` 决定能碰哪些文件
   （IAM `app/domain/thinktank_catalog.py` 和服务 `app/knowledge/domain/scopes.py` 的编码一一对应，改一边要改另一边）。
-  范围档位按模块档位封顶（`KnowledgeAccess.from_levels`）；看和下载要文件类型命中、行业任一命中，编辑要文件的全部行业都有完整档。
+  范围档位按模块档位封顶，能力取交集（`app/common/levels.cap_level`：模块 MANAGE、范围 EXPORT → READ）；看和下载要文件类型命中、行业任一命中，编辑要文件的全部行业都有管理能力（MANAGE 或 FULL）。
   越权访问单条记录也记审计。取消收藏不查范围（范围收回后也能清掉自己的收藏）。预览、下载、收藏读记录用 `FOR KEY SHARE`（`repo.KEY_SHARE`），和删除互斥：删除在途时回 404，不在插日志、收藏时撞外键回 500
 - 编辑、导入标签表只校验改了的字段（`knowledge_write.changed_values`）：码表停用或改名的旧值留在记录上不挡保存。「导出未定义」带「版本号」列，导入时有改动的行版本对不上就跳过（三个库都是，`upload_utils.stale_version_reason`）；按名称定位时同名不止一条（资料库只数自己看得到的）也跳过，要求填文件ID
 - 文件存储 `app/core/storage.py`：配了 `THINKTANK_MINIO_ENDPOINT` 读写 MinIO（S3v4 签名，沿用原服务器的对象键），没配落本地卷 `thinktank-data`（`/data/thinktank`）；
@@ -220,7 +220,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
   展开的行按自己那条规则的创建日期算上线时间（同样只往前对齐、不往后挪），按网站一行的对齐（上一条）只管 `rule_id` 为空的行。
   展开后爬虫同事改了规则的网站编码：展开时按规则 ID 也取一遍已对上的行，那一行留在原编码下照常跟着规则走（用户定的），批次记 `moved` 让人核对；只按编码取会再展开一次、撞规则 ID 唯一索引，整次同步回滚、天天失败。
   要核对某天起的规则会怎样展开，用 `python -m app.cli.preview_source_expand --from <日期> --out <xlsx>`（policy-worker 里跑，只读），会标出同网站已有相同链接的信源
-- 统计页「爬虫配置统计」`/policy/crawler-config`（资源 `policy.crawler_config`：查看 / 导出 / 完整档才能「立即同步」）直接对信源表分组统计，不建快照。
+- 统计页「爬虫配置统计」`/policy/crawler-config`（资源 `policy.crawler_config`：查看 / 导出 / 管理档才能「立即同步」）直接对信源表分组统计，不建快照。
   用户每周给领导的是「省份 / 配置网站数量 / 总计」：信源表一行算一个（展开后一行一个栏目），按上线时间落在哪一期透视，省份随数据变化不写死。
   页面从上到下：一句话结论 + 五张卡 → 按周 / 月 / 季度 / 年的配置数量柱图（周是近 12 周、默认上周，因为同事周五建规则、周一汇报；
   月、季度只画今年的 12 个月、四个季度，默认当前这期，没到的期为 0；年从最早有数据的那年起）→ 信源表按省透视的已爬 / 未爬 / 异常（数字链到信源管理）。
@@ -243,7 +243,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 - 模板里 `@【列名】` 引用 Excel 当前行，`@【上传码表】` 引用码表全文；返回的 `[{字段: 值}]` 按「新增输出字段」解析，
   一个提问解析出多条就展开成多行。规则在 `app/domain/templating.py`，与旧系统一致，改了会影响已有模板的结果
 - 模板分政策、客户、招投标三类（`app/domain/categories.py`），类型也是授权单位：IAM 资源 `ai.category.*` 查看档能看这类模板和批量历史，
-  完整档才能新建、修改、试发、运行、停止、删除。这一层叠在 `ai.prompts` / `ai.batch_runs` 之上，服务层逐个检查，没授任何类型时列表为空。
+  有管理能力（MANAGE 或 FULL）才能新建、修改、试发、运行、停止、删除。这一层叠在 `ai.prompts` / `ai.batch_runs` 之上，服务层逐个检查，没授任何类型时列表为空。
   任务发起时把类型快照进 `prompt_category`，模板改类型不影响历史归属
 - 模板的码表可选上传文件或系统码表（`app/domain/code_tables.py`：政策类型、行业场景六级、一级行业 + 一级场景）。系统码表每次经
   codebook-service 的 `/internal/v1/code-tables/{name}` 实时取，取不到就报 503，绝不拿空码表去问；密钥 `CODEBOOK_AI_CALLER_SECRET` 两边共用。
@@ -292,25 +292,33 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 登录失败能对上账号的（没删的用户名）也记 `actor_id` 和显示名，对不上的只记输入的用户名；锁定原因分 `locked_account` / `locked_ip`，IP 限制由超级管理员在登录日志页解除（`/system/login-limits/unlock-ip`）。
 用户列表、用户详情、在线用户每行带 `can_manage`（`user_admin.manageable_ids`，规则同 `assert_can_manage_target`：不是超级管理员的管不了超级管理员），前端据此不给按钮，后端照旧拒绝。
 角色之外可以单独给某个人授权（`iam_user_grants`，用户详情里「单独授权」，PUT `/users/{id}/grants` 挂 `system.permissions:grant`）：
-实际权限 = 所有启用角色加单独授权，按模块取最高一档，口径在 `repositories/resources.py`：`list_effective_levels`（菜单、「我的权限」）和 `effective_level`（authorize 只查一个模块）是同一规则，改一处要改另一处；其他服务经 authorize 自动生效。「权限分配」永远不单独给人；删除用户时一起清掉。
+实际权限 = 所有启用角色加单独授权，按模块把能力取并集（一个给 EXPORT、一个给 MANAGE 合起来是 FULL，`domain/authorization.max_level`），口径在 `repositories/resources.py`：`list_effective_levels`（菜单、「我的权限」）和 `effective_level`（authorize 只查一个模块）是同一规则，改一处要改另一处；其他服务经 authorize 自动生效。「权限分配」永远不单独给人；删除用户时一起清掉。
 用户列表的「最近登录」读 `iam_users.last_login_at` / `last_login_ip`（登录成功时写），不靠会话表倒推：会话过期会被清理。密码连续输错被锁的账号在列表里显示「已锁定」，管理员可直接解锁（删 Redis 里账号维度的计数，IP 维度不动）。给人分配角色的所有入口
 （建人带角色、用户详情调角色、角色侧增删成员、复制角色）都要求 `system.permissions:grant`，
 而该资源只能授予超级管理员角色——这是防止「用户管理员给自己加超级管理员」的关键约束，改入口时不要放宽。
-权限页的模块分组、可选档位和中文说明都由 `frontend/src/permissions/catalog.ts` 从资源树推导。
+权限页的模块分组、可选档位和中文说明都由 `frontend/src/permissions/catalog.ts` 从资源树推导。目录下再分子目录的各成一组：
+码表的 9 个叶子挂在 `codebook.dictionary`（数据字典：政策类型、行业场景、省市区码表）和 `codebook.thinktank`（智库码表，6 个）两个子目录下，
+页面显示为「码表管理 · 数据字典」「码表管理 · 智库码表」，用户详情的 `group_name` 同样写成「父目录 · 子目录」（`domain/resource_groups.py`）。
+挪目录只改叶子的 `parent_id`，叶子编码不能改，否则已有授权对不上。
 
 **访问白名单（用户要求，按「权限的一种」做在 IAM）**：资源编码以 `IAM_NETWORK_RESTRICTED_PREFIXES`（默认 `thinktank.`）开头的模块只能在公司网络用。
 业务服务的 `build_permission_dependency(..., send_client_ip=True)` 把来源 IP（`platform_common.http_utils.client_ip`）随 `/internal/v1/authorize` 带给 IAM（同一请求里的 `resource_levels`、`authorize_request` 也带），
 IAM 在权限通过后由 `application/network_access.py` 核对：在 `IAM_OFFICE_NETWORKS`（公司出口 1.119.196.74）里直接放行；否则查 `iam_ip_whitelist` 里**这个人**没到期的（单个 IP 或不宽于 /24 的网段，每次现查、不缓存），
 都不中回 403 `NETWORK_DENIED`（`platform_common.errors.NetworkDeniedError`，故意不继承 `PermissionDeniedError`，免得范围查询把它吞成空结果），提示里带当前 IP；没带 IP 按拒绝。
-前端 `api/networkDenied.ts` + `main.ts` 的 403 回调跳 `/network-denied` 说明页。管理员在「系统管理 → 访问白名单」`/system/ip-whitelist`（资源 `system.ip_whitelist`：查看档看，完整档开通、修改 / 续期、删除，写操作进审计）
+前端 `api/networkDenied.ts` + `main.ts` 的 403 回调跳 `/network-denied` 说明页。管理员在「系统管理 → 访问白名单」`/system/ip-whitelist`（资源 `system.ip_whitelist`：查看档看，管理档开通、修改 / 续期、删除，写操作进审计）
 选人、填 IP、定有效期（常用时长、自定义 N 小时 / 天或指定到期时间；最短 10 分钟、最长 `IAM_WHITELIST_MAX_DAYS`），这一页本身不受网络限制。开通、修改、删除按用户管理的口径（`assert_can_manage_target`）：不是超级管理员的不能给自己开，也动不了超级管理员和权限比自己大的人。删除的账号鉴权直接不通过、列表也不显示他的白名单，行留着不删（和操作日志对得上）。P6 关掉（`IAM_NETWORK_GUARD_ENABLED=false`）。
 
 删除用户是逻辑删除：`status` 置 `UserStatus.DELETED`，同时吊销会话、清空角色，行保留以便操作日志对得上人。
 新写的用户查询（登录、列表、按名查找、改人前的存在性检查）都要排除 `DELETED`，
 否则已删账号会重新出现或能登录。
 
-没有授权记录时是 `NONE`，不表示另一档权限。已授权的三档逐档包含：`READ`（查看）< `EXPORT`（查看+导出）< `FULL`（含新增、编辑、导入）。新增模块时导出动作
-必须标 `GrantLevel.EXPORT`，`test_every_export_action_requires_export_tier` 会拦；前端导出按钮用 `auth.canExport`。
+没有授权记录时是 `NONE`，不表示另一档权限。档位按能力位算（`domain/authorization.LEVEL_BITS`，前端 `permissions/levels.ts` 同一套）：查看 1、导出 2、管理 4，
+`READ` = 查看，`EXPORT` = 查看+导出，`MANAGE` = 查看+管理（新增、编辑、导入等，不能导出），`FULL` = 三样都有。导出和管理互不包含，
+判定是「有效档位含所需档位的全部能力」（`level_satisfies`），比较操作人和目标谁权限大也是逐项能力比（`levels_dominated`）。
+库里原有的 `FULL` 授权不动、不掉权；动作清单里写操作一律要 `MANAGE`（迁移 `b4c8d2e6f013` 把 `iam_resource_actions` 的 `FULL` 改成 `MANAGE`），没有动作要求 `FULL`（`test_no_action_requires_the_combined_full_level`）。
+新增模块时导出动作必须标 `GrantLevel.EXPORT`、写操作标 `GrantLevel.MANAGE`，`test_every_export_action_requires_export_tier` 会拦；前端导出按钮用 `auth.canExport`，写操作按钮用 `auth.canFull`（判断的是管理能力）。
+业务服务自己解读档位的（智库 `app/common/levels.py`、AI `domain/categories.py`）按同一口径：能改 = MANAGE 或 FULL，能导出 = EXPORT 或 FULL。
+角色权限页的「导出」「管理」两列各自开关；没有导出动作的模块勾「管理」存 `FULL`（和存量授权一致，不出假修改）。智库数据权限每项是「查 / 导 / 管」三个独立开关，菜单档位没有的能力置灰。
 越权探针 `tests/authz_probe.py` 会自建 `越权探测-*` 角色与 `probe.*` 账号，在开发栈跑完记得清掉。
 
 ### 审计走 Outbox
@@ -379,7 +387,7 @@ worker 必须连接可出站的 gateway 网络以访问外部 MySQL，只有 int
   省份、一级行业精确比对（走各自的 B 树索引），关键词按字面包含；返回总字数上限 `CHARS_BUDGET`（500 万字），ai-service 按 `ROWS_CHARS_MAX` 同一个数在生成 Excel 前拦（413），
   超过 Excel 单元格上限 32000 字的格子预检时回 `warning`（批量任务按 Excel 跑会截断，定时打标不截断）
 - 打标会花钱，单独授权：改任务设置（模板、条数、每日费用上限）挂 `policy.ai_tagging:update`；打标调度任务的 `Job.cost_resource` 都是它，
-  任务调度改计划、立即执行除了 `system.scheduler` 还要它的完整档（`build_scheduler_router` 的 `check_permission`）。新增花钱的调度任务照此设 `cost_resource`
+  任务调度改计划、立即执行除了 `system.scheduler` 还要它的管理档（`build_scheduler_router` 的 `check_permission`）。新增花钱的调度任务照此设 `cost_resource`
 - 政策正文不进平台库：基础标签、解读详情里的「政策正文」由 `policy/application/policy_content.py`（`GET /base-tags/{id}/content`、`/interpretations/{id}/content`，各挂自己的 `read`）按 `source_content_id` 现读源库，
   用 `rules.clean_content` 提取成和打标同一口径的文字；源库单条实测 0.2 秒。读源库用 `source.read_page`：一次连接、连接 5 秒读 20 秒超时、不重试，
   不沿用同步任务的 30 秒连接、20 分钟读取和重试（人在页面上等，卡住的请求还占着线程）。没有源政策 ID 的行回 404「没有正文」，源库连不上回 503
@@ -390,7 +398,7 @@ worker 必须连接可出站的 gateway 网络以访问外部 MySQL，只有 int
   费用到上限没轮到的不记时间，下批接着做；AI 行只要人工验证过或改过就不再覆盖（`app/aitag/application/interpreting.py`）。
   待办（以及还没和码表比对的解读行）都有部分索引，查询条件写在 `policy.domain.models` 的 `awaiting_interpretation` 等函数里、和索引条件一字不差，
   常量用 `literal_execute` 直接写进 SQL：写成绑定参数的话通用执行计划用不上部分索引，几百万行时又是整表扫描（`tests/test_backlog_indexes.py` 会拦）
-- 新增场景不再逐行同步，按场景审核（菜单「新增场景审核」`/policy/scenario-candidates`，资源 `policy.scenario_candidates`：查看档看，完整档 `decide` 采纳 / 合并 / 驳回 / 改判，采纳、合并写码表还要 `codebook.scenarios:update`）。
+- 新增场景不再逐行同步，按场景审核（菜单「新增场景审核」`/policy/scenario-candidates`，资源 `policy.scenario_candidates`：查看档看，管理档 `decide` 采纳 / 合并 / 驳回 / 改判，采纳、合并写码表还要 `codebook.scenarios:update`）。
   解读行和码表比对、归成候选、套用决定都在 `app/policy/application/scenario_engine.py`：AI 每批写完（`interpreting._classify_new_rows` 扫「待归集」部分索引）、手工编辑（名称或编码变了）、导入后都走它，
   码表服务连不上时行留着 `scenario_state = ''`，`python -m app.cli.classify_scenarios`（policy-worker 里跑）补。比对用 codebook `/internal/v1/scenarios/lookup` 返回的 `kind` / `new_level`（`scenario_codes.classify`）：
   码表已有的回填编码，AI 说新增的改成「否」并在备注注明；三级行业不在码表的标「行业不在码表」；新场景按「第一个新出现的那一级」的场景路径归成候选（不分行业，和各级场景号全局唯一一致），

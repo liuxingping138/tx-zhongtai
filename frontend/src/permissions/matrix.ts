@@ -1,8 +1,11 @@
 import { isChecked, lockReason, supports, toggleColumn, type ModuleEntry, type ModuleGroup } from './catalog'
 import type { GrantLevel } from './levels'
 
-/** 角色权限矩阵的纯逻辑：谁被锁定、整组一列怎么勾、搜索与状态过滤怎么筛。组件只负责渲染。 */
-export type Column = Exclude<GrantLevel, 'NONE'> | 'DOWNLOAD'
+/**
+ * 角色权限矩阵的纯逻辑：谁被锁定、整组一列怎么勾、搜索与状态过滤怎么筛。组件只负责渲染。
+ * 四列各管一项能力：查看、下载原文件、导出、管理。导出和管理互不连带。
+ */
+export type Column = 'READ' | 'DOWNLOAD' | 'EXPORT' | 'MANAGE'
 export type Grants = Record<string, GrantLevel>
 export type PermissionStatusFilter = 'ALL' | 'OPEN' | 'CHANGED'
 
@@ -10,7 +13,7 @@ export const COLUMNS: { level: Column; label: string; sub: string; what: string 
   { level: 'READ', label: '查看', sub: '列表/详情', what: '打开菜单，看列表和详情' },
   { level: 'DOWNLOAD', label: '下载', sub: '原文件', what: '下载智库资料/报告/方案原文件（独立于导出 Excel）' },
   { level: 'EXPORT', label: '导出', sub: '导出 Excel', what: '导出当前列表或未定义清单 Excel' },
-  { level: 'FULL', label: '管理', sub: '增删改/导入', what: '新增、编辑、上传、导入等' },
+  { level: 'MANAGE', label: '管理', sub: '增删改/导入', what: '新增、编辑、上传、导入等（不含导出）' },
 ]
 
 export function levelOf(grants: Grants, code: string): GrantLevel {
@@ -150,7 +153,7 @@ export function columnState(
   return { checked: targets.length > 0 && on === targets.length, indeterminate: on > 0 && on < targets.length, empty: !targets.length }
 }
 
-/** 整组一列：没勾满就全部勾上（已有更高档的保留），已勾满再点一次全部取消这一列。没有可操作的行时返回 null。 */
+/** 整组一列：没勾满就全部勾上（其他列保持不变），已勾满再点一次全部取消这一列。没有可操作的行时返回 null。 */
 export function toggleGroupColumn(
   group: ModuleGroup, column: Column, grants: Grants, roleCode: string | undefined,
 ): Grants | null {

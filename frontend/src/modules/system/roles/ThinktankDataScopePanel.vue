@@ -2,8 +2,8 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { InfoFilled } from '@element-plus/icons-vue'
 
-import { LEVEL_TEXT, rank, type ModuleEntry, type ModuleGroup } from '@/permissions/catalog'
-import type { GrantLevel } from '@/permissions/levels'
+import { LEVEL_TEXT, type ModuleEntry, type ModuleGroup } from '@/permissions/catalog'
+import { levelWithin, type GrantLevel } from '@/permissions/levels'
 import { levelOf, openedCount, type Grants } from '@/permissions/matrix'
 import {
   applyDimensionAllMode,
@@ -93,13 +93,13 @@ function clearAllScopes() {
 }
 
 function onSetItem(item: ModuleEntry, level: GrantLevel) {
-  if (props.disabled || rank(level) > rank(activeMenuLevel.value)) return
+  if (props.disabled || !levelWithin(level, activeMenuLevel.value)) return
   if (level !== 'NONE' && !item.levels.includes(level)) return
   emit('update:modelValue', { ...props.modelValue, [item.code]: level })
 }
 
 function onBatchSet(dim: ModuleGroup, level: GrantLevel) {
-  if (props.disabled || rank(level) > rank(activeMenuLevel.value)) return
+  if (props.disabled || !levelWithin(level, activeMenuLevel.value)) return
   forcedCustom[dim.code] = true
   emit('update:modelValue', setDimensionLevel(dim, props.modelValue, level))
 }
@@ -221,10 +221,16 @@ function onBatchSet(dim: ModuleGroup, level: GrantLevel) {
           </el-button>
           <el-button
             size="small"
+            @click="quickOpenLibrary('MANAGE')"
+          >
+            开通「查看和管理」
+          </el-button>
+          <el-button
+            size="small"
             type="primary"
             @click="quickOpenLibrary('FULL')"
           >
-            开通「可管理」
+            开通「全部权限」
           </el-button>
         </div>
       </div>

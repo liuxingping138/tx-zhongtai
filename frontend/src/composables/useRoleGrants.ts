@@ -6,7 +6,7 @@ import { getRole, listResourceTree, listRoleGrants, replaceRoleGrants } from '@/
 import type { ResourceNode, RoleItem } from '@/api/types'
 import {
   capabilityModules,
-  formatGrantLevel,
+  grantChangeLine,
   isThinktankDownloadCode,
   moduleGroups,
   moduleNames,
@@ -179,7 +179,7 @@ export function useRoleGrants(options: RoleGrantsOptions) {
     const summary = changes.value
       .map(
         item =>
-          `${item.label ?? names.value[item.code] ?? item.code}：${formatGrantLevel(item.code, item.from)} → ${formatGrantLevel(item.code, item.to)}`,
+          grantChangeLine(item.label ?? names.value[item.code] ?? item.code, item.code, item.from, item.to),
       )
       .join('\n')
     saving.value = true

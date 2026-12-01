@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ArrowDown, ArrowRight, Lock } from '@element-plus/icons-vue'
 
-import { lockReason, writesHint, type ModuleEntry, type ModuleGroup } from '@/permissions/catalog'
+import { effectiveModuleLevel, lockReason, writesHint, type ModuleEntry, type ModuleGroup } from '@/permissions/catalog'
 import type { GrantLevel } from '@/permissions/levels'
 import {
   COLUMNS,
@@ -29,7 +29,8 @@ const SHORT_LEVEL_TEXT: Record<GrantLevel, string> = {
   NONE: '',
   READ: '仅查看',
   EXPORT: '可导出',
-  FULL: '可管理',
+  MANAGE: '可管理',
+  FULL: '导出+管理',
 }
 
 /**
@@ -72,6 +73,8 @@ const allCollapsed = computed(
 )
 
 const levelOf = (code: string) => grantLevel(props.modelValue, code)
+/** 行状态徽章按模块实际有的能力显示：没有导出动作的模块存 FULL，也只显示「可管理」。 */
+const badgeLevel = (module: ModuleEntry) => effectiveModuleLevel(module, levelOf(module.code))
 const changed = (module: ModuleEntry) => isModuleChanged(module, props.modelValue, props.original)
 const downloadOn = (module: ModuleEntry) => isDownloadEnabled(module, props.modelValue)
 const locked = (module: ModuleEntry) => isLocked(module, props.roleCode)
@@ -264,9 +267,9 @@ onBeforeUnmount(() => {
               <span
                 v-if="levelOf(module.code) !== 'NONE'"
                 class="perm-level-pill"
-                :class="`is-${levelOf(module.code).toLowerCase()}`"
+                :class="`is-${badgeLevel(module).toLowerCase()}`"
               >
-                {{ SHORT_LEVEL_TEXT[levelOf(module.code)] }}
+                {{ SHORT_LEVEL_TEXT[badgeLevel(module)] }}
               </span>
               <span
                 v-if="downloadOn(module)"
@@ -354,9 +357,9 @@ onBeforeUnmount(() => {
             <span
               v-if="levelOf(module.code) !== 'NONE'"
               class="perm-level-pill"
-              :class="`is-${levelOf(module.code).toLowerCase()}`"
+              :class="`is-${badgeLevel(module).toLowerCase()}`"
             >
-              {{ SHORT_LEVEL_TEXT[levelOf(module.code)] }}
+              {{ SHORT_LEVEL_TEXT[badgeLevel(module)] }}
             </span>
           </div>
           <PermissionCells

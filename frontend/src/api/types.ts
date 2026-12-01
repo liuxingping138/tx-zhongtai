@@ -35,7 +35,7 @@ export interface MePayload {
 
 export interface ResourceLevel {
   code: string
-  level: 'READ' | 'EXPORT' | 'FULL'
+  level: 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'
 }
 
 export interface MenuItem {
@@ -108,7 +108,7 @@ export interface RoleItem {
   /** 角色分给了几个人（含已停用账号）。 */
   member_count?: number
   /** 已发布模块上各档的数量：仅查看 / 查看和导出 / 可管理。 */
-  grant_counts?: { read: number; export: number; full: number }
+  grant_counts?: { read: number; export: number; manage?: number; full: number }
   status: 'active' | 'disabled'
   is_builtin: boolean
   version: number
@@ -119,7 +119,7 @@ export interface RoleItem {
 export interface GrantItem {
   resource_code: string
   resource_name?: string
-  level: 'NONE' | 'READ' | 'EXPORT' | 'FULL'
+  level: 'NONE' | 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'
 }
 
 export interface AuditEventItem {
@@ -171,7 +171,7 @@ export interface EffectivePermission {
   resource_code: string
   resource_name: string
   group_name: string
-  level: 'NONE' | 'READ' | 'EXPORT' | 'FULL'
+  level: 'NONE' | 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'
   /** role_id 为 null 的是单独授权，role_name 写「单独授权」。 */
-  sources: { role_id: string | null; role_name: string; level: 'READ' | 'EXPORT' | 'FULL'; active: boolean }[]
+  sources: { role_id: string | null; role_name: string; level: 'READ' | 'EXPORT' | 'MANAGE' | 'FULL'; active: boolean }[]
 }

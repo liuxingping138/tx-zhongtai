@@ -25,12 +25,12 @@ const entry = (code: string, name: string, levels: ModuleEntry['levels'], downlo
   writes: [],
   ...(downloadCode ? { downloadCode } : {}),
 })
-const sources = entry('policy.sources', '信源管理', ['READ', 'EXPORT', 'FULL'])
-const tags = entry('policy.base_tags', '基础标签', ['READ', 'EXPORT', 'FULL'])
+const sources = entry('policy.sources', '信源管理', ['NONE', 'READ', 'EXPORT', 'MANAGE', 'FULL'])
+const tags = entry('policy.base_tags', '基础标签', ['NONE', 'READ', 'EXPORT', 'MANAGE', 'FULL'])
 const audit = entry('system.audit', '操作日志', ['READ'])
-const perms = entry('system.permissions', '权限分配', ['READ', 'FULL'])
-const knowledge = entry('thinktank.knowledge', '资料库', ['READ', 'EXPORT', 'FULL'], 'thinktank.knowledge.download')
-const reports = entry('thinktank.reports', '报告库', ['READ', 'EXPORT', 'FULL'], 'thinktank.reports.download')
+const perms = entry('system.permissions', '权限分配', ['NONE', 'READ', 'MANAGE'])
+const knowledge = entry('thinktank.knowledge', '资料库', ['NONE', 'READ', 'EXPORT', 'MANAGE', 'FULL'], 'thinktank.knowledge.download')
+const reports = entry('thinktank.reports', '报告库', ['NONE', 'READ', 'EXPORT', 'MANAGE', 'FULL'], 'thinktank.reports.download')
 const policy: ModuleGroup = { code: 'policy', name: '政策', modules: [sources, tags] }
 const system: ModuleGroup = { code: 'system', name: '系统管理', modules: [audit] }
 const thinktank: ModuleGroup = { code: 'thinktank', name: '智库', modules: [knowledge, reports] }
@@ -54,17 +54,26 @@ describe('filterCapabilities', () => {
 })
 
 describe('toggleCell', () => {
-  it('勾「管理」自动带上低档，取消「查看」整行清空', () => {
-    const on = toggleCell(sources, 'FULL', {}, undefined)
-    expect(on).toEqual({ 'policy.sources': 'FULL' })
+  it('勾「管理」自动补上查看、不带导出，取消「查看」整行清空', () => {
+    const on = toggleCell(sources, 'MANAGE', {}, undefined)
+    expect(on).toEqual({ 'policy.sources': 'MANAGE' })
     expect(toggleCell(sources, 'READ', on!, undefined)).toEqual({ 'policy.sources': 'NONE' })
+  })
+  it('导出列和管理列互不干扰', () => {
+    const both = toggleCell(sources, 'EXPORT', { 'policy.sources': 'MANAGE' }, undefined)
+    expect(both).toEqual({ 'policy.sources': 'FULL' })
+    expect(toggleCell(sources, 'EXPORT', both!, undefined)).toEqual({ 'policy.sources': 'MANAGE' })
+    expect(toggleCell(sources, 'MANAGE', both!, undefined)).toEqual({ 'policy.sources': 'EXPORT' })
+    expect(isColumnChecked(sources, 'EXPORT', { 'policy.sources': 'MANAGE' })).toBe(false)
+    expect(isColumnChecked(sources, 'MANAGE', { 'policy.sources': 'MANAGE' })).toBe(true)
   })
   it('这个菜单没有的操作不能勾', () => {
     expect(toggleCell(audit, 'EXPORT', {}, undefined)).toBeNull()
   })
   it('权限分配只有超级管理员角色能勾', () => {
-    expect(toggleCell(perms, 'FULL', {}, 'editor')).toBeNull()
-    expect(toggleCell(perms, 'FULL', {}, 'superadmin')).toEqual({ 'system.permissions': 'FULL' })
+    expect(toggleCell(perms, 'MANAGE', {}, 'editor')).toBeNull()
+    // 没有导出动作的模块勾管理存 FULL，和库里原有的授权一致
+    expect(toggleCell(perms, 'MANAGE', {}, 'superadmin')).toEqual({ 'system.permissions': 'FULL' })
   })
   it('下载列与导出列完全独立：勾下载自动补查看、取消下载不影响导出、取消查看自动清空下载', () => {
     expect(toggleCell(sources, 'DOWNLOAD', {}, undefined)).toBeNull()
@@ -107,7 +116,7 @@ describe('整组一列', () => {
       'thinktank.reports.download': 'NONE',
     })
   })
-  it('没勾满时全部勾上，已有更高档的保留', () => {
+  it('没勾满时全部勾上，其他列保持不变', () => {
     const grants: Grants = { 'policy.sources': 'FULL' }
     expect(toggleGroupColumn(policy, 'EXPORT', grants, undefined)).toEqual({
       'policy.sources': 'FULL',
@@ -122,8 +131,15 @@ describe('整组一列', () => {
     })
   })
   it('整组都没有这项操作时没有可操作的行', () => {
-    expect(toggleGroupColumn(system, 'FULL', {}, undefined)).toBeNull()
-    expect(columnState(system, 'FULL', {}, undefined).empty).toBe(true)
+    expect(toggleGroupColumn(system, 'MANAGE', {}, undefined)).toBeNull()
+    expect(columnState(system, 'MANAGE', {}, undefined).empty).toBe(true)
+  })
+  it('整组勾管理不连带导出，已能导出的保留导出', () => {
+    const grants: Grants = { 'policy.sources': 'EXPORT' }
+    expect(toggleGroupColumn(policy, 'MANAGE', grants, undefined)).toEqual({
+      'policy.sources': 'FULL',
+      'policy.base_tags': 'MANAGE',
+    })
   })
   it('状态区分全选、半选和未选', () => {
     expect(columnState(policy, 'READ', {}, undefined)).toEqual({ checked: false, indeterminate: false, empty: false })

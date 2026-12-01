@@ -24,7 +24,7 @@ const GROUPS: ModuleGroup[] = [
     code: 'policy',
     name: '政策',
     modules: [
-      entry('policy.sources', '信源管理', ['NONE', 'READ', 'EXPORT', 'FULL'], ['新增', '编辑']),
+      entry('policy.sources', '信源管理', ['NONE', 'READ', 'EXPORT', 'MANAGE', 'FULL'], ['新增', '编辑']),
       entry('policy.crawler', '爬虫监测', ['NONE', 'READ', 'EXPORT']),
     ],
   },
@@ -32,7 +32,7 @@ const GROUPS: ModuleGroup[] = [
     code: 'thinktank',
     name: '智库',
     modules: [
-      entry('thinktank.knowledge', '资料库', ['NONE', 'READ', 'EXPORT', 'FULL'], ['上传文件'], 'thinktank.knowledge.download'),
+      entry('thinktank.knowledge', '资料库', ['NONE', 'READ', 'EXPORT', 'MANAGE', 'FULL'], ['上传文件'], 'thinktank.knowledge.download'),
     ],
   },
 ]
@@ -52,7 +52,7 @@ describe('PermissionTable', () => {
     const wrapper = mount(PermissionTable, {
       props: {
         groups: GROUPS,
-        modelValue: { 'policy.sources': 'FULL', 'thinktank.knowledge': 'EXPORT' },
+        modelValue: { 'policy.sources': 'MANAGE', 'thinktank.knowledge': 'EXPORT' },
         original: { 'policy.sources': 'READ', 'thinktank.knowledge': 'EXPORT' },
         disabled: false,
         scopeBadges: { 'thinktank.knowledge': '范围：文件 10/16 · 行业 8/12' },
@@ -103,5 +103,19 @@ describe('PermissionTable', () => {
       'thinktank.knowledge': 'EXPORT',
       'thinktank.knowledge.download': 'READ',
     })
+  })
+
+  it('导出、管理两列互不连带：只管理时导出不勾，勾导出只加导出，取消管理只去管理', async () => {
+    const wrapper = mount(PermissionTable, {
+      props: { groups: GROUPS, modelValue: { 'policy.sources': 'MANAGE' }, original: {}, disabled: false },
+      global: { stubs: STUBS },
+    })
+    const box = (label: string) => wrapper.find(`input[aria-label="${label}"]`)
+    expect((box('信源管理 导出').element as HTMLInputElement).checked).toBe(false)
+    expect((box('信源管理 管理').element as HTMLInputElement).checked).toBe(true)
+    await box('信源管理 导出').trigger('change')
+    await box('信源管理 管理').trigger('change')
+    const updates = wrapper.emitted('update:modelValue') ?? []
+    expect(updates.map(args => (args[0] as Record<string, string>)['policy.sources'])).toEqual(['FULL', 'READ'])
   })
 })

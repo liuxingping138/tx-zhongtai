@@ -2,8 +2,11 @@ import { describe, expect, it } from 'vitest'
 
 import type { ResourceNode } from '@/api/types'
 import {
+  capabilityChangeText,
   capabilityModules,
+  effectiveModuleLevel,
   formatGrantLevel,
+  grantChangeLine,
   isChecked,
   isThinktankDownloadCode,
   levelHint,
@@ -40,10 +43,10 @@ const tree: ResourceNode[] = [
         code: 'policy.sources',
         name: '信源管理',
         // 故意打乱顺序：后端按编码字母序返回，页面要按「先增后改」展示。
-        actions: [action('purge', 'FULL'), action('export', 'EXPORT'), action('import', 'FULL'), action('list', 'READ'), action('update', 'FULL'), action('create', 'FULL'), action('read', 'READ')],
+        actions: [action('purge', 'MANAGE'), action('export', 'EXPORT'), action('import', 'MANAGE'), action('list', 'READ'), action('update', 'MANAGE'), action('create', 'MANAGE'), action('read', 'READ')],
       }),
       node({ code: 'policy.crawler_monitoring', name: '爬虫监测', actions: [action('list', 'READ'), action('export', 'EXPORT')] }),
-      node({ code: 'system.users', name: '用户管理', actions: [action('list', 'READ'), action('create', 'FULL')] }),
+      node({ code: 'system.users', name: '用户管理', actions: [action('list', 'READ'), action('create', 'MANAGE')] }),
     ],
   }),
   node({ code: 'customer', name: '客户', node_type: 'directory', published: false, children: [] }),
@@ -68,28 +71,100 @@ describe('moduleGroups', () => {
     expect(groups[0]!.modules.map(module => module.name)).toEqual(['信源管理', '爬虫监测', '用户管理'])
   })
 
-  it('按模块实际动作给档位：没有导出就没有「导出」，没有写操作就没有「管理」', () => {
-    expect(sources.levels).toEqual(['NONE', 'READ', 'EXPORT', 'FULL'])
+  it('按模块实际动作给档位：没有导出就没有「导出」，没有写操作就没有「管理」，两样都有才有 FULL', () => {
+    expect(sources.levels).toEqual(['NONE', 'READ', 'EXPORT', 'MANAGE', 'FULL'])
     expect(crawler.levels).toEqual(['NONE', 'READ', 'EXPORT'])
-    expect(users.levels).toEqual(['NONE', 'READ', 'FULL'])
+    expect(users.levels).toEqual(['NONE', 'READ', 'MANAGE'])
+  })
+
+  it('旧清单里写操作要 FULL 的也认成「管理」', () => {
+    const legacy = moduleGroups([
+      node({
+        code: 'ai',
+        name: 'AI',
+        node_type: 'directory',
+        children: [node({ code: 'ai.models', name: '模型配置', actions: [action('list', 'READ'), action('update', 'FULL')] })],
+      }),
+    ])[0]!.modules[0]!
+    expect(legacy.levels).toEqual(['NONE', 'READ', 'MANAGE'])
+    expect(legacy.writes).toEqual(['编辑'])
+  })
+
+  it('目录下的子目录各成一组，名称写成「父目录 · 子目录」', () => {
+    const codebook = node({
+      code: 'codebook',
+      name: '码表管理',
+      node_type: 'directory',
+      children: [
+        node({
+          code: 'codebook.dictionary',
+          name: '数据字典',
+          node_type: 'directory',
+          children: [
+            node({ code: 'codebook.policy_types', name: '政策类型码表', actions: [action('list', 'READ')] }),
+            node({ code: 'codebook.scenarios', name: '行业场景码表', actions: [action('list', 'READ')] }),
+            node({ code: 'codebook.area_codes', name: '省市区码表', actions: [action('list', 'READ')] }),
+          ],
+        }),
+        node({
+          code: 'codebook.thinktank',
+          name: '智库码表',
+          node_type: 'directory',
+          children: [node({ code: 'codebook.thinktank_industries', name: '行业类别码表', actions: [action('list', 'READ')] })],
+        }),
+        node({ code: 'codebook.empty', name: '空目录', node_type: 'directory', children: [] }),
+      ],
+    })
+    const groups = moduleGroups([codebook])
+    expect(groups.map(group => [group.code, group.name, group.modules.length])).toEqual([
+      ['codebook.dictionary', '码表管理 · 数据字典', 3],
+      ['codebook.thinktank', '码表管理 · 智库码表', 1],
+    ])
+    expect(moduleNames(groups)['codebook.area_codes']).toBe('码表管理 · 数据字典 / 省市区码表')
   })
 })
 
 describe('勾选规则', () => {
-  it('勾后面的列自动包含前面的列', () => {
-    expect(toggleColumn(sources, 'NONE', 'FULL')).toBe('FULL')
-    expect(isChecked('FULL', 'READ')).toBe(true)
+  it('空着时勾导出或管理自动补上查看', () => {
+    expect(toggleColumn(sources, 'NONE', 'MANAGE')).toBe('MANAGE')
+    expect(toggleColumn(sources, 'NONE', 'EXPORT')).toBe('EXPORT')
+    expect(isChecked('MANAGE', 'READ')).toBe(true)
+    expect(isChecked('MANAGE', 'EXPORT')).toBe(false)
     expect(isChecked('FULL', 'EXPORT')).toBe(true)
+    expect(isChecked('FULL', 'MANAGE')).toBe(true)
+    expect(isChecked('EXPORT', 'MANAGE')).toBe(false)
   })
 
-  it('取消某一列降到比它低的最高一档', () => {
-    expect(toggleColumn(sources, 'FULL', 'FULL')).toBe('EXPORT')
-    expect(toggleColumn(sources, 'FULL', 'EXPORT')).toBe('READ')
+  it('导出和管理各自开关，互不连带', () => {
+    expect(toggleColumn(sources, 'EXPORT', 'MANAGE')).toBe('FULL')
+    expect(toggleColumn(sources, 'MANAGE', 'EXPORT')).toBe('FULL')
+    expect(toggleColumn(sources, 'FULL', 'EXPORT')).toBe('MANAGE')
+    expect(toggleColumn(sources, 'FULL', 'MANAGE')).toBe('EXPORT')
+    expect(toggleColumn(sources, 'MANAGE', 'MANAGE')).toBe('READ')
+  })
+
+  it('取消查看清空整行', () => {
+    expect(toggleColumn(sources, 'FULL', 'READ')).toBe('NONE')
     expect(toggleColumn(sources, 'EXPORT', 'READ')).toBe('NONE')
+    expect(toggleColumn(sources, 'NONE', 'READ')).toBe('READ')
   })
 
-  it('没有导出档的模块取消「管理」直接回到仅查看', () => {
-    expect(toggleColumn(users, 'FULL', 'FULL')).toBe('READ')
+  it('没有导出动作的模块勾「管理」存 FULL，和存量授权一致，不出现假修改', () => {
+    expect(toggleColumn(users, 'READ', 'MANAGE')).toBe('FULL')
+    expect(toggleColumn(users, 'NONE', 'MANAGE')).toBe('FULL')
+    expect(toggleColumn(users, 'FULL', 'MANAGE')).toBe('READ')
+    expect(toggleColumn(users, 'MANAGE', 'MANAGE')).toBe('READ')
+    expect(effectiveModuleLevel(users, 'FULL')).toBe('MANAGE')
+    expect(effectiveModuleLevel(crawler, 'FULL')).toBe('EXPORT')
+    expect(effectiveModuleLevel(sources, 'NONE')).toBe('NONE')
+  })
+
+  it('保存确认写明加了、去了哪项能力', () => {
+    expect(capabilityChangeText('policy.sources', 'FULL', 'MANAGE')).toBe('−导出')
+    expect(capabilityChangeText('policy.sources', 'EXPORT', 'MANAGE')).toBe('−导出 +管理')
+    expect(capabilityChangeText('policy.sources', 'NONE', 'READ')).toBe('+查看')
+    expect(capabilityChangeText('thinktank.reports.download', 'NONE', 'READ')).toBe('')
+    expect(grantChangeLine('信源管理', 'policy.sources', 'FULL', 'MANAGE')).toBe('信源管理：全部权限 → 查看和管理（−导出）')
   })
 })
 
@@ -110,6 +185,8 @@ describe('说明文字', () => {
     expect(levelHint(sources, 'READ')).toBe('可查看')
     expect(levelHint(sources, 'EXPORT')).toBe('可查看、导出 Excel')
     expect(levelHint(users, 'FULL')).toBe('可查看，还可新增')
+    expect(levelHint(sources, 'MANAGE')).toBe('可查看，还可新增、编辑、导入 Excel、清空全表（仅超级管理员）')
+    expect(levelHint(sources, 'FULL')).toContain('可查看、导出 Excel，还可新增')
   })
 })
 
@@ -154,7 +231,7 @@ describe('moduleNames', () => {
           node({
             code: 'thinktank.reports',
             name: '报告库',
-            actions: [action('list', 'READ'), action('export', 'EXPORT'), action('create', 'FULL'), action('upload_tags', 'FULL')],
+            actions: [action('list', 'READ'), action('export', 'EXPORT'), action('create', 'MANAGE'), action('upload_tags', 'MANAGE')],
             children: [
               node({
                 code: 'thinktank.reports.download',

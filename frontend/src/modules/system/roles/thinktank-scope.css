@@ -84,6 +84,7 @@
 
 .tt-lib-pill__badge.is-read,
 .tt-lib-pill__badge.is-export,
+.tt-lib-pill__badge.is-manage,
 .tt-lib-pill__badge.is-full {
   background: var(--zt-blue-600);
   color: var(--zt-on-primary);
@@ -466,11 +467,13 @@
   background: var(--zt-success);
 }
 
+.tt-item-card.is-manage,
 .tt-item-card.is-full {
   background: color-mix(in srgb, var(--el-color-primary-light-9) 70%, var(--zt-panel));
   border-color: var(--el-color-primary-light-7);
 }
 
+.tt-item-card.is-manage::before,
 .tt-item-card.is-full::before {
   background: var(--zt-blue-600);
 }
@@ -553,13 +556,6 @@
   background: var(--zt-panel);
 }
 
-.tt-seg__btn.is-active.is-none {
-  background: var(--zt-panel);
-  color: var(--zt-ink-500);
-  font-weight: 650;
-  box-shadow: var(--zt-shadow);
-}
-
 .tt-seg__btn.is-active.is-read {
   background: var(--zt-panel);
   color: var(--zt-ink-900);
@@ -573,7 +569,7 @@
   font-weight: 650;
 }
 
-.tt-seg__btn.is-active.is-full {
+.tt-seg__btn.is-active.is-manage {
   background: var(--zt-blue-600);
   color: var(--zt-on-primary);
   font-weight: 650;
