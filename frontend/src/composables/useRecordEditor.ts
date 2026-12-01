@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowRef, type ComputedRef, type Ref, type ShallowRef } from 'vue'
 import { ElMessage } from 'element-plus'
 
-import { errorMessage, isStaleConflict } from '@/api/errors'
+import { errorMessage, isStaleConflict, markShown } from '@/api/errors'
 import type { EditorGroup } from '@/components/editorGroups'
 import { useUnsavedForm } from './useUnsavedForm'
 
@@ -102,6 +102,8 @@ export function useRecordEditor<Row extends object>(options: RecordEditorOptions
       await options.refresh()
     } catch (error) {
       if (isStaleConflict(error)) {
+        // 抽屉里已经写明冲突，请求层就不再弹通用的「数据已被修改」
+        markShown(error)
         saveError.value = CONFLICT_TEXT
         await options.refresh()
       } else {

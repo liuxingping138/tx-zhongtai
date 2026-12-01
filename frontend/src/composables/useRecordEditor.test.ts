@@ -5,6 +5,8 @@ const message = vi.hoisted(() => ({ success: vi.fn() }))
 vi.mock('vue-router', () => ({ onBeforeRouteLeave: vi.fn() }))
 vi.mock('element-plus', () => ({ ElMessage: message, ElMessageBox: { confirm: vi.fn() } }))
 
+import { wasShown } from '@/api/errors'
+
 import { CONFLICT_TEXT, useRecordEditor, type RecordForm } from './useRecordEditor'
 
 interface Row { id: string; version: number; name: string; status?: string }
@@ -72,6 +74,8 @@ describe('useRecordEditor', () => {
     expect(editor.visible.value).toBe(true)
     expect(editor.form.name).toBe('草稿')
     expect(editor.saveError.value).toBe(CONFLICT_TEXT)
+    // 抽屉已提示冲突：请求层不再补一条通用的 409 提示
+    expect(wasShown(conflict)).toBe(true)
     expect(refresh).toHaveBeenCalledOnce()
     expect(editor.saving.value).toBe(false)
   })
