@@ -14,6 +14,7 @@ import {
   PROPOSAL_RESULT_OPTIONS,
   PROVINCE_FALLBACK,
   UPLOAD_ACCEPT,
+  uploadSizeError,
 } from '../shared/options'
 import {
   BIDDING_METHOD_FALLBACK,
@@ -68,7 +69,13 @@ const { markSaved, close: closeDialog, beforeClose } = useUnsavedForm(
 )
 
 function onPickFile(uploadFile: UploadFile) {
-  selectedFile.value = uploadFile.raw ?? null
+  const raw = uploadFile.raw ?? null
+  const tooBig = raw ? uploadSizeError(raw) : ''
+  if (tooBig) {
+    ElMessage.warning(tooBig)
+    return false
+  }
+  selectedFile.value = raw
   return false
 }
 

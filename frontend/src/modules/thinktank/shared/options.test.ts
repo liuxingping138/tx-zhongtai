@@ -17,6 +17,8 @@ import {
   splitPipeTags,
   suffixTagType,
   TAG_STATUS_OPTIONS,
+  UPLOAD_MAX_BYTES,
+  uploadSizeError,
   YES_NO_OPTIONS,
 } from './options'
 
@@ -70,5 +72,12 @@ describe('thinktank shared options helpers', () => {
     expect(joinWhoWhen('张三', '2026-01-01', v => v)).toBe('张三 · 2026-01-01')
     expect(joinWhoWhen('张三', '', v => v)).toBe('张三')
     expect(joinWhoWhen('', '', v => v)).toBe('—')
+  })
+
+  it('选文件时按服务端同一个 50MB 上限拦下超大文件', () => {
+    expect(uploadSizeError({ size: UPLOAD_MAX_BYTES })).toBe('')
+    expect(uploadSizeError({ size: 0 })).toBe('')
+    expect(uploadSizeError({ size: UPLOAD_MAX_BYTES + 1 })).toContain('超过单个 50MB 的上限')
+    expect(uploadSizeError({ size: 60 * 1024 * 1024 })).toContain('60.0MB')
   })
 })

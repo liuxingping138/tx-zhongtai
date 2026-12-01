@@ -6,7 +6,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { errorMessage } from '@/api/errors'
 import { uploadKnowledgeFile } from '@/api/thinktank'
 import { useUnsavedForm } from '@/composables/useUnsavedForm'
-import { preferOptions, scopedOptions, UPLOAD_ACCEPT } from '../shared/options'
+import { preferOptions, scopedOptions, UPLOAD_ACCEPT, uploadSizeError } from '../shared/options'
 import {
   DEPARTMENT_OPTIONS,
   EDITABLE_FILE_TYPE_OPTIONS,
@@ -93,7 +93,13 @@ const { markSaved, close: closeDialog, beforeClose } = useUnsavedForm(
 )
 
 function onPickFile(uploadFile: UploadFile) {
-  selectedFile.value = uploadFile.raw ?? null
+  const raw = uploadFile.raw ?? null
+  const tooBig = raw ? uploadSizeError(raw) : ''
+  if (tooBig) {
+    ElMessage.warning(tooBig)
+    return false
+  }
+  selectedFile.value = raw
   return false
 }
 

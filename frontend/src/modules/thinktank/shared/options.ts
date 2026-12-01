@@ -34,6 +34,18 @@ export const TAG_STATUS_OPTIONS = ['已定义', '未定义'] as const
 
 export const UPLOAD_ACCEPT = '.pdf,.xlsx,.xls,.docx,.doc,.pptx,.ppt,.txt,.csv,.md'
 
+/**
+ * 单个文件上限，和服务端 THINKTANK_UPLOAD_MAX_BYTES 默认值一致（50MB）。选文件时就拦：超过网关上限的请求被网关直接退回，
+ * 回的不是接口的中文说明，只能显示「请求失败」，而且要先把几十 MB 传完（出口只有 3～4 Mbps）才知道。服务端照样校验。
+ */
+export const UPLOAD_MAX_BYTES = 50 * 1024 * 1024
+
+/** 超过单个上限时返回提示，没超返回空串。 */
+export function uploadSizeError(file: Pick<File, 'size'>): string {
+  if (file.size <= UPLOAD_MAX_BYTES) return ''
+  return `文件 ${(file.size / 1024 / 1024).toFixed(1)}MB，超过单个 50MB 的上限，请压缩或拆分后再上传`
+}
+
 function dedupe(items: readonly string[]): string[] {
   const seen = new Set<string>()
   const out: string[] = []

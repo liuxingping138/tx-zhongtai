@@ -13,6 +13,7 @@ import {
   preferOptions,
   PROVINCE_FALLBACK,
   UPLOAD_ACCEPT,
+  uploadSizeError,
   YES_NO_OPTIONS,
 } from '../shared/options'
 import { REPORT_TYPE_FALLBACK, type ReportDynamicOptions } from './fields'
@@ -85,7 +86,13 @@ const { markSaved, close: closeDialog, beforeClose } = useUnsavedForm(
 )
 
 function onPickFile(uploadFile: UploadFile) {
-  selectedFile.value = uploadFile.raw ?? null
+  const raw = uploadFile.raw ?? null
+  const tooBig = raw ? uploadSizeError(raw) : ''
+  if (tooBig) {
+    ElMessage.warning(tooBig)
+    return false
+  }
+  selectedFile.value = raw
   return false
 }
 
