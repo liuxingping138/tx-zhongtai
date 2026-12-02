@@ -5,6 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime
 
+from platform_common.filters import contains_ilike
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -68,8 +69,8 @@ async def search_users(session: AsyncSession, keyword: str) -> list[User]:
     stmt = select(User).where(User.status == UserStatus.ACTIVE)
     text = keyword.strip()
     if text:
-        pattern = f"%{text}%"
-        stmt = stmt.where(or_(User.username.ilike(pattern), User.display_name.ilike(pattern)))
+        # 按字面包含：输入的 %、_ 不当通配符（否则输「_」会列出所有人）
+        stmt = stmt.where(or_(contains_ilike(User.username, text), contains_ilike(User.display_name, text)))
     stmt = stmt.order_by(User.display_name, User.username).limit(USER_OPTION_LIMIT)
     return list((await session.scalars(stmt)).all())
 

@@ -55,6 +55,10 @@ class _FakeSession:
     def add(self, obj: Any) -> None:
         self.outbox.append(obj)
 
+    async def get(self, _model: Any, _ident: Any) -> None:
+        # Outbox 入队时按 actor_id 补操作人名字；这里的事件都已带 actor_name，查不到也不影响
+        return None
+
     def add_all(self, objs: list[Any]) -> None:
         for obj in objs:
             if isinstance(obj, User):

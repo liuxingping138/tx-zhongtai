@@ -12,7 +12,7 @@ from sqlalchemy import and_, delete, func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import OutboxStatus
-from app.domain.models import OutboxEvent
+from app.domain.models import OutboxEvent, User
 
 
 async def enqueue(
@@ -25,6 +25,7 @@ async def enqueue(
 ) -> OutboxEvent:
     # 入队即脱敏。iam 的 payload 常带账号相关字段，而 Outbox 落在 iam_db 里、
     # 投递成功前一直存着，光靠投递时脱敏挡不住业务库留痕。
+    payload = await _with_actor_name(session, payload)
     event = OutboxEvent(
         event_id=event_id or uuid.uuid4(),
         event_type=event_type,
@@ -36,6 +37,22 @@ async def enqueue(
     )
     session.add(event)
     return event
+
+
+async def _with_actor_name(session: AsyncSession, payload: dict[str, Any]) -> dict[str, Any]:
+    """带了操作人 id 却没带名字的（管理类事件大多如此），补上操作人此刻的显示名，作为操作日志「人员」的快照。
+
+    操作人一般已在本会话里（鉴权时读过），session.get 走身份映射，不额外查库。
+    """
+
+    if payload.get("actor_name") or not payload.get("actor_id"):
+        return payload
+    try:
+        actor_id = uuid.UUID(str(payload["actor_id"]))
+    except ValueError:
+        return payload
+    actor = await session.get(User, actor_id)
+    return {**payload, "actor_name": actor.display_name} if actor is not None else payload
 
 
 async def purge_delivered(session: AsyncSession, *, before: datetime, limit: int = 5000) -> int:

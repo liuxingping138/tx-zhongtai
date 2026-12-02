@@ -93,3 +93,64 @@ def test_user_export_is_filed_under_user_management() -> None:
     )
     body = map_outbox_to_ingest(event)
     assert (body["module_code"], body["action_code"], body["target_type"]) == ("system.users", "export", "user")
+
+
+def _admin_event(event_type: str, payload: dict[str, str]) -> OutboxEvent:
+    return OutboxEvent(
+        event_id=uuid.uuid4(),
+        event_type=event_type,
+        schema_version=1,
+        payload=payload,
+        status=OutboxStatus.PENDING,
+        attempts=0,
+        created_at=datetime.now(UTC),
+    )
+
+
+def test_admin_event_username_is_the_target_not_the_actor() -> None:
+    """建人、删人、分配角色的 username 是被操作的人：不能记成操作日志的「人员」。"""
+
+    created = map_outbox_to_ingest(
+        _admin_event("iam.user.created", {"actor_id": "a1", "target_id": "u9", "username": "newbie"})
+    )
+    assert created["actor_name_snapshot"] is None
+    named = map_outbox_to_ingest(
+        _admin_event(
+            "iam.user.created", {"actor_id": "a1", "actor_name": "管理员", "target_id": "u9", "username": "newbie"}
+        )
+    )
+    assert named["actor_name_snapshot"] == "管理员"
+    # 登录事件里的 username 就是本人，照旧认
+    login = map_outbox_to_ingest(_admin_event("auth.logout", {"actor_id": "u1", "username": "zhang"}))
+    assert login["actor_name_snapshot"] == "zhang"
+
+
+async def test_enqueue_fills_actor_name_from_actor_id() -> None:
+    from app.domain.models import User
+    from app.repositories import outbox as outbox_repo
+
+    admin_id = uuid.uuid4()
+
+    class _Session:
+        def __init__(self) -> None:
+            self.added: list[OutboxEvent] = []
+            self.gets = 0
+
+        async def get(self, model: object, ident: uuid.UUID) -> User | None:
+            self.gets += 1
+            assert model is User
+            return User(id=admin_id, username="admin", display_name="管理员") if ident == admin_id else None
+
+        def add(self, obj: OutboxEvent) -> None:
+            self.added.append(obj)
+
+    session = _Session()
+    payload = {"actor_id": str(admin_id), "target_id": "d1", "name": "研究部"}
+    event = await outbox_repo.enqueue(session, event_type="iam.department.created", payload=payload)  # type: ignore[arg-type]
+    assert event.payload["actor_name"] == "管理员"
+    assert "actor_name" not in payload  # 不改调用方的字典
+    # 已带名字、没有操作人、id 不是 UUID 的都不查
+    for given in ({"actor_id": str(admin_id), "actor_name": "张三"}, {"username": "x"}, {"actor_id": "system"}):
+        await outbox_repo.enqueue(session, event_type="iam.x", payload=given)  # type: ignore[arg-type]
+    assert session.gets == 1
+    assert session.added[1].payload["actor_name"] == "张三"

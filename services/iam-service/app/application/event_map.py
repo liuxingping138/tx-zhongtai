@@ -57,8 +57,11 @@ def _target_id(payload: dict[str, Any], target_type: str) -> str | None:
     return None
 
 
-def _actor_name(payload: dict[str, Any]) -> str | None:
-    for key in ("actor_name", "username"):
+def _actor_name(event_type: str, payload: dict[str, Any]) -> str | None:
+    # 只有登录、改密这类 auth.* 事件里的 username 是操作人自己；管理类事件（建人、删人、分配角色、
+    # 白名单）的 username 是被操作的人，拿它当操作人会让操作日志「人员」列记成对方。
+    keys = ("actor_name", "username") if event_type.startswith("auth.") else ("actor_name",)
+    for key in keys:
         value = payload.get(key)
         if value:
             return str(value)[:128]
@@ -72,7 +75,7 @@ def map_outbox_to_ingest(event: OutboxEvent) -> dict[str, Any]:
         event.event_type, ("iam", event.event_type, "event", event.event_type)
     )
     outcome = str(safe.get("outcome") or "success")
-    actor = _actor_name(safe)
+    actor = _actor_name(event.event_type, safe)
     if event.event_type == "auth.login.failed" and not safe.get("actor_id"):
         # 对不上账号的失败（乱填的用户名）不当操作人：操作日志的「操作人」筛选项是逐个不同值跳的，
         # 塞满垃圾用户名既慢又没法用。输入的用户名还在目标和摘要里，登录日志照样看得到。
