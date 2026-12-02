@@ -9,6 +9,8 @@ export interface DepartmentItem {
   path: string
   sort_order: number
   status: 'active' | 'disabled'
+  /** 部门负责人；没设是 null（账号删除时自动清空）。 */
+  leader: DepartmentLeader | null
   /** 直属的人数（不含下级部门） */
   user_count: number
   version: number
@@ -25,11 +27,20 @@ export interface DepartmentOption {
   status: 'active' | 'disabled'
 }
 
+export interface DepartmentLeader {
+  id: string
+  username: string
+  display_name: string
+  status: 'active' | 'disabled'
+}
+
 export interface DepartmentPayload {
   name: string
   parent_id: string | null
   sort_order: number
   status: 'active' | 'disabled'
+  /** 不填为没有负责人 */
+  leader_id: string | null
 }
 
 /** 部门筛选里的特殊值：没有分配部门的账号。 */
@@ -49,6 +60,11 @@ export function updateDepartment(id: string, payload: DepartmentPayload & { vers
 
 export function deleteDepartment(id: string): Promise<{ id: string }> {
   return request(http.delete(`/system/departments/${id}`))
+}
+
+/** 选负责人：按姓名或账号搜启用的账号。 */
+export function searchDepartmentLeaders(keyword: string): Promise<{ items: DepartmentLeader[] }> {
+  return request(http.get('/system/departments/leader-options', { params: { keyword } }))
 }
 
 /** 挂在用户管理权限下：只有用户管理权限的人也能选部门。 */

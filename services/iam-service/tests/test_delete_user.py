@@ -47,6 +47,7 @@ async def test_delete_user_keeps_the_row_and_revokes_access(monkeypatch: pytest.
     monkeypatch.setattr(user_admin.user_repo, "get_user_for_update", get_for_update)
     monkeypatch.setattr(user_admin.user_repo, "clear_user_roles", AsyncMock())
     monkeypatch.setattr(user_admin.grant_repo, "clear_for_user", AsyncMock())
+    monkeypatch.setattr(user_admin.department_repo, "clear_leader", AsyncMock())
     monkeypatch.setattr(user_admin.session_repo, "revoke_user_sessions", AsyncMock())
     monkeypatch.setattr(user_admin.outbox_repo, "enqueue", enqueue)
 
@@ -58,6 +59,8 @@ async def test_delete_user_keeps_the_row_and_revokes_access(monkeypatch: pytest.
     user_admin.session_repo.revoke_user_sessions.assert_awaited()  # type: ignore[attr-defined]
     user_admin.user_repo.clear_user_roles.assert_awaited()  # type: ignore[attr-defined]
     user_admin.grant_repo.clear_for_user.assert_awaited()  # type: ignore[attr-defined]
+    # 他负责的部门改成没有负责人
+    user_admin.department_repo.clear_leader.assert_awaited()  # type: ignore[attr-defined]
 
 
 @pytest.mark.asyncio

@@ -31,6 +31,7 @@ def _dept(name: str, parent: SimpleNamespace | None = None, **overrides: Any) ->
     base = {
         "id": uuid.uuid4(),
         "parent_id": parent.id if parent else None,
+        "leader_id": None,
         "name": name,
         "sort_order": 0,
         "status": "active",
@@ -56,7 +57,7 @@ def org() -> SimpleNamespace:
 
 @pytest.fixture
 def env(monkeypatch: pytest.MonkeyPatch, org: SimpleNamespace) -> SimpleNamespace:
-    state = SimpleNamespace(events=[], added=[], removed=[], has_users=False)
+    state = SimpleNamespace(events=[], added=[], removed=[], has_users=False, users={})
 
     async def enqueue(_s: object, *, event_type: str, payload: dict[str, object]) -> None:
         state.events.append((event_type, payload))
@@ -71,6 +72,11 @@ def env(monkeypatch: pytest.MonkeyPatch, org: SimpleNamespace) -> SimpleNamespac
     monkeypatch.setattr(service.repo, "has_live_users", AsyncMock(side_effect=lambda *_a: state.has_users))
     monkeypatch.setattr(service.repo, "add", lambda _s, row: state.added.append(row))
     monkeypatch.setattr(service.repo, "remove", remove)
+    monkeypatch.setattr(
+        service.repo,
+        "users_by_ids",
+        AsyncMock(side_effect=lambda _s, ids: {i: state.users[i] for i in ids if i in state.users}),
+    )
     return state
 
 
@@ -84,6 +90,7 @@ def _input(name: str, parent: SimpleNamespace | None = None, **kw: Any) -> servi
         parent_id=parent.id if parent else None,
         sort_order=kw.get("sort", 0),
         status=kw.get("status", "active"),
+        leader_id=kw.get("leader"),
     )
 
 
@@ -246,6 +253,56 @@ def test_department_scope_sql() -> None:
     assert "iam_users.department_id IN" in both and "iam_users.department_id IS NULL" in both and " OR " in both
     nothing = _sql(_apply_user_filters(select(User), UserFilters(department_scope=DepartmentScope(frozenset(), False))))
     assert "false" in nothing.lower()
+
+
+# ---------- 负责人 ----------
+
+
+def _person(name: str, status: str = "active") -> SimpleNamespace:
+    return SimpleNamespace(id=uuid.uuid4(), username=name.lower(), display_name=name, status=status)
+
+
+async def test_leader_is_optional_and_audited(env: SimpleNamespace, org: SimpleNamespace) -> None:
+    boss = _person("Wang")
+    env.users[boss.id] = boss
+    out = await service.update_department(
+        _Session(),  # type: ignore[arg-type]
+        actor=ACTOR,  # type: ignore[arg-type]
+        department_id=org.finance.id,
+        data=_input("财务部", leader=boss.id),
+        version=1,
+    )
+    assert out["leader"] == {"id": str(boss.id), "username": "wang", "display_name": "Wang", "status": "active"}
+    assert env.events[-1][1]["changes"]["leader"] == {"before": "（未设置）", "after": "Wang（wang）"}
+
+    # 不填负责人照样能保存
+    out = await service.update_department(
+        _Session(),
+        actor=ACTOR,
+        department_id=org.finance.id,
+        data=_input("财务部"),
+        version=2,  # type: ignore[arg-type]
+    )
+    assert out["leader"] is None and org.finance.leader_id is None
+
+
+async def test_leader_must_be_a_live_active_account(env: SimpleNamespace, org: SimpleNamespace) -> None:
+    gone, off = _person("Gone", "deleted"), _person("Off", "disabled")
+    env.users.update({gone.id: gone, off.id: off})
+    with pytest.raises(ApiError, match="不存在或已删除"):
+        await service.create_department(_Session(), actor=ACTOR, data=_input("新部", leader=gone.id))  # type: ignore[arg-type]
+    with pytest.raises(ApiError, match="已停用"):
+        await service.create_department(_Session(), actor=ACTOR, data=_input("新部", leader=off.id))  # type: ignore[arg-type]
+    # 原来的负责人后来停用了：不改负责人时照常保存别的字段
+    org.finance.leader_id = off.id
+    await service.update_department(
+        _Session(),  # type: ignore[arg-type]
+        actor=ACTOR,  # type: ignore[arg-type]
+        department_id=org.finance.id,
+        data=_input("财务中心", leader=off.id),
+        version=1,
+    )
+    assert org.finance.name == "财务中心"
 
 
 # ---------- 改人时调部门 ----------

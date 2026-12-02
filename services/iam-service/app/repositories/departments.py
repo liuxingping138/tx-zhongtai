@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import UserStatus
@@ -51,6 +52,22 @@ async def user_departments(session: AsyncSession, user_ids: list[uuid.UUID]) -> 
     stmt = select(User.id, User.department_id).where(User.id.in_(user_ids), User.department_id.is_not(None))
     rows = (await session.execute(stmt)).tuples().all()
     return {user_id: dept_id for user_id, dept_id in rows if dept_id is not None}
+
+
+async def users_by_ids(session: AsyncSession, user_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, User]:
+    """部门负责人的账号（含已删除的，由调用方决定怎么显示）。"""
+
+    wanted = sorted(set(user_ids))
+    if not wanted:
+        return {}
+    rows = (await session.scalars(select(User).where(User.id.in_(wanted)))).all()
+    return {row.id: row for row in rows}
+
+
+async def clear_leader(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """账号删除时：他负责的部门改成没有负责人。"""
+
+    await session.execute(update(Department).where(Department.leader_id == user_id).values(leader_id=None))
 
 
 def add(session: AsyncSession, department: Department) -> None:

@@ -1157,6 +1157,48 @@
         }
       }
     },
+    "/api/v1/system/departments/leader-options": {
+      "get": {
+        "tags": [
+          "system"
+        ],
+        "summary": "Department Leader Options",
+        "operationId": "department_leader_options_api_v1_system_departments_leader_options_get",
+        "parameters": [
+          {
+            "name": "keyword",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 64,
+              "default": "",
+              "title": "Keyword"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/system/departments/{department_id}": {
       "put": {
         "tags": [
@@ -2623,6 +2665,19 @@
             "title": "Status",
             "description": "停用后不能再把人放进去",
             "default": "active"
+          },
+          "leader_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leader Id",
+            "description": "部门负责人；不填为未设置"
           }
         },
         "additionalProperties": false,
@@ -2668,6 +2723,19 @@
             "title": "Status",
             "description": "停用后不能再把人放进去",
             "default": "active"
+          },
+          "leader_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "format": "uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Leader Id",
+            "description": "部门负责人；不填为未设置"
           },
           "version": {
             "type": "integer",

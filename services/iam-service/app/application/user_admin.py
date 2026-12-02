@@ -30,6 +30,7 @@ from app.domain.enums import UserStatus
 from app.domain.filters import UserFilters
 from app.domain.models import Role, User
 from app.domain.password import hash_password_async, validate_password_policy
+from app.repositories import departments as department_repo
 from app.repositories import outbox as outbox_repo
 from app.repositories import roles as role_repo
 from app.repositories import sessions as session_repo
@@ -287,6 +288,7 @@ async def delete_user(session: AsyncSession, actor: User, user_id: uuid.UUID) ->
     await session_repo.revoke_user_sessions(session, user.id)
     await user_repo.clear_user_roles(session, user.id)
     await grant_repo.clear_for_user(session, user.id)
+    await department_repo.clear_leader(session, user.id)
     await outbox_repo.enqueue(
         session,
         event_type="iam.user.deleted",

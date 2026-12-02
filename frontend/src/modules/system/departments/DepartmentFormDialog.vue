@@ -4,15 +4,17 @@ import { computed, reactive, ref, watch } from 'vue'
 
 import {
   createDepartment,
+  searchDepartmentLeaders,
   updateDepartment,
   type DepartmentItem,
+  type DepartmentLeader,
 } from '@/api/departments'
 import { errorMessage } from '@/api/errors'
 import { useFieldValidation } from '@/composables/useFieldValidation'
 import { useUnsavedForm } from '@/composables/useUnsavedForm'
 import { nextSortOrder, selectOptions, subtreeIds } from './departmentTree'
 
-/** 新建 / 编辑部门：名称、上级、排序、状态。编辑时自己和下级不能当新上级。 */
+/** 新建 / 编辑部门：名称、上级、负责人、排序、状态。编辑时自己和下级不能当新上级。负责人可不填。 */
 const props = defineProps<{
   item: DepartmentItem | null
   /** 新建下级时预选的上级 */
@@ -23,12 +25,14 @@ const props = defineProps<{
 const visible = defineModel<boolean>({ required: true })
 const emit = defineEmits<{ saved: [] }>()
 
-const form = reactive({ name: '', parent_id: '' })
+const form = reactive({ name: '', parent_id: '', leader_id: '' })
 // 排序号和状态不是文本，不放进 form（字段校验只管文本框）
 const sortOrder = ref(10)
 const status = ref<'active' | 'disabled'>('active')
 const formRef = ref<FormInstance>()
 const saving = ref(false)
+const leaderOptions = ref<DepartmentLeader[]>([])
+const searching = ref(false)
 const submitError = ref('')
 const validation = useFieldValidation(form, formRef)
 const guard = useUnsavedForm(visible, () => ({ ...form, sortOrder: sortOrder.value, status: status.value }), saving)
@@ -47,6 +51,8 @@ function fillForm(): void {
   if (item) {
     form.name = item.name
     form.parent_id = item.parent_id ?? ''
+    form.leader_id = item.leader?.id ?? ''
+    leaderOptions.value = item.leader ? [item.leader] : []
     sortOrder.value = item.sort_order
     status.value = item.status
     return
@@ -54,6 +60,8 @@ function fillForm(): void {
   const parentId = props.presetParentId ?? null
   form.name = ''
   form.parent_id = parentId ?? ''
+  form.leader_id = ''
+  leaderOptions.value = []
   sortOrder.value = nextSortOrder(props.departments, parentId)
   status.value = 'active'
 }
@@ -66,6 +74,21 @@ watch(visible, (open) => {
   guard.markSaved()
 })
 
+async function searchLeaders(keyword: string): Promise<void> {
+  searching.value = true
+  try {
+    leaderOptions.value = (await searchDepartmentLeaders(keyword)).items
+  } catch (error) {
+    submitError.value = errorMessage(error, '用户列表加载失败')
+  } finally {
+    searching.value = false
+  }
+}
+
+function leaderLabel(user: DepartmentLeader): string {
+  return `${user.display_name}（${user.username}）${user.status === 'active' ? '' : '·已停用'}`
+}
+
 async function onSubmit(): Promise<void> {
   if (saving.value) return
   submitError.value = ''
@@ -76,6 +99,7 @@ async function onSubmit(): Promise<void> {
     parent_id: form.parent_id || null,
     sort_order: sortOrder.value ?? 0,
     status: status.value,
+    leader_id: form.leader_id || null,
   }
   try {
     if (props.item) await updateDepartment(props.item.id, { ...payload, version: props.item.version })
@@ -145,6 +169,27 @@ async function onSubmit(): Promise<void> {
           aria-label="上级部门"
         />
       </el-form-item>
+      <el-form-item label="负责人">
+        <el-select
+          v-model="form.leader_id"
+          filterable
+          remote
+          clearable
+          :remote-method="searchLeaders"
+          :loading="searching"
+          placeholder="不填为未设置；输入姓名或账号搜索"
+          class="department-full"
+          aria-label="负责人"
+          @visible-change="(open: boolean) => open && leaderOptions.length <= 1 && searchLeaders('')"
+        >
+          <el-option
+            v-for="user in leaderOptions"
+            :key="user.id"
+            :label="leaderLabel(user)"
+            :value="user.id"
+          />
+        </el-select>
+      </el-form-item>
       <div class="department-grid">
         <el-form-item label="排序">
           <el-input-number
@@ -173,7 +218,7 @@ async function onSubmit(): Promise<void> {
         </el-form-item>
       </div>
       <p class="department-hint">
-        排序号小的排在前面。停用后不能再把人放进这个部门，已在里面的人不受影响。
+        负责人可以不是这个部门的人，可以先不填。排序号小的排在前面。停用后不能再把人放进这个部门，已在里面的人不受影响。
         <template v-if="disablingWithPeople">
           这个部门现在有 {{ item?.user_count }} 人。
         </template>

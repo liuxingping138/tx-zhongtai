@@ -101,6 +101,15 @@ class Department(Base):
         comment="上级部门ID",
     )
     name: Mapped[str] = mapped_column(String(64), nullable=False, comment="部门名称")
+    # 负责人可以不在这个部门里（上级部门的人兼管下级很常见）；账号删除时清空。
+    # 部门、用户两张表互相引用，这个外键在建表之后再加（use_alter），否则建表顺序成环。
+    leader_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("iam_users.id", ondelete="SET NULL", use_alter=True, name="iam_departments_leader_id_fkey"),
+        nullable=True,
+        index=True,
+        comment="负责人ID",
+    )
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0", comment="排序")
     status: Mapped[str] = mapped_column(
         String(16), nullable=False, default="active", server_default="active", comment="状态"

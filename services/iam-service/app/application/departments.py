@@ -22,6 +22,7 @@ from app.domain.enums import UserStatus
 from app.domain.filters import DepartmentScope, UserFilters
 from app.domain.models import Department, User
 from app.repositories import departments as repo
+from app.repositories import ip_whitelist as user_search_repo
 from app.repositories import outbox as outbox_repo
 
 NAME_MAX_LENGTH = 64
@@ -34,6 +35,8 @@ class DepartmentInput:
     parent_id: uuid.UUID | None
     sort_order: int
     status: str = UserStatus.ACTIVE.value
+    # 部门负责人，可以不填；可以不是这个部门的人。
+    leader_id: uuid.UUID | None = None
 
 
 def _invalid(message: str) -> ApiError:
@@ -48,17 +51,29 @@ def _parents(rows: list[Department]) -> dict[uuid.UUID, uuid.UUID | None]:
     return tree.parent_map((row.id, row.parent_id) for row in rows)
 
 
+def _leader_out(user: User | None) -> dict[str, str] | None:
+    if user is None or user.status == UserStatus.DELETED:
+        return None
+    return {"id": str(user.id), "username": user.username, "display_name": user.display_name, "status": user.status}
+
+
+def _leader_label(user: User | None) -> str:
+    return f"{user.display_name}（{user.username}）" if user is not None else "（未设置）"
+
+
 def _to_out(
     row: Department,
     parents: dict[uuid.UUID, uuid.UUID | None],
     names: dict[uuid.UUID, str],
     counts: dict[uuid.UUID, int],
+    leaders: dict[uuid.UUID, User],
 ) -> dict[str, Any]:
     return {
         "id": str(row.id),
         "parent_id": str(row.parent_id) if row.parent_id else None,
         "name": row.name,
         "path": tree.path_names(parents, names, row.id),
+        "leader": _leader_out(leaders.get(row.leader_id)) if row.leader_id else None,
         "sort_order": row.sort_order,
         "status": row.status,
         "user_count": counts.get(row.id, 0),
@@ -75,7 +90,17 @@ async def list_departments(session: AsyncSession) -> dict[str, Any]:
     parents = _parents(rows)
     names = {row.id: row.name for row in rows}
     counts = await repo.live_user_counts(session)
-    return {"items": [_to_out(row, parents, names, counts) for row in rows]}
+    leaders = await repo.users_by_ids(session, (row.leader_id for row in rows if row.leader_id))
+    return {"items": [_to_out(row, parents, names, counts, leaders) for row in rows]}
+
+
+async def leader_options(session: AsyncSession, keyword: str) -> list[dict[str, str]]:
+    """选负责人：按账号或姓名搜启用的账号。"""
+
+    return [
+        {"id": str(user.id), "username": user.username, "display_name": user.display_name, "status": user.status}
+        for user in await user_search_repo.search_users(session, keyword)
+    ]
 
 
 async def options(session: AsyncSession) -> list[dict[str, Any]]:
@@ -104,7 +129,22 @@ def _clean(data: DepartmentInput) -> DepartmentInput:
         raise _invalid(f"部门名称最多 {NAME_MAX_LENGTH} 个字")
     if data.status not in DEPARTMENT_STATUSES:
         raise _invalid("无效的部门状态")
-    return DepartmentInput(name=name, parent_id=data.parent_id, sort_order=data.sort_order, status=data.status)
+    return replace(data, name=name)
+
+
+async def _checked_leader(
+    session: AsyncSession, leader_id: uuid.UUID | None, *, current: uuid.UUID | None
+) -> User | None:
+    """新选的负责人要是启用的账号；没改的（哪怕后来被停用了）照旧保存，不挡改别的字段。"""
+
+    if leader_id is None:
+        return None
+    user = (await repo.users_by_ids(session, [leader_id])).get(leader_id)
+    if user is None or user.status == UserStatus.DELETED:
+        raise _invalid("所选负责人不存在或已删除，请重新选择")
+    if leader_id != current and user.status != UserStatus.ACTIVE:
+        raise _invalid(f"「{user.display_name}」已停用，不能设为负责人")
+    return user
 
 
 def _check_placement(rows: list[Department], data: DepartmentInput, *, self_id: uuid.UUID | None) -> None:
@@ -134,10 +174,11 @@ async def _flush(session: AsyncSession, name: str) -> None:
         raise _duplicate(name) from exc
 
 
-def _audit_fields(row: Department | DepartmentInput, parent_name: str) -> dict[str, str]:
+def _audit_fields(row: Department | DepartmentInput, parent_name: str, leader: User | None) -> dict[str, str]:
     return {
         "name": row.name,
         "parent": parent_name or "（顶层）",
+        "leader": _leader_label(leader),
         "sort_order": str(row.sort_order),
         "status": row.status,
     }
@@ -147,10 +188,12 @@ async def create_department(session: AsyncSession, *, actor: User, data: Departm
     clean = _clean(data)
     rows = await repo.lock_all(session)
     _check_placement(rows, clean, self_id=None)
+    leader = await _checked_leader(session, clean.leader_id, current=None)
     now = utcnow()
     row = Department(
         id=uuid.uuid4(),
         parent_id=clean.parent_id,
+        leader_id=clean.leader_id,
         name=clean.name,
         sort_order=clean.sort_order,
         status=clean.status,
@@ -169,11 +212,11 @@ async def create_department(session: AsyncSession, *, actor: User, data: Departm
         payload={
             "actor_id": str(actor.id),
             "target_id": str(row.id),
-            **_audit_fields(clean, names.get(clean.parent_id, "") if clean.parent_id else ""),
+            **_audit_fields(clean, names.get(clean.parent_id, "") if clean.parent_id else "", leader),
             "outcome": "success",
         },
     )
-    return _to_out(row, parents, names, {})
+    return _to_out(row, parents, names, {}, {leader.id: leader} if leader else {})
 
 
 async def update_department(
@@ -187,8 +230,11 @@ async def update_department(
     if row.version != version:
         raise VersionConflictError()
     _check_placement(rows, clean, self_id=row.id)
+    leader = await _checked_leader(session, clean.leader_id, current=row.leader_id)
+    old_leader = (await repo.users_by_ids(session, [row.leader_id])).get(row.leader_id) if row.leader_id else None
     names = {item.id: item.name for item in rows}
-    before = _audit_fields(row, names.get(row.parent_id, "") if row.parent_id else "")
+    before = _audit_fields(row, names.get(row.parent_id, "") if row.parent_id else "", old_leader)
+    row.leader_id = clean.leader_id
     row.name = clean.name
     row.parent_id = clean.parent_id
     row.sort_order = clean.sort_order
@@ -197,7 +243,7 @@ async def update_department(
     row.updated_at = utcnow()
     await _flush(session, clean.name)
     names[row.id] = row.name
-    after = _audit_fields(row, names.get(row.parent_id, "") if row.parent_id else "")
+    after = _audit_fields(row, names.get(row.parent_id, "") if row.parent_id else "", leader)
     changes = {key: {"before": before[key], "after": after[key]} for key in after if before[key] != after[key]}
     await outbox_repo.enqueue(
         session,
@@ -211,7 +257,7 @@ async def update_department(
         },
     )
     counts = await repo.live_user_counts(session)
-    return _to_out(row, _parents(rows), names, counts)
+    return _to_out(row, _parents(rows), names, counts, {leader.id: leader} if leader else {})
 
 
 async def delete_department(session: AsyncSession, *, actor: User, department_id: uuid.UUID) -> None:
@@ -226,7 +272,8 @@ async def delete_department(session: AsyncSession, *, actor: User, department_id
     if await repo.has_live_users(session, row.id):
         raise _invalid(f"「{row.name}」里还有人，先在用户管理里把他们调到别的部门")
     names = {item.id: item.name for item in rows}
-    fields = _audit_fields(row, names.get(row.parent_id, "") if row.parent_id else "")
+    leader = (await repo.users_by_ids(session, [row.leader_id])).get(row.leader_id) if row.leader_id else None
+    fields = _audit_fields(row, names.get(row.parent_id, "") if row.parent_id else "", leader)
     await repo.remove(session, row)
     await outbox_repo.enqueue(
         session,

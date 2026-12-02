@@ -182,6 +182,19 @@ onMounted(load)
         </template>
       </el-table-column>
       <el-table-column
+        label="负责人"
+        min-width="120"
+        show-overflow-tooltip
+      >
+        <template #default="{ row }">
+          <span v-if="row.leader">{{ row.leader.display_name }}</span>
+          <span
+            v-else
+            class="department-empty"
+          >未设置</span>
+        </template>
+      </el-table-column>
+      <el-table-column
         label="排序"
         min-width="90"
         prop="sort_order"
@@ -247,6 +260,7 @@ onMounted(load)
 </template>
 
 <style scoped>
+.department-empty { color: var(--zt-ink-500); }
 .department-summary {
   margin: 0 0 12px;
   color: var(--zt-ink-500);

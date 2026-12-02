@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import uuid
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,10 +25,15 @@ class DepartmentBody(StrictModel):
     parent_id: uuid.UUID | None = Field(default=None, description="上级部门；不填为顶层部门")
     sort_order: int = Field(default=0, ge=0, le=99999, description="同一上级下按它从小到大排")
     status: str = Field(default="active", pattern="^(active|disabled)$", description="停用后不能再把人放进去")
+    leader_id: uuid.UUID | None = Field(default=None, description="部门负责人；不填为未设置")
 
     def to_input(self) -> service.DepartmentInput:
         return service.DepartmentInput(
-            name=self.name, parent_id=self.parent_id, sort_order=self.sort_order, status=self.status
+            name=self.name,
+            parent_id=self.parent_id,
+            sort_order=self.sort_order,
+            status=self.status,
+            leader_id=self.leader_id,
         )
 
 
@@ -43,6 +48,16 @@ async def list_departments(
     session: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> JSONResponse:
     return success_json(await service.list_departments(session))
+
+
+@router.get("/departments/leader-options")
+@classified(SecurityClass.RESOURCE_AUTHORIZED)
+async def department_leader_options(
+    keyword: str = Query(default="", max_length=64),
+    _: CurrentPrincipal = Depends(require_permission(RESOURCE, "list")),
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+) -> JSONResponse:
+    return success_json({"items": await service.leader_options(session, keyword)})
 
 
 @router.post("/departments")
