@@ -157,7 +157,7 @@ onMounted(load)
       </template>
       <el-table-column
         label="部门名称"
-        min-width="240"
+        min-width="220"
         show-overflow-tooltip
       >
         <template #default="{ row }">
@@ -166,7 +166,7 @@ onMounted(load)
       </el-table-column>
       <el-table-column
         label="人数"
-        width="100"
+        min-width="100"
       >
         <template #default="{ row }">
           <button
@@ -183,12 +183,12 @@ onMounted(load)
       </el-table-column>
       <el-table-column
         label="排序"
-        width="90"
+        min-width="90"
         prop="sort_order"
       />
       <el-table-column
         label="状态"
-        width="100"
+        min-width="100"
       >
         <template #default="{ row }">
           <el-tag
@@ -201,7 +201,7 @@ onMounted(load)
       </el-table-column>
       <el-table-column
         label="最后修改"
-        width="170"
+        min-width="170"
         prop="updated_at"
       />
       <el-table-column
