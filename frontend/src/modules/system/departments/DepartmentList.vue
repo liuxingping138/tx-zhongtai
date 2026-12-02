@@ -172,13 +172,16 @@ onMounted(load)
           <button
             v-if="canSeeUsers && row.user_count"
             type="button"
-            class="row-action"
+            class="department-count department-count--link"
             :title="`在用户管理里看${row.name}的人`"
             @click="showPeople(row)"
           >
             {{ row.user_count }}
           </button>
-          <span v-else>{{ row.user_count }}</span>
+          <span
+            v-else
+            :class="row.user_count ? 'department-count' : 'department-count department-count--zero'"
+          >{{ row.user_count }}</span>
         </template>
       </el-table-column>
       <el-table-column
@@ -220,32 +223,34 @@ onMounted(load)
       <el-table-column
         v-if="canEdit"
         label="操作"
-        width="200"
+        width="220"
         class-name="table-action"
       >
         <template #default="{ row }">
-          <button
-            type="button"
-            class="row-action"
-            @click="openCreate(row)"
-          >
-            新建下级
-          </button>
-          <button
-            type="button"
-            class="row-action"
-            @click="openEdit(row)"
-          >
-            编辑
-          </button>
-          <button
-            type="button"
-            class="row-action row-action--danger"
-            :disabled="Boolean(deletingId)"
-            @click="remove(row)"
-          >
-            {{ deletingId === row.id ? '删除中…' : '删除' }}
-          </button>
+          <div class="row-actions">
+            <button
+              type="button"
+              class="row-action"
+              @click="openCreate(row)"
+            >
+              新建下级
+            </button>
+            <button
+              type="button"
+              class="row-action"
+              @click="openEdit(row)"
+            >
+              编辑
+            </button>
+            <button
+              type="button"
+              class="row-action row-action--danger"
+              :disabled="Boolean(deletingId)"
+              @click="remove(row)"
+            >
+              {{ deletingId === row.id ? '删除中…' : '删除' }}
+            </button>
+          </div>
         </template>
       </el-table-column>
     </el-table>
@@ -261,6 +266,32 @@ onMounted(load)
 
 <style scoped>
 .department-empty { color: var(--zt-ink-500); }
+.department-count {
+  display: inline-block;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.4;
+}
+.department-count--zero { color: var(--zt-ink-500); }
+.department-count--link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--zt-blue-600);
+  font: inherit;
+  font-weight: 550;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+}
+.department-count--link:hover {
+  color: var(--zt-blue-700);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.department-count--link:focus-visible {
+  outline: 2px solid var(--zt-blue-600);
+  outline-offset: 2px;
+  border-radius: 3px;
+}
 .department-summary {
   margin: 0 0 12px;
   color: var(--zt-ink-500);
