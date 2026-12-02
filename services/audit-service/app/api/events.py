@@ -30,6 +30,9 @@ def event_filters(
     business_line: list[str] | None = Query(default=None, description="类型：policy / customer / tender"),
     action_code: list[str] | None = Query(default=None),
     outcome: list[str] | None = Query(default=None),
+    actor_department: list[str] | None = Query(
+        default=None, description="操作人所在部门 id（选上级连下级），none 表示没分配部门的人"
+    ),
 ) -> EventFilters:
     return EventFilters(
         occurred_from=occurred_from,
@@ -41,6 +44,7 @@ def event_filters(
         business_line=business_line,
         action_code=action_code,
         outcome=outcome,
+        actor_department=actor_department,
     )
 
 
@@ -54,7 +58,7 @@ async def list_audit_events(
     filters: EventFilters = Depends(event_filters),
     iam_client: IamDirectoryClient = Depends(get_iam_directory_client),
 ) -> JSONResponse:
-    items, total = await query_app.list_page(session, filters, page=page, page_size=page_size)
+    items, total = await query_app.list_page(session, filters, page=page, page_size=page_size, members=iam_client)
     items = await query_app.with_departments(items, iam_client)
     page_data = paginate(
         [item.model_dump(mode="json") for item in items],
@@ -72,6 +76,17 @@ async def list_filter_options(
     session: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> JSONResponse:
     return success_json(await query_app.list_options(session))
+
+
+@router.get("/events/department-options")
+@classified(SecurityClass.RESOURCE_AUTHORIZED)
+async def list_department_options(
+    _auth: None = Depends(require_audit_permission("list")),
+    iam_client: IamDirectoryClient = Depends(get_iam_directory_client),
+) -> JSONResponse:
+    """按部门筛选的下拉：部门树现从身份服务取（看操作日志的人不一定有用户管理权限）。"""
+
+    return success_json({"items": await iam_client.department_tree()})
 
 
 @router.get("/events/options/search")

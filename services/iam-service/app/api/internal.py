@@ -6,7 +6,7 @@ from platform_common.errors import PermissionDeniedError
 from platform_common.internal_calls import verify_internal_caller
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.schemas import AuthenticateRequest, AuthorizeRequest, UserDepartmentsRequest
+from app.api.schemas import AuthenticateRequest, AuthorizeRequest, DepartmentMembersRequest, UserDepartmentsRequest
 from app.api.security import classified, principal_from_access_token
 from app.application import departments, directory, outbox_delivery
 from app.application.authorization import audit_service_denial, authorize_access_context
@@ -106,6 +106,36 @@ async def users_departments(
     if require_internal_caller(request, settings) not in DIRECTORY_CALLERS:
         raise PermissionDeniedError("这个服务不能读取用户部门")
     return success_json({"items": await departments.names_for_users(session, body.user_ids)})
+
+
+@router.get("/departments")
+@classified(SecurityClass.INTERNAL)
+async def department_options(
+    request: Request,
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+    settings: Settings = Depends(get_settings),
+) -> JSONResponse:
+    """操作日志按部门筛选的下拉：整棵部门树（含停用的）。只给审计服务。"""
+
+    if require_internal_caller(request, settings) not in DIRECTORY_CALLERS:
+        raise PermissionDeniedError("这个服务不能读取部门")
+    return success_json({"items": await departments.options(session)})
+
+
+@router.post("/departments/members")
+@classified(SecurityClass.INTERNAL)
+async def department_members(
+    body: DepartmentMembersRequest,
+    request: Request,
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+    settings: Settings = Depends(get_settings),
+) -> JSONResponse:
+    """操作日志按部门筛选：这些部门（连同下级）里的账号 id，含已删除的。只给审计服务。"""
+
+    if require_internal_caller(request, settings) not in DIRECTORY_CALLERS:
+        raise PermissionDeniedError("这个服务不能读取部门成员")
+    user_ids = await departments.member_ids(session, body.department_ids, include_none=body.include_none)
+    return success_json({"user_ids": user_ids})
 
 
 @router.get("/outbox/metrics")

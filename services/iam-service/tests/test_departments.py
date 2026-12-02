@@ -385,3 +385,36 @@ def test_resolve_import_value_by_path_then_unique_name() -> None:
     # 写了路径但路径不存在时不退回按名称找，免得放错地方
     _, error = tree.resolve_import_value("市场部 / 一组", refs)
     assert "没有叫「市场部 / 一组」的部门" in error
+
+
+# ---------- 操作日志按部门筛选 ----------
+
+
+async def test_member_ids_expand_to_sub_departments(monkeypatch: pytest.MonkeyPatch, org: SimpleNamespace) -> None:
+    seen: dict[str, Any] = {}
+    person = uuid.uuid4()
+
+    async def members(_s: object, ids: Any, *, include_none: bool) -> list[uuid.UUID]:
+        seen.update(ids=set(ids), include_none=include_none)
+        return [person]
+
+    monkeypatch.setattr(service.repo, "list_all", AsyncMock(return_value=org.rows))
+    monkeypatch.setattr(service.repo, "member_ids", members)
+    out = await service.member_ids(None, [str(org.research.id), "bad-id"], include_none=False)  # type: ignore[arg-type]
+    assert out == [str(person)]
+    assert seen == {"ids": {org.research.id, org.team.id}, "include_none": False}
+
+
+async def test_member_ids_sql_includes_unassigned_when_asked() -> None:
+    from app.repositories import departments as repo
+
+    captured: list[str] = []
+
+    class _Capture:
+        async def scalars(self, stmt: object) -> Any:
+            captured.append(_sql(stmt))
+            return SimpleNamespace(all=lambda: [])
+
+    await repo.member_ids(_Capture(), [uuid.uuid4()], include_none=True)  # type: ignore[arg-type]
+    assert "iam_users.department_id IN" in captured[0] and "iam_users.department_id IS NULL" in captured[0]
+    assert await repo.member_ids(_Capture(), [], include_none=False) == []  # type: ignore[arg-type]

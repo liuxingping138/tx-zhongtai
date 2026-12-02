@@ -125,5 +125,11 @@ class UserDepartmentsRequest(StrictModel):
     user_ids: list[str] = Field(max_length=200)
 
 
+class DepartmentMembersRequest(StrictModel):
+    # 操作日志的部门筛选：页面多选的部门 id（选上级连下级），include_none 表示连没分配部门的人一起要。
+    department_ids: list[str] = Field(default_factory=list, max_length=200)
+    include_none: bool = False
+
+
 class AuthenticateRequest(StrictModel):
     access_token: str = Field(min_length=1)

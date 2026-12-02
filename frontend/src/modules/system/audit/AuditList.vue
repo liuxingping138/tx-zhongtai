@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 
-import { getAuditEvent, listAuditEvents } from '@/api/audit'
+import { getAuditEvent, listAuditDepartmentOptions, listAuditEvents } from '@/api/audit'
+import { NO_DEPARTMENT, type DepartmentOption } from '@/api/departments'
 import { errorMessage } from '@/api/errors'
 import FilterSelect from '@/components/FilterSelect.vue'
 import ListPage from '@/components/ListPage.vue'
@@ -9,7 +10,6 @@ import FilterBar from '@/components/FilterBar.vue'
 import { useFilterOptions } from '@/composables/useFilterOptions'
 import { useListQuery } from '@/composables/useListQuery'
 import ListEmpty from '@/components/ListEmpty.vue'
-import DetailSkeleton from '@/components/DetailSkeleton.vue'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import type { AuditEventItem } from '@/api/types'
 import {
@@ -17,6 +17,9 @@ import {
   actionLabel, businessLineLabel, directoryLabel, moduleLabel, modulesInDirectories,
 } from '@/utils/auditLabels'
 import { DEFAULT_RANGE_TIME, formatTime } from '@/utils/time'
+import { selectOptions } from '../departments/departmentTree'
+import AuditDetailDrawer from './AuditDetailDrawer.vue'
+import { EMPTY, OUTCOME_LABELS, summaryText } from './auditDisplay'
 import { emptyAuditQuery, hasFilters, toRequestParams } from './auditQuery'
 
 const loading = ref(false)
@@ -42,10 +45,18 @@ const detailLoading = ref(false)
 const detailError = ref('')
 const detail = ref<AuditEventItem | null>(null)
 
-const outcomeLabel: Record<string, string> = {
-  success: '成功',
-  failure: '失败',
-  denied: '拒绝',
+// 按部门筛选：选上级部门连下级部门的人一起出来；取不到部门树时下拉为空，日志照常能看。
+const departments = ref<DepartmentOption[]>([])
+const departmentOptions = computed(() => [
+  { value: NO_DEPARTMENT, label: '未分配部门' },
+  ...selectOptions(departments.value),
+])
+async function loadDepartments(): Promise<void> {
+  try {
+    departments.value = (await listAuditDepartmentOptions()).items
+  } catch {
+    departments.value = []
+  }
 }
 
 // 从用户管理「操作记录」跳过来时带着人员：人员名不写 URL（非共享条件），经 history.state 传入。
@@ -78,6 +89,7 @@ async function load() {
 
 function onResetFilters() {
   query.actor_name = []
+  query.actor_department = []
   query.directory = []
   query.business_line = []
   query.module_code = []
@@ -114,6 +126,7 @@ async function openDetail(row: AuditEventItem) {
 onMounted(() => {
   void load()
   void filters.load()
+  void loadDepartments()
 })
 </script>
 
@@ -158,6 +171,21 @@ onMounted(() => {
               v-model="query.actor_name"
               v-bind="filters.bind('actor_name')"
               placeholder="输入或选择人员"
+            />
+          </el-form-item>
+          <el-form-item label="部门">
+            <el-tree-select
+              v-model="query.actor_department"
+              :data="departmentOptions"
+              multiple
+              check-strictly
+              default-expand-all
+              collapse-tags
+              collapse-tags-tooltip
+              clearable
+              filterable
+              :render-after-expand="false"
+              placeholder="全部"
             />
           </el-form-item>
           <el-form-item label="业务模块">
@@ -246,17 +274,21 @@ onMounted(() => {
           </template>
         </el-table-column>
         <el-table-column
-          prop="actor_name_snapshot"
           label="人员"
           width="120"
-        />
+          show-overflow-tooltip
+        >
+          <template #default="{ row }">
+            {{ row.actor_name_snapshot || EMPTY }}
+          </template>
+        </el-table-column>
         <el-table-column
           label="部门"
           width="120"
           show-overflow-tooltip
         >
           <template #default="{ row }">
-            {{ row.actor_department || '—' }}
+            {{ row.actor_department || EMPTY }}
           </template>
         </el-table-column>
         <el-table-column
@@ -296,14 +328,18 @@ onMounted(() => {
           width="80"
         >
           <template #default="{ row }">
-            {{ outcomeLabel[row.outcome] || row.outcome }}
+            <span :class="{ 'audit-failed': row.outcome !== 'success' }">{{ OUTCOME_LABELS[row.outcome] || row.outcome }}</span>
           </template>
         </el-table-column>
         <el-table-column
-          prop="summary"
           label="摘要"
           min-width="240"
-        />
+          show-overflow-tooltip
+        >
+          <template #default="{ row }">
+            {{ summaryText(row) }}
+          </template>
+        </el-table-column>
         <el-table-column
           label="操作"
           width="90"
@@ -321,76 +357,18 @@ onMounted(() => {
         </el-table-column>
       </el-table>
     </ListPage>
-    <el-drawer
+    <AuditDetailDrawer
       v-model="detailVisible"
-      title="审计详情"
-      size="480px"
-    >
-      <el-alert
-        v-if="detailError"
-        type="error"
-        :closable="false"
-        show-icon
-        :title="detailError"
-      >
-        <el-button
-          v-if="detail"
-          @click="openDetail(detail)"
-        >
-          重试
-        </el-button>
-      </el-alert>
-      <DetailSkeleton
-        v-if="detailLoading"
-        :sections="1"
-        :fields-per-section="6"
-      />
-      <el-descriptions
-        v-else-if="detail"
-        :column="1"
-      >
-        <el-descriptions-item label="时间">
-          {{ formatTime(detail.occurred_at) }}
-        </el-descriptions-item>
-        <el-descriptions-item label="人员">
-          {{ detail.actor_name_snapshot || '-' }}
-        </el-descriptions-item>
-        <el-descriptions-item label="部门">
-          {{ detail.actor_department || '-' }}
-        </el-descriptions-item>
-        <el-descriptions-item label="模块">
-          {{ moduleLabel(detail.module_code) }}
-        </el-descriptions-item>
-        <el-descriptions-item label="动作">
-          {{ actionLabel(detail.action_code) }}
-        </el-descriptions-item>
-        <el-descriptions-item label="结果">
-          {{ outcomeLabel[detail.outcome] || detail.outcome }}
-        </el-descriptions-item>
-        <el-descriptions-item label="对象">
-          {{ [detail.target_type, detail.target_id].filter(Boolean).join(' / ') || '-' }}
-        </el-descriptions-item>
-        <el-descriptions-item label="来源">
-          {{ detail.source_service }}
-        </el-descriptions-item>
-        <el-descriptions-item label="摘要">
-          {{ detail.summary || '-' }}
-        </el-descriptions-item>
-        <el-descriptions-item label="变更">
-          <pre class="audit-json">{{ JSON.stringify(detail.changes, null, 2) }}</pre>
-        </el-descriptions-item>
-      </el-descriptions>
-    </el-drawer>
+      :event="detail"
+      :loading="detailLoading"
+      :error="detailError"
+      @retry="detail && openDetail(detail)"
+    />
   </div>
 </template>
 
 <style scoped>
-.audit-json {
-  margin: 0;
-  white-space: pre-wrap;
-  word-break: break-all;
-  font-size: 12px;
-}
+.audit-failed { color: var(--zt-danger-text); }
 
 .is-refreshing {
   opacity: 0.65;

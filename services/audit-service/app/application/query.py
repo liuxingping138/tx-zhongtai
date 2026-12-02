@@ -5,17 +5,36 @@ from dataclasses import replace
 from typing import Any, Protocol
 
 from platform_common.clock import assume_beijing
+from platform_common.filters import filter_values
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.redact import redact
 from app.application.schemas import AuditEventOut
-from app.domain.filters import EventFilters
+from app.domain.filters import NO_DEPARTMENT, EventFilters
 from app.domain.models import AuditEvent
 from app.repositories import events as event_repo
 
 
 class DepartmentLookup(Protocol):
     async def department_names(self, user_ids: list[str]) -> dict[str, str]: ...
+
+
+class DepartmentMembers(Protocol):
+    async def department_member_ids(self, department_ids: list[str], *, include_none: bool) -> list[str]: ...
+
+
+async def resolve_department(filters: EventFilters, members: DepartmentMembers) -> EventFilters:
+    """按部门筛：把选的部门换成这些部门里的人（含已删除的），再按操作人查。没选部门不调身份服务。
+
+    操作人是部门里的人才算：系统任务、对不上账号的登录失败（没有操作人）不会出现在任何部门下，包括「未分配部门」。
+    """
+
+    values = filter_values(filters.actor_department)
+    if not values:
+        return replace(filters, actor_ids=None)
+    picked = [value for value in values if value != NO_DEPARTMENT]
+    ids = await members.department_member_ids(picked, include_none=NO_DEPARTMENT in values)
+    return replace(filters, actor_ids=tuple(ids))
 
 
 async def with_departments(items: list[AuditEventOut], lookup: DepartmentLookup) -> list[AuditEventOut]:
@@ -55,8 +74,15 @@ def to_out(row: AuditEvent) -> AuditEventOut:
 
 
 async def list_page(
-    session: AsyncSession, filters: EventFilters, *, page: int, page_size: int
+    session: AsyncSession,
+    filters: EventFilters,
+    *,
+    page: int,
+    page_size: int,
+    members: DepartmentMembers | None = None,
 ) -> tuple[list[AuditEventOut], int]:
+    if members is not None:
+        filters = await resolve_department(filters, members)
     # 页面传来的时间不带时区，按北京时间理解。
     filters = replace(
         filters,

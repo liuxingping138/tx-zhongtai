@@ -6,7 +6,7 @@ from typing import Any
 
 from platform_common.filters import LIKE_ESCAPE, contains_ilike, escape_like, filter_values
 from platform_common.options import PREVIEW_LIMIT, SEARCH_LIMIT, OptionColumn, OptionColumns
-from sqlalchemy import Select, func, or_, select
+from sqlalchemy import Select, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -25,6 +25,9 @@ def apply_filters[S: (Select[tuple[AuditEvent]], Select[tuple[int]])](stmt: S, f
         stmt = stmt.where(AuditEvent.occurred_at < upper)
     if filters.actor_id:
         stmt = stmt.where(AuditEvent.actor_id == filters.actor_id)
+    if filters.actor_ids is not None:
+        # 部门里一个人都没有时直接查不到，不能当作不筛
+        stmt = stmt.where(AuditEvent.actor_id.in_(filters.actor_ids) if filters.actor_ids else false())
     names = filter_values(filters.actor_name)
     if names:
         stmt = stmt.where(

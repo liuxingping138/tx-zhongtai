@@ -149,6 +149,34 @@ class IamDirectoryClient:
         items = (response.json().get("data") or {}).get("items") or {}
         return {str(key): str(value) for key, value in items.items() if value} if isinstance(items, dict) else {}
 
+    async def department_tree(self) -> list[dict[str, Any]]:
+        """操作日志按部门筛选的下拉：整棵部门树（id、parent_id、name、path、status）。"""
+
+        response = await self._internal("GET", "/internal/v1/departments", None)
+        items = (response.json().get("data") or {}).get("items") or []
+        return [item for item in items if isinstance(item, dict)]
+
+    async def department_member_ids(self, department_ids: list[str], *, include_none: bool) -> list[str]:
+        """这些部门（连同下级）里的账号 id，含已删除的；include_none 连没分配部门的一起。
+
+        和显示部门不同，筛选拿不到结果不能装作没筛（会把全部日志当成这个部门的），所以连不上就报 503。
+        """
+
+        body = {"department_ids": department_ids, "include_none": include_none}
+        response = await self._internal("POST", "/internal/v1/departments/members", body)
+        ids = (response.json().get("data") or {}).get("user_ids") or []
+        return [str(item) for item in ids if item]
+
+    async def _internal(self, method: str, path: str, body: dict[str, Any] | None) -> httpx.Response:
+        try:
+            response = await self._client.request(method, path, json=body, headers=self._headers())
+        except httpx.HTTPError as exc:
+            raise DependencyUnavailableError("身份服务暂时不可用，不能按部门筛选") from exc
+        if not response.is_success:
+            logger.error("iam_department_call_failed", path=path, status=response.status_code)
+            raise DependencyUnavailableError("身份服务暂时不可用，不能按部门筛选")
+        return response
+
 
 @lru_cache(maxsize=4)
 def cached_iam_directory_client(

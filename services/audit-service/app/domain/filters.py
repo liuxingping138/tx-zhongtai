@@ -5,6 +5,9 @@ from datetime import datetime
 
 from platform_common.filters import FilterValue
 
+# 部门筛选里的特殊值：没有分配部门的人（和身份服务的 NO_DEPARTMENT 一致）。
+NO_DEPARTMENT = "none"
+
 
 @dataclass(frozen=True, slots=True)
 class EventFilters:
@@ -20,3 +23,7 @@ class EventFilters:
     business_line: FilterValue = None
     action_code: FilterValue = None
     outcome: FilterValue = None
+    # 操作人所在部门：部门 id（选上级连下级），none 表示没分配部门的人。审计库里没有部门，
+    # 查询前由 application.query 经身份服务换成 actor_ids（这些部门里的账号 id）。
+    actor_department: FilterValue = None
+    actor_ids: tuple[str, ...] | None = None

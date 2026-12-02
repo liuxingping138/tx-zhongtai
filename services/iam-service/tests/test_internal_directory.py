@@ -122,5 +122,18 @@ def test_internal_authenticate_and_directory_http(monkeypatch: pytest.MonkeyPatc
         assert client.post("/internal/v1/users/departments", json=body, headers=other).status_code == 403
         too_many = {"user_ids": [str(uuid.uuid4()) for _ in range(201)]}
         assert client.post("/internal/v1/users/departments", json=too_many, headers=headers).status_code == 422
+
+        # 操作日志按部门筛选：部门树和部门里的人，同样只给审计服务
+        tree = [{"id": "d1", "parent_id": None, "name": "研究部", "path": "研究部", "status": "active"}]
+        monkeypatch.setattr(internal_api.departments, "options", AsyncMock(return_value=tree))
+        members = AsyncMock(return_value=[str(uid)])
+        monkeypatch.setattr(internal_api.departments, "member_ids", members)
+        assert client.get("/internal/v1/departments", headers=headers).json()["data"]["items"] == tree
+        assert client.get("/internal/v1/departments", headers=other).status_code == 403
+        pick = {"department_ids": ["d1"], "include_none": True}
+        resp_members = client.post("/internal/v1/departments/members", json=pick, headers=headers)
+        assert resp_members.json()["data"]["user_ids"] == [str(uid)]
+        assert members.await_args.kwargs == {"include_none": True}
+        assert client.post("/internal/v1/departments/members", json=pick, headers=other).status_code == 403
     finally:
         app.dependency_overrides.clear()

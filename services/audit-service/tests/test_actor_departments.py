@@ -1,4 +1,4 @@
-"""操作日志显示操作人部门：一页只问一次身份服务；身份服务连不上时日志照常显示，部门空着。"""
+"""操作日志的操作人部门：显示时一页只问一次身份服务、连不上部门空着；按部门筛选时连不上报 503。"""
 
 from __future__ import annotations
 
@@ -6,10 +6,17 @@ import json
 from datetime import UTC, datetime
 
 import httpx
+import pytest
+from platform_common.errors import DependencyUnavailableError
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
-from app.application.query import with_departments
+from app.application.query import resolve_department, with_departments
 from app.application.schemas import AuditEventOut
 from app.core.iam_directory import IamDirectoryClient
+from app.domain.filters import EventFilters
+from app.domain.models import AuditEvent
+from app.repositories import events as event_repo
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 
@@ -78,3 +85,55 @@ async def test_no_actors_means_no_call() -> None:
 
     out = await with_departments([_event(None)], _client(httpx.MockTransport(never)))
     assert out[0].actor_department is None
+
+
+# ---------- 按部门筛选 ----------
+
+
+async def test_department_filter_turns_into_actor_ids() -> None:
+    bodies: list[dict[str, object]] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert request.url.path == "/internal/v1/departments/members"
+        bodies.append(json.loads(request.content))
+        return httpx.Response(200, json={"data": {"user_ids": ["u1", "u9"]}})
+
+    client = _client(httpx.MockTransport(handle))
+    out = await resolve_department(EventFilters(actor_department=["d1", "none"]), client)
+    assert out.actor_ids == ("u1", "u9")
+    assert bodies == [{"department_ids": ["d1"], "include_none": True}]
+
+    # 没选部门：不问身份服务，也不加条件
+    def never(_request: httpx.Request) -> httpx.Response:
+        raise AssertionError("没选部门不该调用身份服务")
+
+    assert (await resolve_department(EventFilters(), _client(httpx.MockTransport(never)))).actor_ids is None
+
+
+async def test_department_filter_fails_loudly_when_iam_is_down() -> None:
+    """筛选拿不到成员不能当作没筛：那样会把全部日志当成这个部门的。"""
+
+    client = _client(httpx.MockTransport(lambda _r: httpx.Response(503)))
+    with pytest.raises(DependencyUnavailableError):
+        await resolve_department(EventFilters(actor_department=["d1"]), client)
+
+
+def test_actor_ids_sql() -> None:
+    def sql(filters: EventFilters) -> str:
+        stmt = event_repo.apply_filters(select(AuditEvent), filters)
+        return str(stmt.compile(dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}))
+
+    assert "audit_events.actor_id IN ('u1', 'u2')" in sql(EventFilters(actor_ids=("u1", "u2")))
+    # 部门里一个人都没有：查不到，而不是不筛
+    assert "false" in sql(EventFilters(actor_ids=())).lower()
+    assert "actor_id IN" not in sql(EventFilters())
+
+
+async def test_department_options_come_from_iam() -> None:
+    tree = [{"id": "d1", "parent_id": None, "name": "研究部", "path": "研究部", "status": "active"}]
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        assert (request.method, request.url.path) == ("GET", "/internal/v1/departments")
+        return httpx.Response(200, json={"data": {"items": tree}})
+
+    assert await _client(httpx.MockTransport(handle)).department_tree() == tree

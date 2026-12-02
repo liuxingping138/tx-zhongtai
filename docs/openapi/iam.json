@@ -2543,6 +2543,66 @@
         }
       }
     },
+    "/internal/v1/departments": {
+      "get": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Department Options",
+        "description": "操作日志按部门筛选的下拉：整棵部门树（含停用的）。只给审计服务。",
+        "operationId": "department_options_internal_v1_departments_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/internal/v1/departments/members": {
+      "post": {
+        "tags": [
+          "internal"
+        ],
+        "summary": "Department Members",
+        "description": "操作日志按部门筛选：这些部门（连同下级）里的账号 id，含已删除的。只给审计服务。",
+        "operationId": "department_members_internal_v1_departments_members_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DepartmentMembersRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          },
+          "422": {
+            "description": "Validation Error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/internal/v1/outbox/metrics": {
       "get": {
         "tags": [
@@ -2686,6 +2746,26 @@
           "name"
         ],
         "title": "DepartmentBody"
+      },
+      "DepartmentMembersRequest": {
+        "properties": {
+          "department_ids": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array",
+            "maxItems": 200,
+            "title": "Department Ids"
+          },
+          "include_none": {
+            "type": "boolean",
+            "title": "Include None",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "type": "object",
+        "title": "DepartmentMembersRequest"
       },
       "DepartmentUpdateBody": {
         "properties": {

@@ -4,6 +4,8 @@ import { toBeijingIso } from '@/utils/time'
 
 export interface AuditQuery {
   actor_name: string[]
+  /** 操作人所在部门 id，none 表示未分配部门 */
+  actor_department: string[]
   directory: string[]
   business_line: string[]
   module_code: string[]
@@ -15,7 +17,7 @@ export interface AuditQuery {
 }
 
 export function emptyAuditQuery(): AuditQuery {
-  return { actor_name: [], directory: [], business_line: [], module_code: [], action_code: [], outcome: [], range: [], page: 1, page_size: 20 }
+  return { actor_name: [], actor_department: [], directory: [], business_line: [], module_code: [], action_code: [], outcome: [], range: [], page: 1, page_size: 20 }
 }
 
 export function hasFilters(params: AuditQuery): boolean {
@@ -31,6 +33,7 @@ export function toRequestParams(params: AuditQuery) {
     page: params.page,
     page_size: params.page_size,
     actor_name: listOrNone(params.actor_name),
+    actor_department: listOrNone(params.actor_department),
     module_root: listOrNone(directoryRoots(params.directory ?? [])),
     business_line: listOrNone(params.business_line),
     module_code: listOrNone(params.module_code),

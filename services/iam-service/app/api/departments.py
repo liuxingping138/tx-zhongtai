@@ -11,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.schemas import StrictModel
 from app.api.security import CurrentPrincipal, classified, require_permission
+from app.application import department_leaders
 from app.application import departments as service
 from app.core.database import get_db_session
 from app.core.http_utils import success_json
@@ -57,7 +58,7 @@ async def department_leader_options(
     _: CurrentPrincipal = Depends(require_permission(RESOURCE, "list")),
     session: AsyncSession = Depends(get_db_session, scope="function"),
 ) -> JSONResponse:
-    return success_json({"items": await service.leader_options(session, keyword)})
+    return success_json({"items": await department_leaders.leader_options(session, keyword)})
 
 
 @router.post("/departments")

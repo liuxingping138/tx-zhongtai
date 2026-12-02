@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Iterable
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.enums import UserStatus
@@ -52,6 +52,25 @@ async def user_departments(session: AsyncSession, user_ids: list[uuid.UUID]) -> 
     stmt = select(User.id, User.department_id).where(User.id.in_(user_ids), User.department_id.is_not(None))
     rows = (await session.execute(stmt)).tuples().all()
     return {user_id: dept_id for user_id, dept_id in rows if dept_id is not None}
+
+
+async def member_ids(
+    session: AsyncSession, department_ids: Iterable[uuid.UUID], *, include_none: bool
+) -> list[uuid.UUID]:
+    """在这些部门里的账号（含已删除的：操作日志按部门筛时，删了的人做过的事也要算进原部门）。
+
+    include_none 时连没分配部门的账号一起给。
+    """
+
+    clauses = []
+    wanted = sorted(set(department_ids))
+    if wanted:
+        clauses.append(User.department_id.in_(wanted))
+    if include_none:
+        clauses.append(User.department_id.is_(None))
+    if not clauses:
+        return []
+    return list((await session.scalars(select(User.id).where(or_(*clauses)).order_by(User.id))).all())
 
 
 async def users_by_ids(session: AsyncSession, user_ids: Iterable[uuid.UUID]) -> dict[uuid.UUID, User]:

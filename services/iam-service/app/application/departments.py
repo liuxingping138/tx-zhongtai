@@ -16,13 +16,13 @@ from platform_common.filters import filter_values
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.application import department_leaders as leaders_app
 from app.application.user_fields import user_public
 from app.domain import departments as tree
 from app.domain.enums import UserStatus
 from app.domain.filters import DepartmentScope, UserFilters
 from app.domain.models import Department, User
 from app.repositories import departments as repo
-from app.repositories import ip_whitelist as user_search_repo
 from app.repositories import outbox as outbox_repo
 
 NAME_MAX_LENGTH = 64
@@ -51,16 +51,6 @@ def _parents(rows: list[Department]) -> dict[uuid.UUID, uuid.UUID | None]:
     return tree.parent_map((row.id, row.parent_id) for row in rows)
 
 
-def _leader_out(user: User | None) -> dict[str, str] | None:
-    if user is None or user.status == UserStatus.DELETED:
-        return None
-    return {"id": str(user.id), "username": user.username, "display_name": user.display_name, "status": user.status}
-
-
-def _leader_label(user: User | None) -> str:
-    return f"{user.display_name}（{user.username}）" if user is not None else "（未设置）"
-
-
 def _to_out(
     row: Department,
     parents: dict[uuid.UUID, uuid.UUID | None],
@@ -73,7 +63,7 @@ def _to_out(
         "parent_id": str(row.parent_id) if row.parent_id else None,
         "name": row.name,
         "path": tree.path_names(parents, names, row.id),
-        "leader": _leader_out(leaders.get(row.leader_id)) if row.leader_id else None,
+        "leader": leaders_app.leader_out(leaders.get(row.leader_id)) if row.leader_id else None,
         "sort_order": row.sort_order,
         "status": row.status,
         "user_count": counts.get(row.id, 0),
@@ -92,15 +82,6 @@ async def list_departments(session: AsyncSession) -> dict[str, Any]:
     counts = await repo.live_user_counts(session)
     leaders = await repo.users_by_ids(session, (row.leader_id for row in rows if row.leader_id))
     return {"items": [_to_out(row, parents, names, counts, leaders) for row in rows]}
-
-
-async def leader_options(session: AsyncSession, keyword: str) -> list[dict[str, str]]:
-    """选负责人：按账号或姓名搜启用的账号。"""
-
-    return [
-        {"id": str(user.id), "username": user.username, "display_name": user.display_name, "status": user.status}
-        for user in await user_search_repo.search_users(session, keyword)
-    ]
 
 
 async def options(session: AsyncSession) -> list[dict[str, Any]]:
@@ -130,21 +111,6 @@ def _clean(data: DepartmentInput) -> DepartmentInput:
     if data.status not in DEPARTMENT_STATUSES:
         raise _invalid("无效的部门状态")
     return replace(data, name=name)
-
-
-async def _checked_leader(
-    session: AsyncSession, leader_id: uuid.UUID | None, *, current: uuid.UUID | None
-) -> User | None:
-    """新选的负责人要是启用的账号；没改的（哪怕后来被停用了）照旧保存，不挡改别的字段。"""
-
-    if leader_id is None:
-        return None
-    user = (await repo.users_by_ids(session, [leader_id])).get(leader_id)
-    if user is None or user.status == UserStatus.DELETED:
-        raise _invalid("所选负责人不存在或已删除，请重新选择")
-    if leader_id != current and user.status != UserStatus.ACTIVE:
-        raise _invalid(f"「{user.display_name}」已停用，不能设为负责人")
-    return user
 
 
 def _check_placement(rows: list[Department], data: DepartmentInput, *, self_id: uuid.UUID | None) -> None:
@@ -178,7 +144,7 @@ def _audit_fields(row: Department | DepartmentInput, parent_name: str, leader: U
     return {
         "name": row.name,
         "parent": parent_name or "（顶层）",
-        "leader": _leader_label(leader),
+        "leader": leaders_app.leader_label(leader),
         "sort_order": str(row.sort_order),
         "status": row.status,
     }
@@ -188,7 +154,7 @@ async def create_department(session: AsyncSession, *, actor: User, data: Departm
     clean = _clean(data)
     rows = await repo.lock_all(session)
     _check_placement(rows, clean, self_id=None)
-    leader = await _checked_leader(session, clean.leader_id, current=None)
+    leader = await leaders_app.checked_leader(session, clean.leader_id, current=None)
     now = utcnow()
     row = Department(
         id=uuid.uuid4(),
@@ -230,7 +196,7 @@ async def update_department(
     if row.version != version:
         raise VersionConflictError()
     _check_placement(rows, clean, self_id=row.id)
-    leader = await _checked_leader(session, clean.leader_id, current=row.leader_id)
+    leader = await leaders_app.checked_leader(session, clean.leader_id, current=row.leader_id)
     old_leader = (await repo.users_by_ids(session, [row.leader_id])).get(row.leader_id) if row.leader_id else None
     names = {item.id: item.name for item in rows}
     before = _audit_fields(row, names.get(row.parent_id, "") if row.parent_id else "", old_leader)
@@ -375,6 +341,21 @@ async def resolve_filters(session: AsyncSession, filters: UserFilters) -> UserFi
         ids = tree.descendants(_parents(rows), picked)
     scope = DepartmentScope(ids=frozenset(ids), include_none=tree.NO_DEPARTMENT in values)
     return replace(filters, department_scope=scope)
+
+
+async def member_ids(session: AsyncSession, department_ids: Iterable[str], *, include_none: bool) -> list[str]:
+    """按部门筛操作日志用：这些部门（连同下级部门）里的账号 id，含已删除的；非法 id 跳过。"""
+
+    picked: list[uuid.UUID] = []
+    for raw in department_ids:
+        try:
+            picked.append(uuid.UUID(str(raw)))
+        except ValueError:
+            continue
+    ids: set[uuid.UUID] = set()
+    if picked:
+        ids = tree.descendants(_parents(await repo.list_all(session)), picked)
+    return [str(item) for item in await repo.member_ids(session, ids, include_none=include_none)]
 
 
 async def labels_for(session: AsyncSession, department_ids: Iterable[uuid.UUID | None]) -> dict[uuid.UUID, str]:

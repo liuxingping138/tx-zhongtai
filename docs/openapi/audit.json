@@ -286,6 +286,27 @@
               ],
               "title": "Outcome"
             }
+          },
+          {
+            "name": "actor_department",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "操作人所在部门 id（选上级连下级），none 表示没分配部门的人",
+              "title": "Actor Department"
+            },
+            "description": "操作人所在部门 id（选上级连下级），none 表示没分配部门的人"
           }
         ],
         "responses": {
@@ -317,6 +338,26 @@
         ],
         "summary": "List Filter Options",
         "operationId": "list_filter_options_api_v1_audit_events_options_get",
+        "responses": {
+          "200": {
+            "description": "Successful Response",
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/audit/events/department-options": {
+      "get": {
+        "tags": [
+          "audit"
+        ],
+        "summary": "List Department Options",
+        "description": "按部门筛选的下拉：部门树现从身份服务取（看操作日志的人不一定有用户管理权限）。",
+        "operationId": "list_department_options_api_v1_audit_events_department_options_get",
         "responses": {
           "200": {
             "description": "Successful Response",
