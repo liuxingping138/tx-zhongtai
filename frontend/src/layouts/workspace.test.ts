@@ -47,6 +47,21 @@ describe('查找模块里的用途说明', () => {
     expect(sections[1]!.entries).toEqual([])
   })
 
+  it('有分组的模块里，直接挂在一级目录下的入口单独列出，不被分组吞掉', () => {
+    setActivePinia(createPinia())
+    const auth = useAuthStore()
+    auth.menus = [
+      { id: 'cb', title: '码表管理', parent_id: null, route_name: null, resource_code: null, icon: null, sort_order: 1 },
+      { id: 'cb-ac', title: '省市区编码', parent_id: 'cb', route_name: 'codebook-area-codes', resource_code: 'codebook.area_codes', icon: null, sort_order: 1 },
+      { id: 'cb-dict', title: '数据字典', parent_id: 'cb', route_name: null, resource_code: null, icon: null, sort_order: 2 },
+      { id: 'cb-pt', title: '政策类型码表', parent_id: 'cb-dict', route_name: 'codebook-policy-types', resource_code: 'codebook.policy_types', icon: null, sort_order: 1 },
+    ]
+    const group = useWorkspace().groups.value[0]!
+    expect(group.sections!.map(s => s.title)).toEqual(['数据字典'])
+    expect(group.directEntries!.map(e => e.path)).toEqual(['/codebook/area-codes'])
+    expect(group.entries.map(e => e.path)).toEqual(['/codebook/area-codes', '/codebook/policy-types'])
+  })
+
   it('智库码表分组与智库 4 个子入口正确归组', () => {
     setActivePinia(createPinia())
     const auth = useAuthStore()

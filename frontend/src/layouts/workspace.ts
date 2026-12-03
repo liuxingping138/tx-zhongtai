@@ -16,6 +16,8 @@ export interface WorkspaceGroup {
   icon: Component
   entries: WorkspaceEntry[]
   sections?: WorkspaceSection[]
+  /** 有子目录分组时，直接挂在一级目录下、不属于任何分组的入口：侧栏和查找里排在分组前面，不能被分组吞掉。 */
+  directEntries?: WorkspaceEntry[]
 }
 
 /** 顶部一级分类专属领域图标，践行 Google M3 导航规范 */
@@ -189,7 +191,10 @@ function buildWorkspaceGroups(menus: readonly MenuItem[]): WorkspaceGroup[] {
   }
   for (const [rootId, secMap] of sectionsByRoot) {
     const group = groupByRootId.get(rootId)
-    if (group) group.sections = [...secMap.values()]
+    if (!group) continue
+    group.sections = [...secMap.values()]
+    const sectioned = new Set(group.sections.flatMap(sec => sec.entries.map(entry => entry.path)))
+    group.directEntries = group.entries.filter(entry => !sectioned.has(entry.path))
   }
   return [...result.values()]
 }

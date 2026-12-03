@@ -195,7 +195,7 @@ async function onSubmit(): Promise<void> {
         <el-input
           v-model="form.ip_range"
           maxlength="64"
-          placeholder="对方发来的 IP，如 120.246.18.210；也可写不宽于 /24 的网段"
+          placeholder="对方发来的 IP，如 120.246.18.210；也可写网段（IPv4 不宽于 /24、IPv6 不宽于 /64）"
           :aria-invalid="Boolean(validation.errors.ip_range)"
         />
       </el-form-item>

@@ -7,6 +7,9 @@ import QuickJumpDialog from './QuickJumpDialog.vue'
 import { useWorkspace } from './workspace'
 import { useMenuBadges } from './menuBadges'
 import {
+  canOpenQuickJump,
+  expandSectionFor,
+  isComposing,
   readStorageBool,
   readStorageRecord,
   resolveDomainTarget,
@@ -61,6 +64,14 @@ watch([activePath, activeGroup], ([path, group]) => {
   writeStorageRecord(LAST_PATHS_STORAGE_KEY, lastPaths.value)
 }, { immediate: true })
 
+// 记住的折叠状态可能把当前页所在的分组收起来了（比如从「查找模块」直接跳进去）：展开它，侧栏上才看得到当前页。
+watch([activePath, sidebarGroup], ([path, group]) => {
+  const next = expandSectionFor(collapsed.value, group, path)
+  if (!next) return
+  collapsed.value = next
+  writeStorageRecord(SECTIONS_STORAGE_KEY, next)
+}, { immediate: true })
+
 watch(quickJumpOpen, (open, wasOpen) => {
   if (!open && wasOpen) {
     void nextTick(() => quickJumpBtnRef.value?.focus())
@@ -68,10 +79,16 @@ watch(quickJumpOpen, (open, wasOpen) => {
 })
 
 function onGlobalKeydown(event: KeyboardEvent) {
-  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+  if (!(event.metaKey || event.ctrlKey) || event.key.toLowerCase() !== 'k' || isComposing(event)) return
+  if (quickJumpOpen.value) {
     event.preventDefault()
-    quickJumpOpen.value = !quickJumpOpen.value
+    quickJumpOpen.value = false
+    return
   }
+  // 编辑弹窗开着、光标在多行文本里时不抢这个快捷键，也不拦浏览器自己的
+  if (!canOpenQuickJump(event.target)) return
+  event.preventDefault()
+  quickJumpOpen.value = true
 }
 
 onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
@@ -199,6 +216,25 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
             </el-tooltip>
           </template>
           <template v-else-if="sidebarGroup?.sections?.length">
+            <router-link
+              v-for="entry in sidebarGroup.directEntries ?? []"
+              :key="entry.path"
+              :to="{ path: entry.path }"
+              :class="{ 'is-active': activePath === entry.path }"
+              :aria-current="activePath === entry.path ? 'page' : undefined"
+            >
+              <el-icon aria-hidden="true">
+                <component :is="entry.icon" />
+              </el-icon>
+              <span>{{ entry.title }}</span>
+              <span
+                v-if="badges[entry.path]"
+                class="workspace-badge"
+                :title="`待审 ${badges[entry.path]} 个`"
+              >
+                <span class="sr-only">待审</span>{{ badges[entry.path]?.toLocaleString() }}
+              </span>
+            </router-link>
             <div
               v-for="sec in sidebarGroup.sections"
               :key="sec.id"

@@ -28,7 +28,9 @@ RESOURCE = "system.ip_whitelist"
 
 class WhitelistBody(StrictModel):
     user_id: uuid.UUID = Field(description="给谁开通")
-    ip_range: str = Field(min_length=1, max_length=64, description="单个 IP，或不宽于 /24 的网段")
+    ip_range: str = Field(
+        min_length=1, max_length=64, description="单个 IP，或 IPv4 不宽于 /24、IPv6 不宽于 /64 的网段"
+    )
     reason: str = Field(default="", max_length=500, description="开通原因")
     expires_at: datetime = Field(description="到期时间；不带时区按北京时间")
 

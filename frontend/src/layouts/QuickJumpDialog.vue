@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { Right, Search } from '@element-plus/icons-vue'
 
 import type { WorkspaceGroup } from './workspace'
-import { filterQuickEntries, type QuickEntry } from './navState'
+import { filterQuickEntries, isComposing, type QuickEntry } from './navState'
 
 const props = defineProps<{
   modelValue: boolean
@@ -50,6 +50,8 @@ function scrollActiveIntoView() {
 }
 
 function onKeydown(event: KeyboardEvent) {
+  // 拼音输入法选字、按回车上屏时不能当成「直达」。Safari 上屏那一下 isComposing 已是 false，要再看 keyCode 229。
+  if (isComposing(event)) return
   const total = matches.value.length
   if (!total) return
   if (event.key === 'ArrowDown') {

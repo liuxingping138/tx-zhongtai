@@ -4,8 +4,11 @@ import { Menu } from '@element-plus/icons-vue'
 
 import type { WorkspaceGroup } from './workspace'
 import {
+  canOpenQuickJump,
+  expandSectionFor,
   filterQuickEntries,
   flattenWorkspaceEntries,
+  isComposing,
   readStorageBool,
   readStorageRecord,
   resolveDomainTarget,
@@ -85,5 +88,63 @@ describe('navState', () => {
     expect(readStorageRecord<boolean>('zt:test:rec')).toEqual({})
     writeStorageRecord('zt:test:rec', { sec1: true })
     expect(readStorageRecord<boolean>('zt:test:rec')).toEqual({ sec1: true })
+  })
+
+  it('treats Enter while an IME is composing as part of typing, not as a jump', () => {
+    expect(isComposing({ isComposing: true, keyCode: 13 })).toBe(true)
+    // Safari：上屏那次回车 isComposing 已是 false，keyCode 仍是 229
+    expect(isComposing({ isComposing: false, keyCode: 229 })).toBe(true)
+    expect(isComposing({ isComposing: false, keyCode: 13 })).toBe(false)
+  })
+
+  it('lists entries that sit directly under a sectioned group before its sections', () => {
+    const direct = { title: '码表总览', path: '/codebook/overview', description: '码表总览', icon: Menu }
+    const groups = GROUPS.map(group => (group.key === 'codebook'
+      ? { ...group, entries: [direct, ...group.entries], directEntries: [direct] }
+      : group))
+    const codebook = flattenWorkspaceEntries(groups).filter(item => item.groupKey === 'codebook')
+    expect(codebook.map(item => item.entry.path)).toEqual([
+      '/codebook/overview',
+      '/codebook/policy-types',
+      '/codebook/thinktank/provinces',
+    ])
+    expect(codebook[0]?.sectionTitle).toBe('')
+    expect(filterQuickEntries(groups, '总览').map(item => item.entry.path)).toEqual(['/codebook/overview'])
+  })
+
+  it('expands only the collapsed section that holds the current page', () => {
+    const codebook = GROUPS[1]
+    expect(expandSectionFor({ 'sec-dict': true, 'sec-tt': true }, codebook, '/codebook/policy-types'))
+      .toEqual({ 'sec-dict': false, 'sec-tt': true })
+    expect(expandSectionFor({ 'sec-tt': true }, codebook, '/codebook/policy-types')).toBeNull()
+    expect(expandSectionFor({ 'sec-dict': true }, GROUPS[0], '/policy/sources')).toBeNull()
+    expect(expandSectionFor({ 'sec-dict': true }, undefined, '/codebook/policy-types')).toBeNull()
+  })
+
+  it('does not open quick jump over an open dialog or inside multi-line editors', () => {
+    const root = document.createElement('div')
+    document.body.appendChild(root)
+    const input = document.createElement('input')
+    const textarea = document.createElement('textarea')
+    const editor = document.createElement('div')
+    editor.setAttribute('contenteditable', 'true')
+    const inEditor = document.createElement('span')
+    editor.appendChild(inEditor)
+    root.append(input, textarea, editor)
+
+    expect(canOpenQuickJump(document.body, root)).toBe(true)
+    expect(canOpenQuickJump(input, root)).toBe(true)
+    expect(canOpenQuickJump(null, root)).toBe(true)
+    expect(canOpenQuickJump(textarea, root)).toBe(false)
+    expect(canOpenQuickJump(inEditor, root)).toBe(false)
+
+    const overlay = document.createElement('div')
+    overlay.className = 'el-overlay'
+    overlay.style.display = 'none'
+    root.appendChild(overlay)
+    expect(canOpenQuickJump(input, root)).toBe(true)
+    overlay.style.display = ''
+    expect(canOpenQuickJump(input, root)).toBe(false)
+    root.remove()
   })
 })

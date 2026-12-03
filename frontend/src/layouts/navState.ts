@@ -9,14 +9,20 @@ export interface QuickEntry {
 
 function groupEntries(group: WorkspaceGroup): QuickEntry[] {
   if (group.sections?.length) {
-    return group.sections.flatMap(sec =>
+    const direct = (group.directEntries ?? []).map(entry => ({
+      groupKey: group.key,
+      groupTitle: group.title,
+      sectionTitle: '',
+      entry,
+    }))
+    return direct.concat(group.sections.flatMap(sec =>
       sec.entries.map(entry => ({
         groupKey: group.key,
         groupTitle: group.title,
         sectionTitle: sec.title,
         entry,
       })),
-    )
+    ))
   }
   return group.entries.map(entry => ({
     groupKey: group.key,
@@ -63,6 +69,48 @@ export function resolveDomainTarget(
     return remembered
   }
   return first
+}
+
+/** 输入法还在组字（拼音选字、回车上屏）。Safari 上屏的那次 keydown 里 isComposing 已是 false，只能看 keyCode 229。 */
+export function isComposing(event: Pick<KeyboardEvent, 'isComposing' | 'keyCode'>): boolean {
+  return event.isComposing || event.keyCode === 229
+}
+
+/**
+ * 全局 ⌘K / Ctrl+K 能不能打开「查找模块」：
+ * - 弹窗、抽屉、确认框开着时不打开：正在编辑的东西还在，跳走只会再弹一次「放弃修改」；
+ * - 光标在多行文本、富文本里时不打开：编辑器自己可能要用这个快捷键（比如插入链接）。
+ * 单行输入框（筛选、搜索）里照样能打开，大多数后台的习惯如此。
+ */
+export function canOpenQuickJump(target: EventTarget | null, root: ParentNode = document): boolean {
+  return !isMultilineEditable(target) && !hasOpenOverlay(root)
+}
+
+function isMultilineEditable(target: EventTarget | null): boolean {
+  if (!target || typeof (target as Element).closest !== 'function') return false
+  const el = target as HTMLElement
+  return el.tagName === 'TEXTAREA' || el.isContentEditable || el.closest('[contenteditable="true"], [contenteditable=""]') !== null
+}
+
+/** Element Plus 的对话框、抽屉、确认框都挂在 .el-overlay 上，关掉后要么移除、要么 display: none。 */
+function hasOpenOverlay(root: ParentNode): boolean {
+  return Array.from(root.querySelectorAll<HTMLElement>('.el-overlay')).some(
+    el => el.style.display !== 'none' && window.getComputedStyle(el).display !== 'none',
+  )
+}
+
+/**
+ * 当前页在某个折叠起来的分组里：返回展开它之后的折叠状态，否则返回 null（不用改）。
+ * 折叠状态会记在本地，下次从「查找模块」或别处直接进到折叠分组里的页面，侧栏上要能看到当前页。
+ */
+export function expandSectionFor(
+  collapsed: Record<string, boolean>,
+  group: WorkspaceGroup | undefined,
+  path: string,
+): Record<string, boolean> | null {
+  const section = group?.sections?.find(sec => sec.entries.some(entry => entry.path === path))
+  if (!section || !collapsed[section.id]) return null
+  return { ...collapsed, [section.id]: false }
 }
 
 export function readStorageBool(key: string, fallback = false): boolean {

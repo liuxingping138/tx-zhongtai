@@ -306,7 +306,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 
 **访问白名单（用户要求，按「权限的一种」做在 IAM）**：资源编码以 `IAM_NETWORK_RESTRICTED_PREFIXES`（默认 `thinktank.`）开头的模块只能在公司网络用。
 业务服务的 `build_permission_dependency(..., send_client_ip=True)` 把来源 IP（`platform_common.http_utils.client_ip`）随 `/internal/v1/authorize` 带给 IAM（同一请求里的 `resource_levels`、`authorize_request` 也带），
-IAM 在权限通过后由 `application/network_access.py` 核对：在 `IAM_OFFICE_NETWORKS`（公司出口 1.119.196.74）里直接放行；否则查 `iam_ip_whitelist` 里**这个人**没到期的（单个 IP 或不宽于 /24 的网段，每次现查、不缓存），
+IAM 在权限通过后由 `application/network_access.py` 核对：在 `IAM_OFFICE_NETWORKS`（公司出口 1.119.196.74）里直接放行；否则查 `iam_ip_whitelist` 里**这个人**没到期的（单个 IP，或 IPv4 不宽于 /24、IPv6 不宽于 /64 的网段（`domain/networks.py`），每次现查、不缓存），
 都不中回 403 `NETWORK_DENIED`（`platform_common.errors.NetworkDeniedError`，故意不继承 `PermissionDeniedError`，免得范围查询把它吞成空结果），提示里带当前 IP；没带 IP 按拒绝。
 前端 `api/networkDenied.ts` + `main.ts` 的 403 回调跳 `/network-denied` 说明页。管理员在「系统管理 → 访问白名单」`/system/ip-whitelist`（资源 `system.ip_whitelist`：查看档看，管理档开通、修改 / 续期、删除，写操作进审计）
 选人、填 IP、定有效期（常用时长、自定义 N 小时 / 天或指定到期时间；最短 10 分钟、最长 `IAM_WHITELIST_MAX_DAYS`），这一页本身不受网络限制。开通、修改、删除按用户管理的口径（`assert_can_manage_target`）：不是超级管理员的不能给自己开，也动不了超级管理员和权限比自己大的人。删除的账号鉴权直接不通过、列表也不显示他的白名单，行留着不删（和操作日志对得上）。P6 关掉（`IAM_NETWORK_GUARD_ENABLED=false`）。

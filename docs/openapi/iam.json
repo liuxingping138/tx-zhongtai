@@ -3394,7 +3394,7 @@
             "maxLength": 64,
             "minLength": 1,
             "title": "Ip Range",
-            "description": "单个 IP，或不宽于 /24 的网段"
+            "description": "单个 IP，或 IPv4 不宽于 /24、IPv6 不宽于 /64 的网段"
           },
           "reason": {
             "type": "string",
