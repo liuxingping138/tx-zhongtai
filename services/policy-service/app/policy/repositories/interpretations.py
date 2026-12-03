@@ -8,7 +8,7 @@ from sqlalchemy import ColumnElement, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from app.policy.domain.models import Interpretation, unclassified_interpretation
+from app.policy.domain.models import Interpretation, unclassified_interpretation, untouched_ai_condition
 
 # 列表、导出共用的排序。最后按 ID 兜底：同名的记录每次查询先后一致，翻页不重复不漏，
 # 详情页按位置取上一条、下一条也不会跳乱。
@@ -143,3 +143,39 @@ async def unclassified_rows(session: AsyncSession, limit: int) -> list[Interpret
         .with_for_update(skip_locked=True)
     )
     return list(result.scalars())
+
+
+async def by_sources_for_update(session: AsyncSession, source_ids: list[str]) -> dict[str, list[Interpretation]]:
+    """这几条源政策的解读行，按源政策分组；按主键顺序加锁（和场景审核、批量修改同一锁序），组内按创建先后。"""
+
+    if not source_ids:
+        return {}
+    rows = await session.scalars(
+        select(Interpretation)
+        .where(Interpretation.source_content_id.in_(source_ids))
+        .order_by(Interpretation.id)
+        .with_for_update()
+    )
+    grouped: dict[str, list[Interpretation]] = {}
+    for row in rows:
+        grouped.setdefault(str(row.source_content_id), []).append(row)
+    for items in grouped.values():
+        items.sort(key=lambda item: (item.created_at, item.id))
+    return grouped
+
+
+async def count_by_sources(session: AsyncSession, source_ids: list[str]) -> dict[str, tuple[int, int]]:
+    """这几条源政策各有几行解读、其中几行是没人核对过的 AI 行（「是否解读」变成否时会被删的那些）。"""
+
+    if not source_ids:
+        return {}
+    rows = await session.execute(
+        select(
+            Interpretation.source_content_id,
+            func.count(),
+            func.count().filter(untouched_ai_condition()),
+        )
+        .where(Interpretation.source_content_id.in_(source_ids))
+        .group_by(Interpretation.source_content_id)
+    )
+    return {str(source): (int(total), int(untouched)) for source, total, untouched in rows.all()}

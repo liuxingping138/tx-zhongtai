@@ -28,7 +28,7 @@ const choices = computed<BatchChoice[]>(() => {
   const hasInterpreted = canInterpret && row.ai_status !== '待解读' && row.ai_status !== '等待重新判断类型' && row.ai_status !== '类型判断失败'
   return RETAG_CHOICES.map((item) => {
     if (item.value === 'interpret' && !canInterpret) {
-      return { ...item, disabled: true, disabledReason: '当前「是否解读」不是「是」，请先重新判断类型或将其改为「是」' }
+      return { ...item, disabled: true, disabledReason: '当前「是否解读」不是「是」（按政策类型自动算），请先重新判断类型或改政策类型' }
     }
     if (item.value === 'opportunity' && !canInterpret) {
       return { ...item, disabled: true, disabledReason: '当前「是否解读」不是「是」，无法补市场机会' }

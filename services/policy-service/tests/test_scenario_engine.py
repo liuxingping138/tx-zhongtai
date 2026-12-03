@@ -9,7 +9,7 @@ from typing import Any
 
 import pytest
 from platform_common.actors import Actor
-from platform_common.errors import ApiError
+from platform_common.errors import ApiError, DependencyUnavailableError
 
 from app.common import internal_clients
 from app.policy.application import scenario_decisions, scenario_engine
@@ -703,3 +703,111 @@ async def test_refresh_similar_chunks_over_500_and_swallows_api_error(monkeypatc
     )
     await scenario_engine.refresh_similar([pending])  # type: ignore[arg-type]
     assert pending.similar_level == ""
+
+
+def _merged_airport(world: SimpleNamespace) -> ScenarioCandidate:
+    key = "新|智慧航空>智慧机场工程建设管理"
+    world.candidates[key] = _candidate(
+        key=key,
+        kind=domain.KIND_NEW,
+        new_level=2,
+        level_label="二级",
+        scenario_l1="智慧航空",
+        scenario_l2="智慧机场工程建设管理",
+        status=domain.STATUS_MERGED,
+        target_l1=TARGET[0],
+        target_l2=TARGET[1],
+        decided_by_name="张三",
+    )
+    return world.candidates[key]
+
+
+class _SessionFactory:
+    def __init__(self) -> None:
+        self.rolled_back = 0
+
+    def __call__(self) -> _SessionFactory:
+        return self
+
+    async def __aenter__(self) -> _SessionFactory:
+        return self
+
+    async def __aexit__(self, *_exc: Any) -> None:
+        return None
+
+    async def flush(self) -> None:
+        return None
+
+    async def commit(self) -> None:
+        return None
+
+    async def rollback(self) -> None:
+        self.rolled_back += 1
+
+
+def _sweep_world(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> _SessionFactory:
+    """补写用到的库：已决定、下面还挂着「待审」行的候选。"""
+
+    async def decided_with_waiting_rows(_session: Any, _limit: int) -> list[Any]:
+        waiting = {row.candidate_id for row in world.rows if row.scenario_state == "待审"}
+        return [c for c in world.candidates.values() if c.status != domain.STATUS_PENDING and c.id in waiting]
+
+    factory = _SessionFactory()
+    monkeypatch.setattr(repo, "decided_with_waiting_rows", decided_with_waiting_rows)
+    monkeypatch.setattr(scenario_engine, "SessionLocal", factory)
+    return factory
+
+
+@pytest.mark.parametrize("failure", ["unavailable", "item_error"])
+async def test_rows_whose_codebook_write_failed_are_written_by_the_next_sweep(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch, failure: str
+) -> None:
+    candidate = _merged_airport(world)
+    row = _row(AIR, ("智慧航空", "智慧机场工程建设管理", "施工进度管理"))
+    world.rows = [row]
+    healthy = world.codebook
+    recounted: list[set[Any]] = []
+
+    async def broken(method: str, path: str, **kwargs: Any) -> list[dict[str, Any]]:
+        if not path.endswith("/sync"):
+            return await healthy(method, path, **kwargs)
+        if failure == "unavailable":
+            raise DependencyUnavailableError("码表服务暂时不可用")
+        return [{"key": item["key"], "error": "码表拒收"} for item in kwargs["json"]["items"]]
+
+    real_recount = scenario_engine.recount
+
+    async def recount(session: Any, ids: Any) -> None:
+        recounted.append({i for i in ids if i})
+        await real_recount(session, ids)
+
+    monkeypatch.setattr(internal_clients, "codebook", broken)
+    monkeypatch.setattr(scenario_engine, "recount", recount)
+    await scenario_engine.classify_quietly(Session(), [row])  # type: ignore[arg-type]
+
+    # 写码表没成：行挂在已合并的候选下、留在「待审」，候选的统计照样重算
+    assert (row.candidate_id, row.scenario_state, row.industry_scenario_code) == (candidate.id, "待审", "")
+    assert candidate.id in set().union(*recounted)
+
+    # 码表恢复后，补比对顺带把它按决定写进码表（补比对本身只扫「还没比对」的行，接不上它）
+    factory = _sweep_world(world, monkeypatch)
+    monkeypatch.setattr(internal_clients, "codebook", healthy)
+    assert await scenario_engine.reapply_decisions() == 1
+    assert (row.scenario_state, row.industry_scenario_code) == ("已合并", "01010600300400000000")
+    assert await scenario_engine.reapply_decisions() == 0 and factory.rolled_back == 0
+
+
+async def test_sweep_stops_and_rolls_back_while_the_codebook_is_down(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    candidate = _merged_airport(world)
+    row = _row(AIR, ("智慧航空", "智慧机场工程建设管理", ""), scenario_state="待审", candidate_id=candidate.id)
+    world.rows = [row]
+    factory = _sweep_world(world, monkeypatch)
+
+    async def down(*_args: Any, **_kwargs: Any) -> list[dict[str, Any]]:
+        raise DependencyUnavailableError("码表服务暂时不可用")
+
+    monkeypatch.setattr(internal_clients, "codebook", down)
+    assert await scenario_engine.reapply_decisions() == 0
+    assert factory.rolled_back == 1 and row.scenario_state == "待审"

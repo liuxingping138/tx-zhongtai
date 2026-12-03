@@ -19,10 +19,12 @@ from app.policy.domain.candidates import (
     MATCH_HIGH,
     MATCH_MEDIUM,
     MATCH_NONE,
+    STATUS_ADOPTED,
+    STATUS_MERGED,
     STATUS_PENDING,
     ScenarioCandidate,
 )
-from app.policy.domain.fields import SCENARIO_STATE_DUPLICATE
+from app.policy.domain.fields import SCENARIO_STATE_DUPLICATE, SCENARIO_STATE_PENDING
 from app.policy.domain.models import Interpretation
 
 C = ScenarioCandidate
@@ -117,6 +119,16 @@ async def pending(session: AsyncSession) -> list[ScenarioCandidate]:
     """待审的候选，锁住取（重算相似场景用，几千个以内）。"""
 
     return list(await session.scalars(select(C).where(C.status == STATUS_PENDING).order_by(C.id).with_for_update()))
+
+
+async def decided_with_waiting_rows(session: AsyncSession, limit: int) -> list[ScenarioCandidate]:
+    """已采纳、已合并的候选下还挂着「待审」行的（归集时写码表失败留下的），锁住取；正在被人改判的跳过。"""
+
+    row = Interpretation
+    waiting = exists().where(row.candidate_id == C.id, row.scenario_state == SCENARIO_STATE_PENDING)
+    decided = C.status.in_((STATUS_ADOPTED, STATUS_MERGED)) & C.merged_into.is_(None)
+    stmt = select(C).where(decided, waiting).order_by(C.id).limit(limit).with_for_update(skip_locked=True)
+    return list(await session.scalars(stmt))
 
 
 async def stats(session: AsyncSession, ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[Any, ...]]:

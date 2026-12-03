@@ -22,7 +22,6 @@ from platform_common.clock import utcnow
 from platform_common.errors import ApiError, ErrorCode
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.aitag.application.interpreting import untouched
 from app.aitag.domain.rules import DUPLICATE_NOTE, INTERPRET_FAILED, MISSING_NOTE, OPPORTUNITY_FAILED, drop_notes
 from app.aitag.domain.tasks import TASKS
 from app.aitag.repositories import source
@@ -31,6 +30,7 @@ from app.common.audit_emit import enqueue_event
 from app.core.database import SessionLocal
 from app.policy.domain.fields import TYPE_NOTES
 from app.policy.domain.models import BaseTag
+from app.policy.domain.models import untouched_ai_row as untouched
 
 BATCH_MAX = 500
 # 放回各任务待办时去掉的旧说明。类型判断连上次重判留下的「和另一条相同」「源库找不到」一起去掉：这次会重新判断。

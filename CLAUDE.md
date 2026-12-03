@@ -294,7 +294,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 登录失败能对上账号的（没删的用户名）也记 `actor_id` 和显示名，对不上的只记输入的用户名；锁定原因分 `locked_account` / `locked_ip`，IP 限制由超级管理员在登录日志页解除（`/system/login-limits/unlock-ip`）。
 用户列表、用户详情、在线用户每行带 `can_manage`（`user_admin.manageable_ids`，规则同 `assert_can_manage_target`：不是超级管理员的管不了超级管理员），前端据此不给按钮，后端照旧拒绝。
 角色之外可以单独给某个人授权（`iam_user_grants`，用户详情里「单独授权」，PUT `/users/{id}/grants` 挂 `system.permissions:grant`）：
-实际权限 = 所有启用角色加单独授权，按模块把能力取并集（一个给 EXPORT、一个给 MANAGE 合起来是 FULL，`domain/authorization.max_level`），口径在 `repositories/resources.py`：`list_effective_levels`（菜单、「我的权限」）和 `effective_level`（authorize 只查一个模块）是同一规则，改一处要改另一处；其他服务经 authorize 自动生效。「权限分配」永远不单独给人；删除用户时一起清掉。
+实际权限 = 所有启用角色加单独授权，按模块把能力取并集（一个给 EXPORT、一个给 MANAGE 合起来是 FULL，`domain/authorization.max_level`），口径在 `repositories/resources.py` 的 `grant_levels`（启用角色 + 单独授权 union all）：`effective_level`（authorize 只查一个模块）、`max_effective_level`、`list_effective_levels(_for_users)`（菜单、「我的权限」、用户列表）、`list_effective_levels_by_prefixes`（数据范围）都只传「哪些人」「哪些模块」，`tests/test_effective_levels.py` 拦着新入口绕开它；其他服务经 authorize 自动生效。「权限分配」永远不单独给人；删除用户时一起清掉。
 用户列表的「最近登录」读 `iam_users.last_login_at` / `last_login_ip`（登录成功时写），不靠会话表倒推：会话过期会被清理。密码连续输错被锁的账号在列表里显示「已锁定」，管理员可直接解锁（删 Redis 里账号维度的计数，IP 维度不动）。给人分配角色的所有入口
 （建人带角色、用户详情调角色、角色侧增删成员、复制角色）都要求 `system.permissions:grant`，
 而该资源只能授予超级管理员角色——这是防止「用户管理员给自己加超级管理员」的关键约束，改入口时不要放宽。
@@ -381,7 +381,7 @@ worker 必须连接可出站的 gateway 网络以访问外部 MySQL，只有 int
   人工在打标后改过的行不覆盖；失败和没对上码表的写进备注。含「信息化建设类」的标「是否解读 = 是」
 - 重新打标（`app/aitag/application/retag.py`，`POST /api/v1/policy/ai-tagging/retag`）：基础标签勾选后放回某个任务的待办，不当场调模型。
   会让下一批强制重问、要花钱，所以除了 `policy.base_tags:update` 还要 `policy.ai_tagging:update`（前端按钮同一条件）。
-  重新判断类型记 `type_retag_at`（已在队里的不重记，入队时去掉上次的类型失败说明；排着队的不算「类型判断失败」），类型判断下一批先按源政策 ID 重打这些、强制覆盖（人填的穿透三列和人写的备注保留，只换 AI 写的几段；重打后内容和另一条基础标签相同的不写、出队并在备注注明（带本条源政策ID，几条副本彼此不撞哈希），否则撞内容哈希整批回滚）、不动读取进度；类型和「是否解读」都没变就不重做解读（用户定的），改成非信息化的删掉没人核对过的 AI 解读行；重新解读 / 补机会清掉完成时间，补机会还清空没人改过的 AI 解读行上的市场机会（市场机会只问空着的组，不清会整条跳过）。失败说明前缀在 `policy.domain.fields.AI_NOTE_*`，列表「打标状态」按它筛；表格里的「打标状态」列由 `policy.domain.fields.ai_status` 按同一套条件算，改筛选条件要一起改。源库标题是 `document.write(...)` 脚本残留的，`rules.policy_title` 取出其中文字写进基础标签和提示词，备注注明
+  重新判断类型记 `type_retag_at`（已在队里的不重记，入队时去掉上次的类型失败说明；排着队的不算「类型判断失败」），类型判断下一批先按源政策 ID 重打这些、强制覆盖（人填的穿透三列和人写的备注保留，只换 AI 写的几段；重打后内容和另一条基础标签相同的不写、出队并在备注注明（带本条源政策ID，几条副本彼此不撞哈希），否则撞内容哈希整批回滚）、不动读取进度；类型和「是否解读」都没变就不重做解读（用户定的），改成非信息化的删掉没人核对过的 AI 解读行（「是否解读」按 `policy.domain.fields.need_interpret_for` 算：「是否政策 = 否」为否，否则看类型含不含「信息化建设类」；AI 打标和人工编辑同一条，页面上只读，人改了政策类型或「是否政策」时跟着重算（两样都没改就沿用原值，存量里对不上规则的不因改备注翻过来；有哪些、对齐会删几行解读用 `python -m app.cli.report_need_interpret --out <xlsx>` 列，policy-worker 里跑，只读），导入照表里的值（导入的行没有源政策ID、不会被解读，重算会让内容哈希对不上、查重失效）。变了就清掉解读和市场机会完成时间重做，变成否时删没人核对过的 AI 解读，口径在 `policy/application/stale_interpretations.py`；解读批次写回前复核「是否解读」，期间被改成否的答案不写。2026-12-02 用户定的）；重新解读 / 补机会清掉完成时间，补机会还清空没人改过的 AI 解读行上的市场机会（市场机会只问空着的组，不清会整条跳过）。失败说明前缀在 `policy.domain.fields.AI_NOTE_*`，列表「打标状态」按它筛；表格里的「打标状态」列由 `policy.domain.fields.ai_status` 按同一套条件算，改筛选条件要一起改。源库标题是 `document.write(...)` 脚本残留的，`rules.policy_title` 取出其中文字写进基础标签和提示词，备注注明
 - 模板和任务的约定在 `app/aitag/domain/contract.py`：每个任务给模板哪些列、要哪些输出字段，`check_template` 分必须改（errors）和提醒（warnings）。
   任务设置换模板时后端按它拦下；提示词模板编辑页按草稿实时提示（前端 `modules/ai/prompts/taskFit.ts` 同一套规则，两边改要一起改）
 - 「从数据库取测试数据」（`app/aitag/application/samples.py`，`GET /api/v1/policy/ai-tagging/samples`，权限 `policy.base_tags:list`）：按任务生成和正式打标一样的行，
@@ -403,7 +403,7 @@ worker 必须连接可出站的 gateway 网络以访问外部 MySQL，只有 int
   常量用 `literal_execute` 直接写进 SQL：写成绑定参数的话通用执行计划用不上部分索引，几百万行时又是整表扫描（`tests/test_backlog_indexes.py` 会拦）
 - 新增场景不再逐行同步，按场景审核（菜单「新增场景审核」`/policy/scenario-candidates`，资源 `policy.scenario_candidates`：查看档看，管理档 `decide` 采纳 / 合并 / 驳回 / 改判，采纳、合并写码表还要 `codebook.scenarios:update`）。
   解读行和码表比对、归成候选、套用决定都在 `app/policy/application/scenario_engine.py`：AI 每批写完（`interpreting._classify_new_rows` 扫「待归集」部分索引）、手工编辑（名称或编码变了）、导入后都走它，
-  码表服务连不上时行留着 `scenario_state = ''`，`python -m app.cli.classify_scenarios`（policy-worker 里跑）补。比对用 codebook `/internal/v1/scenarios/lookup` 返回的 `kind` / `new_level`（`scenario_codes.classify`）：
+  码表服务连不上时行留着 `scenario_state = ''`；归到已采纳、合并的候选但写码表没成（连不上或逐条报错）的行留在「待审」，由 `classify_backlog` 末尾的 `reapply_decisions` 按决定再写（只跑一轮，一直拒收的下次再试）。两种都由 AI 每批写完或 `python -m app.cli.classify_scenarios`（policy-worker 里跑）补。比对用 codebook `/internal/v1/scenarios/lookup` 返回的 `kind` / `new_level`（`scenario_codes.classify`）：
   码表已有的回填编码，AI 说新增的改成「否」并在备注注明；三级行业不在码表的标「行业不在码表」；新场景按「第一个新出现的那一级」的场景路径归成候选（不分行业，和各级场景号全局唯一一致），
   各级场景都有、只是没挂在这个行业下的是「新关联」候选（连行业一起算）。「是否新增场景」「新增场景级别」由比对结果覆盖 AI 的写法。
   候选表 `policy_scenario_candidates` 的 `key` 就是规则：决定过的候选，以后 AI 再写同样的说法直接按决定处理（合并的说法等于别名）。

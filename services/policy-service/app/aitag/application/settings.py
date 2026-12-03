@@ -136,7 +136,10 @@ def _provinces(values: Any) -> list[str]:
 
 
 def _cursor_date(value: Any) -> date:
-    cursor_date = date.fromisoformat(str(value))
+    try:
+        cursor_date = date.fromisoformat(str(value))
+    except ValueError:  # 格式对、日子不存在（2026-02-30）：接口的正则拦不住，不能回 500
+        raise ApiError("起始采集日期不是有效的日期", code=ErrorCode.VALIDATION_ERROR, http_status=422) from None
     if cursor_date > today():
         raise ApiError("起始采集日期不能晚于今天", code=ErrorCode.VALIDATION_ERROR, http_status=422)
     return cursor_date

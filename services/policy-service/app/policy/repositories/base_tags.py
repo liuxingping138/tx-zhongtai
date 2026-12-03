@@ -1,14 +1,15 @@
 from __future__ import annotations
 
 import uuid
-from collections.abc import Callable, Collection
+from collections.abc import AsyncIterator, Callable, Collection
+from typing import Any
 
 from platform_common.filters import Filters, ilike_any
 from sqlalchemy import ColumnElement, and_, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import InstrumentedAttribute
 
-from app.policy.domain.fields import AI_NOTE_INTERPRET_FAILED, AI_NOTE_OPPORTUNITY_FAILED, TYPE_NOTES
+from app.policy.domain.fields import AI_NOTE_INTERPRET_FAILED, AI_NOTE_OPPORTUNITY_FAILED, IS_POLICY_FIELD, TYPE_NOTES
 from app.policy.domain.models import BaseTag, awaiting_interpretation, awaiting_opportunity, default_order
 
 # 列表、导出共用的排序（名称只取前 200 字，和默认排序索引一致）。最后按 ID 兜底：同名的记录每次查询先后一致，
@@ -139,3 +140,23 @@ async def list_all(session: AsyncSession) -> list[BaseTag]:
     """全表读取（不筛选）。导出请用 list_filtered，两者排序一致。"""
 
     return await list_filtered(session, {})
+
+
+async def stream_need_interpret_inputs(session: AsyncSession, chunk: int = 5000) -> AsyncIterator[Any]:
+    """逐批读全表算「是否解读」要用的几列（只读核对用）：几百万行不一次装进内存。"""
+
+    result = await session.stream(
+        select(
+            BaseTag.id,
+            BaseTag.source_content_id,
+            BaseTag.policy_name,
+            BaseTag.policy_types,
+            BaseTag.ai_outputs[IS_POLICY_FIELD].astext.label("is_policy"),
+            BaseTag.need_interpret,
+            BaseTag.interpreted_at,
+        )
+        .order_by(BaseTag.id)
+        .execution_options(yield_per=chunk)
+    )
+    async for row in result:
+        yield row

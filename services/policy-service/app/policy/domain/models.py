@@ -24,7 +24,7 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import InstrumentedAttribute, Mapped, mapped_column
 
-from app.policy.domain.fields import BASE_TAG_COLUMNS
+from app.policy.domain.fields import BASE_TAG_COLUMNS, DATA_STATUS_PENDING
 
 YES = "是"
 # 基础标签默认排序只看政策名称的前多少个字，见 ix_policy_base_tags_default_order。
@@ -293,6 +293,28 @@ def awaiting_opportunity() -> ColumnElement[bool]:
     """待补市场机会：解读过、还没补市场机会。"""
 
     return and_(BaseTag.interpreted_at.is_not(None), BaseTag.opportunity_at.is_(None))
+
+
+def untouched_ai_row(row: Interpretation) -> bool:
+    """AI 写的、还没人核对或改过的解读行：重新解读可以替换、补市场机会可以回填、政策不再需要解读时可以删。"""
+
+    return (
+        row.data_status == DATA_STATUS_PENDING
+        and row.tagged_at is not None
+        and row.updated_at <= row.tagged_at
+        and row.source_content_id is not None
+    )
+
+
+def untouched_ai_condition() -> ColumnElement[bool]:
+    """untouched_ai_row 的 SQL 写法，两处条件要一起改（tests/test_stale_interpretations.py 对照）。"""
+
+    return and_(
+        Interpretation.data_status == DATA_STATUS_PENDING,
+        Interpretation.tagged_at.is_not(None),
+        Interpretation.updated_at <= Interpretation.tagged_at,
+        Interpretation.source_content_id.is_not(None),
+    )
 
 
 def unclassified_interpretation() -> ColumnElement[bool]:

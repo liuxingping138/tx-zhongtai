@@ -64,6 +64,7 @@ __all__ = [
     "lookup",
     "move_rows",
     "names_payload",
+    "reapply_decisions",
     "recount",
     "refresh_pending_similar",
     "refresh_similar",
@@ -75,6 +76,7 @@ __all__ = [
 logger = logging.getLogger("policy.scenario_engine")
 
 BACKLOG_BATCH = 1000
+REAPPLY_BATCH = 200
 AUTO_EXISTS_NOTE = "AI 标为新增，码表里已有这个场景，已自动改为已有场景"
 DEFAULT_DECIDER = "新增场景审核"
 
@@ -151,9 +153,9 @@ async def _attach(
             row.candidate_id, row.scenario_state = candidate.id, SCENARIO_STATE_PENDING
         if final is not candidates[key]:
             await rekey(session, rows_of)
-        if candidate.status != STATUS_PENDING:
+        if candidate.status != STATUS_PENDING:  # 写码表没成的行留在「待审」，由 reapply_decisions 补
             for row, reason in await apply_decision(session, candidate, rows_of, now):
-                logger.warning("新增场景规则没能套用到解读行 %s：%s", row.id, reason)
+                logger.warning("新增场景规则没能套用到解读行 %s：%s，下次补比对时重写", row.id, reason)
     return touched
 
 
@@ -341,19 +343,20 @@ async def refresh_pending_similar() -> int:
 async def classify_quietly(
     session: AsyncSession, rows: Iterable[Interpretation], also: Iterable[uuid.UUID | None] = ()
 ) -> None:
-    """新建、编辑、导入顺手比对：码表服务连不上不耽误保存，行留着「还没比对」，下次补比对时接上。"""
+    """新建、编辑、导入顺手比对：码表服务连不上不耽误保存，行留着「还没比对」或「待审」，由 classify_backlog 补。"""
 
+    rows = list(rows)
     try:
         touched = await classify_rows(session, rows, utcnow())
     except DependencyUnavailableError:
         logger.warning("码表服务暂时连不上，解读行先不比对，下次补")
-        await recount(session, also)
+        await recount(session, {*also, *(row.candidate_id for row in rows)})
         return
     await settle(session, {*touched, *also})
 
 
 async def classify_backlog(max_rows: int | None = None) -> int:
-    """把还没比对过的行一批批比对完（AI 每批写完、上线补数时跑）。码表服务连不上就停，下次接着比。"""
+    """把还没比对过的行一批批比对完（AI 每批写完、补数时跑），再补写码表没成的行。码表连不上就停，下次接着比。"""
 
     done = 0
     while max_rows is None or done < max_rows:
@@ -367,7 +370,29 @@ async def classify_backlog(max_rows: int | None = None) -> int:
             except DependencyUnavailableError:
                 logger.warning("码表服务暂时连不上，还有解读行没和码表比对，下次接着比")
                 await session.rollback()
-                break
+                return done
             await session.commit()
             done += len(rows)
+    await reapply_decisions()
     return done
+
+
+async def reapply_decisions() -> int:
+    """归到已采纳、已合并候选的行，当时写码表没成（码表服务连不上、逐条报错）就停在「待审」：按候选的决定再写一次。
+
+    补比对只扫「还没比对」的行，接不上它们；只跑一轮，码表一直拒收的行留着、下次再试，不会原地打转。
+    """
+
+    async with SessionLocal() as session:
+        candidates = await repo.decided_with_waiting_rows(session, REAPPLY_BATCH)
+        try:
+            for candidate in candidates:
+                for row, reason in await apply_decision(session, candidate, None, utcnow()):
+                    logger.warning("新增场景规则仍没能套用到解读行 %s：%s", row.id, reason)
+            await settle(session, [candidate.id for candidate in candidates])
+        except DependencyUnavailableError:
+            logger.warning("码表服务暂时连不上，已决定的新增场景还有行没写进码表，下次接着写")
+            await session.rollback()
+            return 0
+        await session.commit()
+    return len(candidates)

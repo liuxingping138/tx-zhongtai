@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from platform_common.columns import ColumnSpec
 
 SOURCE_COLUMNS: tuple[ColumnSpec, ...] = (
@@ -182,3 +184,21 @@ def ai_status(
     if hit:
         return hit
     return AI_STATUS_DONE if source_content_id is not None else ""
+
+
+INFORMATIZATION = "信息化建设类"
+IS_POLICY_FIELD = "是否政策"  # AI 输出的扩展字段（存在 ai_outputs 里），不是表上的列
+# 政策类型之间的分隔：顿号，模型和人偶尔也用逗号、分号、斜杠。
+TYPE_SEPARATORS = re.compile(r"[、,，;；/|｜\s]+")
+
+
+def need_interpret_for(policy_types: str, is_policy: str | None) -> str:
+    """是否进入政策解读：「是否政策 = 否」不解读；否则看政策类型里有没有「信息化建设类」（少写「类」也认）。
+
+    AI 打标、人工编辑都按这一条算（导入照表里的原值），页面上「是否解读」只读（2026-12-02 用户定的）。
+    """
+
+    if (is_policy or "").strip() == "否":
+        return "否"
+    names = {part.strip() for part in TYPE_SEPARATORS.split(policy_types or "")}
+    return "是" if names & {INFORMATIZATION, INFORMATIZATION.removesuffix("类")} else "否"

@@ -66,7 +66,7 @@ export const EDITOR_GROUPS: EditorGroup[] = [
       { key: 'policy_types', label: '政策类型' },
       { key: '判定简因', label: '判定简因', long: true },
       { key: 'is_penetrate', label: '是否穿透', maxLength: 32 },
-      { key: 'need_interpret', label: '是否解读', maxLength: 64 },
+      { key: 'need_interpret', label: '是否解读', disabled: true, hint: '按政策类型自动算：含「信息化建设类」且「是否政策」不为否时为是。改成否会删掉没人核对过的 AI 解读。' },
       { key: 'penetrate_score', label: '穿透词评分', maxLength: 64 },
       { key: 'penetrate_words', label: '穿透词', long: true },
       { key: 'remark', label: '备注', long: true },

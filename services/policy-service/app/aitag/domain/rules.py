@@ -13,13 +13,14 @@ from app.policy.domain.fields import (
     AI_NOTE_TYPE_EMPTY,
     AI_NOTE_TYPE_FAILED,
     AI_NOTE_TYPE_UNKNOWN,
+    IS_POLICY_FIELD,
     TYPE_NOTES,
+    TYPE_SEPARATORS,
+    need_interpret_for,
 )
 
-INFORMATIZATION = "信息化建设类"
 TYPE_FIELD = "政策类型名称"
 TYPE_FIELDS = ("政策类型", "政策类型名称")
-IS_POLICY_FIELD = "是否政策"
 IGNORED_AI_OUTPUT_FIELDS = ("是否信息化政策", "信息化标签")
 DEFAULT_AI_OUTPUT_FIELDS = ("是否政策", "判定简因")
 _BLANK_OUTPUTS = {"-", "—", "无", "none", "null"}
@@ -28,8 +29,6 @@ INTERPRET_FAILED = AI_NOTE_INTERPRET_FAILED
 OPPORTUNITY_FAILED = AI_NOTE_OPPORTUNITY_FAILED
 NOTE_SEP = "；"
 TYPES_MAX = 5
-# 模型偶尔用逗号、分号、斜杠代替顿号，都按分隔符处理。
-_TYPE_SEPARATORS = re.compile(r"[、,，;；/|｜\s]+")
 _BLANK_LINES = re.compile(r"\n\s*\n+")
 _SPACES = re.compile(r"[ \t　\xa0]+")
 # 模型看到的列名，模板里用 @【列名】引用。改名会让已上线的模板引用落空。
@@ -59,7 +58,7 @@ def parse_policy_types(answer: str, known: list[str]) -> tuple[list[str], list[s
     names = set(known)
     matched: list[str] = []
     unknown: list[str] = []
-    for part in _TYPE_SEPARATORS.split(answer or ""):
+    for part in TYPE_SEPARATORS.split(answer or ""):
         name = part.strip().strip("“”\"'")
         if not name or name in {"-", "无"}:
             continue
@@ -72,11 +71,7 @@ def parse_policy_types(answer: str, known: list[str]) -> tuple[list[str], list[s
 
 
 def _need_interpret(types: list[str], ai_outputs: dict[str, str] | None) -> str:
-    """是否进入政策解读：「是否政策 = 否」不解读；否则只看政策类型是否包含「信息化建设类」。"""
-
-    if ai_outputs and ai_outputs.get(IS_POLICY_FIELD) == "否":
-        return "否"
-    return "是" if INFORMATIZATION in types else "否"
+    return need_interpret_for("、".join(types), (ai_outputs or {}).get(IS_POLICY_FIELD))
 
 
 def extract_ai_outputs(result: dict[str, Any]) -> dict[str, str]:

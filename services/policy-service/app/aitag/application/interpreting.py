@@ -26,20 +26,10 @@ from app.common.audit_emit import enqueue_event
 from app.core.database import SessionLocal
 from app.policy.application import scenario_engine
 from app.policy.domain.fields import DATA_STATUS_PENDING, POLICY_TITLE_MAX
-from app.policy.domain.models import BaseTag, Interpretation
+from app.policy.domain.models import YES, BaseTag, Interpretation
+from app.policy.domain.models import untouched_ai_row as untouched
 
 logger = logging.getLogger("policy.aitag.interpreting")
-
-
-def untouched(row: Interpretation) -> bool:
-    """AI 写的、还没人核对或改过的行，可以被重新解读替换或回填。"""
-
-    return (
-        row.data_status == DATA_STATUS_PENDING
-        and row.tagged_at is not None
-        and row.updated_at <= row.tagged_at
-        and row.source_content_id is not None
-    )
 
 
 def _append_remark(tag: BaseTag, message: str) -> None:
@@ -123,7 +113,8 @@ async def _save_interpretations(
         plans: list[tuple[BaseTag, list[tuple[str, dict[str, str], dict[str, str]]]]] = []
         for index, (snapshot, result) in enumerate(zip(tags, results, strict=True)):
             tag = locked.get(snapshot.id)
-            if tag is None or not_run(result):
+            # 批次跑的一两个小时里有人改成了不需要解读：答案作废，不写回（已花的钱照记）
+            if tag is None or not_run(result) or tag.need_interpret != YES:
                 continue
             tag.interpreted_at, tag.opportunity_at = utcnow(), None
             if result.get("error") or not result.get("items"):

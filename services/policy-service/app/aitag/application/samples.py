@@ -21,13 +21,13 @@ from platform_common.errors import ApiError, DependencyUnavailableError, ErrorCo
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.aitag.application import scenario_describing, scenario_similar
-from app.aitag.application.interpreting import untouched
 from app.aitag.domain import interpret_rules, rules
 from app.aitag.domain.contract import COLUMNS, OPTIONAL_FIELDS, REQUIRED_FIELDS
 from app.aitag.domain.tasks import TASKS
 from app.aitag.repositories import source
 from app.aitag.repositories import tagging as repo
 from app.common import internal_clients
+from app.policy.domain.models import untouched_ai_row as untouched
 
 LIMIT_RANGE = (1, 500)
 # 省市区编码表里的标准省级名称（31 个省级行政区 + 全国），与源库 prov_name、政策基础标签 province_name 口径一致。

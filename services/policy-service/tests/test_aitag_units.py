@@ -22,6 +22,7 @@ from app.aitag.repositories import tagging as repo
 from app.common import internal_clients
 from app.common.errors import UserFacingError
 from app.core.config import get_settings
+from app.policy.repositories import interpretations as interpretations_repo
 
 DAY = date(2026, 10, 1)
 ACTOR = Actor(id="u1", name="管理员")
@@ -415,6 +416,9 @@ async def test_settings_validate_ranges_and_reset_the_cursor_on_date_change(monk
         await update(FakeSession(), ACTOR, "type", {**body, "batch_size": 0, "version": 3})  # type: ignore[arg-type]
     with pytest.raises(ApiError, match="晚于今天"):
         await update(FakeSession(), ACTOR, "type", {**body, "cursor_date": "2099-01-01", "version": 3})  # type: ignore[arg-type]
+    with pytest.raises(ApiError, match="不是有效的日期") as invalid:
+        await update(FakeSession(), ACTOR, "type", {**body, "cursor_date": "2026-02-30", "version": 3})  # type: ignore[arg-type]
+    assert invalid.value.http_status == 422
     kept = await update(FakeSession(), ACTOR, "type", {**body, "prompt_id": "t" * 32, "version": 3})  # type: ignore[arg-type]
     assert (kept["batch_size"], kept["cursor_content_id"], kept["version"]) == (50, "c9", 4)
     assert events[-1]["target_id"] == "policy_ai_type"
@@ -1057,9 +1061,11 @@ async def test_retag_only_redoes_interpretation_when_the_type_changed(monkeypatc
         return row
 
     same, changed = tag("c1", ["信息化建设类"]), tag("c2", ["信息化建设类"])
-    untouched_row = SimpleNamespace(data_status="待验证", tagged_at=done_at, updated_at=done_at, source_content_id="c2")
+    untouched_row = SimpleNamespace(
+        data_status="待验证", tagged_at=done_at, updated_at=done_at, source_content_id="c2", candidate_id=None
+    )
     verified_row = SimpleNamespace(
-        data_status="人工验证", tagged_at=done_at, updated_at=done_at, source_content_id="c2"
+        data_status="人工验证", tagged_at=done_at, updated_at=done_at, source_content_id="c2", candidate_id=None
     )
     deleted: list[Any] = []
     config = SimpleNamespace(cursor_date=date(2026, 9, 1), cursor_content_id="")  # 有人刚改了起始日期
@@ -1073,8 +1079,8 @@ async def test_retag_only_redoes_interpretation_when_the_type_changed(monkeypatc
     async def interpretations(_session: Any, ids: list[str]) -> dict[str, list[Any]]:
         return {"c2": [untouched_row, verified_row]} if "c2" in ids else {}
 
-    async def delete_rows(_session: Any, rows: list[Any]) -> None:
-        deleted.extend(rows)
+    async def delete(_self: Any, row: Any) -> None:
+        deleted.append(row)
 
     async def task(*_: Any, **__: Any) -> Any:
         return config
@@ -1084,8 +1090,8 @@ async def test_retag_only_redoes_interpretation_when_the_type_changed(monkeypatc
 
     monkeypatch.setattr(repo, "base_tags_by_source", by_source)
     monkeypatch.setattr(repo, "base_tags_by_hashes", none_by_hashes)
-    monkeypatch.setattr(repo, "ai_interpretations", interpretations)
-    monkeypatch.setattr(repo, "delete_rows", delete_rows)
+    monkeypatch.setattr(interpretations_repo, "by_sources_for_update", interpretations)
+    monkeypatch.setattr(FakeSession, "delete", delete, raising=False)
     monkeypatch.setattr(repo, "task", task)
     monkeypatch.setattr(tagging, "enqueue_event", noop)
     monkeypatch.setattr(tagging, "SessionLocal", FakeSession)
@@ -1146,8 +1152,8 @@ async def test_retag_keeps_interpretation_failures_and_the_old_result_when_the_c
     async def interpretations(*_: Any) -> dict[str, list[Any]]:
         return {}
 
-    async def delete_rows(_session: Any, rows: list[Any]) -> None:
-        deleted.extend(rows)
+    async def delete(_self: Any, row: Any) -> None:
+        deleted.append(row)
 
     async def task(*_: Any, **__: Any) -> Any:
         return config
@@ -1157,8 +1163,8 @@ async def test_retag_keeps_interpretation_failures_and_the_old_result_when_the_c
 
     monkeypatch.setattr(repo, "base_tags_by_source", by_source)
     monkeypatch.setattr(repo, "base_tags_by_hashes", none_by_hashes)
-    monkeypatch.setattr(repo, "ai_interpretations", interpretations)
-    monkeypatch.setattr(repo, "delete_rows", delete_rows)
+    monkeypatch.setattr(interpretations_repo, "by_sources_for_update", interpretations)
+    monkeypatch.setattr(FakeSession, "delete", delete, raising=False)
     monkeypatch.setattr(repo, "task", task)
     monkeypatch.setattr(tagging, "enqueue_event", noop)
     monkeypatch.setattr(tagging, "SessionLocal", FakeSession)
@@ -1273,3 +1279,21 @@ def test_retag_needs_the_ai_tagging_permission_too() -> None:
         for dep in route.dependant.dependencies  # type: ignore[attr-defined]
     }
     assert {("policy.base_tags", "update"), (AI_TAGGING_RESOURCE, "update")} <= marks
+
+
+@pytest.mark.parametrize(
+    ("types", "is_policy", "expected"),
+    [
+        ("信息化建设类", "是", "是"),
+        ("资金扶持类、信息化建设类", "", "是"),
+        ("资金扶持类，信息化建设", "疑似", "是"),  # 人手填的逗号、少写「类」
+        ("信息化建设类", "否", "否"),  # 不是政策就不解读
+        ("资金扶持类", "是", "否"),
+        ("", None, "否"),
+    ],
+)
+def test_need_interpret_rule_is_shared_by_ai_and_manual_edits(types: str, is_policy: str | None, expected: str) -> None:
+    from app.policy.domain.fields import need_interpret_for
+
+    assert need_interpret_for(types, is_policy) == expected
+    assert rules._need_interpret(types.split("、") if types else [], {"是否政策": is_policy or ""}) == expected

@@ -90,10 +90,12 @@ def make_relation_key(
     policy_uid: str, industry_scenario_code: str, opportunity_type: str, scenario_names: Iterable[str] = ()
 ) -> str:
     """政策 + 行业场景编码 + 机会类型。新增场景还没有编码时用六级名称代替（同 AI 写入的规则
-    ``aitag.domain.interpret_rules.relation_key``），否则同一条政策的几个新增场景会撞成同一个主键。"""
+    ``aitag.domain.interpret_rules.relation_key``），否则同一条政策的几个新增场景会撞成同一个主键。
 
-    names = list(scenario_names)
-    code = industry_scenario_code or ("新:" + "/".join(names) if any(names) else "")
+    六级名称全空也照样写「新:」加五个斜杠，和 AI 一致：模型某组全答「-」时，人原样保存这行，主键不能变。
+    """
+
+    code = industry_scenario_code or "新:" + "/".join(scenario_names)
     return f"{policy_uid}{code}{opportunity_type}"
 
 

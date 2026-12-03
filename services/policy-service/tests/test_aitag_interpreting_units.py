@@ -52,6 +52,7 @@ def _tag(source_id: str) -> Any:
         issuing_dept="市数据局",
         policy_level="地市级",
         remark="",
+        need_interpret="是",
         interpreted_at=None,
         opportunity_at=None,
         version=1,
@@ -230,6 +231,22 @@ async def test_reinterpretation_replaces_only_untouched_ai_rows(world: SimpleNam
     assert world.deleted == [untouched]
     # 删掉的旧行归属的新增场景候选少了几行，要重算；写完新行接着和码表比对
     assert world.recounted == [{candidate}] and world.swept == 1
+
+
+async def test_answers_are_dropped_when_someone_turned_interpretation_off_meanwhile(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """一批要跑一两个小时：期间有人把「是否解读」改成否（已删掉 AI 解读），答案不能再写回去。"""
+
+    world.tags = [_tag("c1")]
+
+    async def by_ids(_session: Any, _ids: list[Any]) -> dict[Any, Any]:
+        return {tag.id: SimpleNamespace(**{**vars(tag), "need_interpret": "否"}) for tag in world.tags}
+
+    monkeypatch.setattr(repo, "base_tags_by_ids", by_ids)
+    await interpreting.interpret_step(uuid.uuid4(), CONFIG, Spend(limit=Decimal(10), before=Decimal(0)))  # type: ignore[arg-type]
+    assert not [item for item in world.session.added if isinstance(item, Interpretation)]
+    assert world.deleted == []
 
 
 async def test_opportunities_fill_matching_untouched_rows(world: SimpleNamespace) -> None:

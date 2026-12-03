@@ -20,7 +20,6 @@ from platform_common.errors import ApiError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.aitag.application import base_tag_rows, interpreting, retag, scenario_describing, scenario_similar
-from app.aitag.application.interpreting import untouched
 from app.aitag.application.pipeline import (
     NOT_RUN,
     ROBOT,
@@ -43,7 +42,7 @@ from app.common import internal_clients
 from app.common.audit_emit import enqueue_event
 from app.common.errors import UserFacingError
 from app.core.database import SessionLocal
-from app.policy.application import scenario_engine
+from app.policy.application import stale_interpretations
 from app.policy.domain.models import BASE_TAG_FIELDS, content_hash
 
 __all__ = ["abandon", "day_start", "policy_type_names", "run_batch", "run_summary", "summary", "today"]
@@ -62,18 +61,6 @@ SOURCE_SETTLE_DAYS = 2
 
 async def policy_type_names() -> list[str]:
     return await internal_clients.policy_type_names()
-
-
-async def _drop_stale_interpretations(session: Any, source_ids: list[str]) -> None:
-    if not source_ids:
-        return
-    stale = await repo.ai_interpretations(session, source_ids)
-    doomed = [item for rows_ in stale.values() for item in rows_ if untouched(item)]
-    affected = {cid for item in doomed if (cid := getattr(item, "candidate_id", None)) is not None}
-    await repo.delete_rows(session, doomed)
-    if affected:
-        await session.flush()
-        await scenario_engine.recount(session, affected)
 
 
 async def _save_types(
@@ -127,7 +114,7 @@ async def _save_types(
                 if was_interpreted and values["need_interpret"] != "是":
                     no_longer_interpreted.append(str(row["content_id"]))
         await repo.mark_skipped(session, copies, rules.COPY_SKIPPED, utcnow())
-        await _drop_stale_interpretations(session, no_longer_interpreted)
+        await stale_interpretations.drop_untouched_ai_rows(session, no_longer_interpreted)
         locked = await repo.task(session, "type", lock=True)
         # 重新判断的是列表上点名的旧政策，不动按天读取的进度；这一批跑的时候有人在设置里改了起始日期，
         # 也不能按这一批读到的位置把它改回去。

@@ -177,3 +177,47 @@ class TestBaseTags:
             await base_tags.get_base_tag(_Session(), uuid.uuid4())  # type: ignore[arg-type]
         with pytest.raises(NotFoundError):
             await base_tags.update_base_tag(_Session(), ACTOR, uuid.uuid4(), {"version": 1})  # type: ignore[arg-type]
+
+    async def test_need_interpret_follows_the_types_and_drops_ai_rows_when_turned_off(
+        self, env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """「是否解读」只读、按政策类型和「是否政策」算：和 AI 打标同一规则，变成否时删没人核对过的 AI 解读。"""
+
+        dropped: list[list[str]] = []
+        monkeypatch.setattr(
+            base_tags.stale_interpretations,
+            "drop_untouched_ai_rows",
+            AsyncMock(side_effect=lambda _s, ids: dropped.append(ids) or 0),
+        )
+        env.row = _stamped(
+            BaseTag, policy_name="某政策", policy_types="信息化建设类", need_interpret="是", source_content_id="c1"
+        )
+        env.row.ai_outputs = {"是否政策": "是"}
+        env.row.interpreted_at = env.row.opportunity_at = NOW
+        env.row.refresh_hash()
+
+        # 页面传来的「是否解读」不认
+        await base_tags.update_base_tag(_Session(), ACTOR, env.row.id, {"version": 1, "need_interpret": "否"})  # type: ignore[arg-type]
+        assert env.row.need_interpret == "是" and dropped == [] and env.row.interpreted_at == NOW
+
+        await base_tags.update_base_tag(_Session(), ACTOR, env.row.id, {"version": 1, "policy_types": "资金扶持类"})  # type: ignore[arg-type]
+        assert env.row.need_interpret == "否" and dropped == [["c1"]]
+        assert (env.row.interpreted_at, env.row.opportunity_at) == (None, None)
+
+        # 改回信息化：重新排进待解读，不删
+        await base_tags.update_base_tag(
+            _Session(), ACTOR, env.row.id, {"version": 2, "policy_types": "资金扶持类、信息化建设"}
+        )  # type: ignore[arg-type]
+        assert env.row.need_interpret == "是" and dropped == [["c1"]]
+
+        # 「是否政策」改成否：不是政策就不解读
+        await base_tags.update_base_tag(_Session(), ACTOR, env.row.id, {"version": 3, "ai_outputs": {"是否政策": "否"}})  # type: ignore[arg-type]
+        assert env.row.need_interpret == "否" and dropped == [["c1"], ["c1"]]
+
+    async def test_saving_other_fields_keeps_a_legacy_need_interpret(self, env: SimpleNamespace) -> None:
+        """存量里人工填过、和规则对不上的值：类型和「是否政策」都没改就不动它，免得改个备注就删掉解读。"""
+
+        env.row = _stamped(BaseTag, policy_name="某政策", policy_types="资金扶持类", need_interpret="是")
+        env.row.refresh_hash()
+        await base_tags.update_base_tag(_Session(), ACTOR, env.row.id, {"version": 1, "remark": "备注"})  # type: ignore[arg-type]
+        assert env.row.need_interpret == "是"

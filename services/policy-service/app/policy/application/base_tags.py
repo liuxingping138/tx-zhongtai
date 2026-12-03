@@ -15,6 +15,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common import internal_clients
 from app.common.audit_emit import enqueue_event
+from app.policy.application import stale_interpretations
 from app.policy.application.importing import (
     add_in_batches,
     inserted_result,
@@ -23,8 +24,14 @@ from app.policy.application.importing import (
     rejected_result,
 )
 from app.policy.application.policy_content import attach_policy_contents, content_export_limit, policy_content
-from app.policy.domain.fields import BASE_TAG_COLUMNS, POLICY_CONTENT_COLUMN, ai_status
-from app.policy.domain.models import BASE_TAG_FIELDS, BaseTag, content_hash
+from app.policy.domain.fields import (
+    BASE_TAG_COLUMNS,
+    IS_POLICY_FIELD,
+    POLICY_CONTENT_COLUMN,
+    ai_status,
+    need_interpret_for,
+)
+from app.policy.domain.models import BASE_TAG_FIELDS, YES, BaseTag, content_hash
 from app.policy.repositories import base_tags as repo
 from app.policy.repositories import options as options_repo
 
@@ -162,6 +169,28 @@ def _apply_ai_outputs(row: BaseTag, raw_outputs: Any) -> dict[str, Any]:
     return extra_changes
 
 
+def _derived_need_interpret(row: BaseTag, values: dict[str, str], raw_outputs: Any) -> str:
+    """「是否解读」不让人填，按政策类型和「是否政策」算（同 AI 打标，fields.need_interpret_for）。
+
+    两样都没改就沿用原值：只改个备注，不能让存量里和规则对不上的行突然翻过来、删掉它的解读。
+    """
+
+    old_is_policy = str((row.ai_outputs or {}).get(IS_POLICY_FIELD) or "").strip()
+    patch = raw_outputs if isinstance(raw_outputs, dict) else {}
+    is_policy = str(patch.get(IS_POLICY_FIELD) or "").strip() if IS_POLICY_FIELD in patch else old_is_policy
+    if values["policy_types"] == (row.policy_types or "") and is_policy == old_is_policy:
+        return row.need_interpret or ""
+    return need_interpret_for(values["policy_types"], is_policy)
+
+
+async def _redo_interpretation(session: AsyncSession, row: BaseTag, before: str) -> None:
+    """「是否解读」变了：解读、市场机会按新结果重做（同 AI 重判类型）。从是变否的，删掉没人核对过的 AI 解读行。"""
+
+    row.interpreted_at = row.opportunity_at = None
+    if before == YES and row.source_content_id:
+        await stale_interpretations.drop_untouched_ai_rows(session, [row.source_content_id])
+
+
 async def update_base_tag(
     session: AsyncSession, actor: Actor, item_id: uuid.UUID, data: dict[str, Any]
 ) -> dict[str, Any]:
@@ -173,6 +202,7 @@ async def update_base_tag(
     values = _values(
         {field: str((data[field] if field in data else getattr(row, field)) or "") for field in BASE_TAG_FIELDS}
     )
+    values["need_interpret"] = _derived_need_interpret(row, values, data.get("ai_outputs"))
     if not values["policy_name"]:
         raise ApiError("政策名称不能为空", code=ErrorCode.VALIDATION_ERROR, http_status=422)
     _require_lengths(values)
@@ -191,6 +221,8 @@ async def update_base_tag(
         return _to_out(row)
     if changes:
         row.refresh_hash()
+    if "need_interpret" in changes:
+        await _redo_interpretation(session, row, changes["need_interpret"]["from"])
     row.version += 1
     row.updated_at = utcnow()
     row.updated_by_id = actor.id
