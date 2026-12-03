@@ -79,13 +79,19 @@ describe('LibraryUploadDialog.vue', () => {
     mocks.uploadProposal.mockResolvedValue({ id: 'p1' })
   })
 
+  async function openTags(wrapper: ReturnType<typeof mountDialog>) {
+    await wrapper.find('.upload-tags-toggle__btn').trigger('click')
+  }
+
   it.each([
     [REPORT_LIBRARY, '上传报告库文件', '报告名称', ['所属项目', '交付部门', '是否临时支撑', '交付日期', '核心结论摘要']],
     [PROPOSAL_LIBRARY, '上传方案库文件', '方案名称', ['商机来源', '招标方式', '投标截止日期', '报价(万元)', '结果', '方案核心卖点摘要']],
-  ])('表单字段就是标签编辑那一套：%#', (config, title, nameLabel, labels) => {
+  ])('默认折叠标签区，展开后字段就是标签编辑那一套：%#', async (config, title, nameLabel, labels) => {
     const wrapper = mountDialog(config)
     expect(wrapper.find('.dialog').attributes('data-title')).toBe(title)
     expect(wrapper.find('.batch').attributes('data-label')).toBe(nameLabel)
+    expect(wrapper.find('.upload-tags-form').exists()).toBe(false)
+    await openTags(wrapper)
     for (const label of [nameLabel, ...labels]) expect(field(wrapper, label).exists(), label).toBe(true)
     // 类型留空归入未定义；行业可多选
     const typeLabel = config === REPORT_LIBRARY ? '报告类型' : '方案类型'
@@ -93,8 +99,19 @@ describe('LibraryUploadDialog.vue', () => {
     expect(field(wrapper, '行业赛道标签').find('.select').attributes('data-placeholder')).toBe('可多选')
   })
 
+  it('不展开标签也能直接上传', async () => {
+    const wrapper = mountDialog(REPORT_LIBRARY)
+    pick(wrapper, '快速上传.pdf')
+    await submit(wrapper)
+    expect(mocks.uploadReport).toHaveBeenCalledOnce()
+    const [file, metadata] = mocks.uploadReport.mock.calls[0]!
+    expect(file.name).toBe('快速上传.pdf')
+    expect(metadata.report_name).toBe('')
+  })
+
   it('一个文件：标签随文件发出，多选的行业按 | 拼成一列', async () => {
     const wrapper = mountDialog(REPORT_LIBRARY)
+    await openTags(wrapper)
     pick(wrapper, '行业研究.pdf')
     await field(wrapper, '报告名称').find('input').setValue(' 年度报告 ')
     await field(wrapper, '所属项目').find('input').setValue('项目甲')
@@ -110,6 +127,7 @@ describe('LibraryUploadDialog.vue', () => {
 
   it('多个文件：名称框清空并禁用，各用各的文件名', async () => {
     const wrapper = mountDialog(PROPOSAL_LIBRARY)
+    await openTags(wrapper)
     await field(wrapper, '方案名称').find('input').setValue('会被清掉')
     pick(wrapper, 'a.pdf')
     pick(wrapper, 'b.pdf')
@@ -123,6 +141,7 @@ describe('LibraryUploadDialog.vue', () => {
 
   it('名称以外校验不过就不发：摘要超过 100 字', async () => {
     const wrapper = mountDialog(REPORT_LIBRARY)
+    await openTags(wrapper)
     pick(wrapper, 'a.pdf')
     await field(wrapper, '核心结论摘要').find('input').setValue('字'.repeat(101))
     await submit(wrapper)
