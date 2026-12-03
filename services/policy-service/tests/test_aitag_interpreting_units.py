@@ -55,6 +55,7 @@ def _tag(source_id: str) -> Any:
         need_interpret="是",
         interpreted_at=None,
         opportunity_at=None,
+        answer_retag_at=None,
         version=1,
     )
 
@@ -453,3 +454,25 @@ async def test_opportunities_merge_dynamic_ai_outputs_without_losing_interpret_f
         "推进建议": "对接大数据局",
         "预算规模": "",
     }
+
+
+async def test_interpret_batches_pass_the_latest_answer_retag_time(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """批里有人点过「重新解读」的政策：把最晚那次的时间交给 ask，之前开始的失败批次答好的行不沿用。"""
+
+    earlier = pipeline.datetime(2026, 12, 1, tzinfo=pipeline.UTC)
+    later = pipeline.datetime(2026, 12, 2, tzinfo=pipeline.UTC)
+    plain, first, second = _tag("c1"), _tag("c2"), _tag("c3")
+    first.answer_retag_at, second.answer_retag_at = earlier, later
+    world.tags = [plain, first, second]
+    seen: list[Any] = []
+
+    async def ask(*_: Any, rows: list[dict[str, str]], fresh_after: Any = None, **__: Any) -> Any:
+        seen.append(fresh_after)
+        return {"error_message": ""}, [{"items": [], "error": "未执行（任务停止或中断）"} for _ in rows]
+
+    monkeypatch.setattr(interpreting, "ask", ask)
+    await interpreting.interpret_step(uuid.uuid4(), CONFIG, pipeline.Spend(limit=Decimal(10), before=Decimal(0)))  # type: ignore[arg-type]
+    assert seen == [later]
+    assert interpreting._fresh_after([plain]) is None

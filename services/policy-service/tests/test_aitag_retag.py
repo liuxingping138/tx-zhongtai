@@ -36,6 +36,7 @@ def _tag(**values: Any) -> SimpleNamespace:
         "interpreted_at": EARLIER,
         "opportunity_at": EARLIER,
         "type_retag_at": None,
+        "answer_retag_at": None,
         "remark": "AI 解读失败：限流",
         "version": 1,
         "updated_at": EARLIER,
@@ -271,3 +272,23 @@ async def test_retag_accepts_interpretation_ids_and_resolves_parent_base_tags(
     assert out["queued"] == 1
     assert out["skipped"] == [{"reason": "手工录入或导入的政策没有源政策，不能重新打标", "count": 1}]
     assert tag.interpreted_at is None and tag.opportunity_at is None
+
+
+async def test_answer_retags_record_when_old_answers_stop_being_reusable(tags: dict[uuid.UUID, Any]) -> None:
+    """重新解读 / 补市场机会记下请求时间，之后的批次不沿用这之前的失败批次答好的行。
+    还在解读待办里（从没解读过）的再点重新解读不记：之前答好没写进去的照样可以沿用。"""
+
+    done, waiting = _tag(), _tag(interpreted_at=None, opportunity_at=None, remark="")
+    tags.update({done.id: done, waiting.id: waiting})
+    await retag.request(None, ACTOR, [done.id, waiting.id], "interpret")  # type: ignore[arg-type]
+    assert done.answer_retag_at is not None and waiting.answer_retag_at is None
+
+    again = _tag(opportunity_at=None)
+    tags[again.id] = again
+    await retag.request(None, ACTOR, [again.id], "opportunity")  # type: ignore[arg-type]
+    assert again.answer_retag_at is not None  # 市场机会每次都清空已写的答案，每次都记
+
+    typed = _tag()
+    tags[typed.id] = typed
+    await retag.request(None, ACTOR, [typed.id], "type")  # type: ignore[arg-type]
+    assert typed.answer_retag_at is None  # 类型重判整批不沿用（reuse=False），不靠它

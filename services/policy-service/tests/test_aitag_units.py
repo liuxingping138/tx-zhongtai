@@ -508,6 +508,23 @@ async def test_task_list_still_shows_progress_when_ai_service_is_down(monkeypatc
     assert templates["items"] == [] and "不可用" in templates["error"]
 
 
+async def test_template_list_error_does_not_leak_internal_addresses(monkeypatch: pytest.MonkeyPatch) -> None:
+    """连不上 ai-service 时原文带内部地址和路径，页面只说不可用；ai-service 明确拒绝（422）的说明照原样给。"""
+
+    async def down(*_: Any, **__: Any) -> Any:
+        raise DependencyUnavailableError("http://ai-service:8005/internal/v1/online-templates 返回 HTTP 500：boom")
+
+    monkeypatch.setattr(internal_clients, "ai", down)
+    error = (await settings.templates())["error"]
+    assert "ai-service:8005" not in error and "/internal/" not in error and "不可用" in error
+
+    async def rejected(*_: Any, **__: Any) -> Any:
+        raise ApiError("模板类型不对", http_status=422)
+
+    monkeypatch.setattr(internal_clients, "ai", rejected)
+    assert (await settings.templates())["error"] == "取上线模板失败：模板类型不对"
+
+
 async def test_running_batch_shows_how_far_the_ai_run_has_got(monkeypatch: pytest.MonkeyPatch) -> None:
     running = SimpleNamespace(id=uuid.uuid4(), stage="typing", type_run_id="t" * 32, started_at=None, cost=Decimal(0))
 
@@ -903,6 +920,57 @@ async def test_retag_batches_do_not_reuse_earlier_answers(
     spend = pipeline.Spend(limit=Decimal(10), before=Decimal(0))
     await pipeline.ask(run_id, spend, prompt_id="p", rows=[], caller="c", run_field="type_run_id", reuse=False)
     assert sent[0]["reuse_run_id"] == ""
+
+
+async def test_answer_retag_skips_failed_runs_started_before_the_request(
+    monkeypatch: pytest.MonkeyPatch, run_store: dict[str, Any]
+) -> None:
+    """点了「重新解读」之后：之前开始的失败批次答好的行不沿用（不然模板没改时旧答案原样抄回来），尾款照样补记。"""
+
+    run_id = uuid.uuid4()
+    run_store[str(run_id)] = _run_row()
+    old = "o" * 32
+    requested_at = datetime.now(UTC) - timedelta(hours=1)
+
+    async def failed_ai_runs(*_: Any, since: datetime, **__: Any) -> list[str]:
+        # old 是重新解读之前开始的：按重新解读时间往后找就找不到它
+        return [] if since >= requested_at else [old]
+
+    sent: list[dict[str, Any]] = []
+    looked: list[str] = []
+
+    async def ai(method: str, path: str, **kwargs: Any) -> Any:
+        if path == f"/internal/v1/pipeline-runs/{old}":
+            looked.append(path)
+            return {"status": "failed", "prompt_id": "p", "done_count": 7}
+        if method == "POST":
+            sent.append(kwargs["json"])
+            return {"id": "r" * 32, "reused": 0}
+        if path.endswith("/results"):
+            return {"items": []}
+        return {"status": "done", "done_count": 1}
+
+    monkeypatch.setattr(repo, "failed_ai_runs", failed_ai_runs)
+    monkeypatch.setattr(internal_clients, "ai", ai)
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0)
+    spend = pipeline.Spend(limit=Decimal(10), before=Decimal(0))
+    await pipeline.ask(
+        run_id, spend, prompt_id="p", rows=[], caller="c", run_field="interpret_run_id", fresh_after=requested_at
+    )
+    assert sent[0]["reuse_run_id"] == "" and looked  # 不沿用，但照样查过它、补记尾款
+
+    sent.clear()
+    run_store[str(run_id)] = _run_row()
+    await pipeline.ask(
+        run_id,
+        spend,
+        prompt_id="p",
+        rows=[],
+        caller="c",
+        run_field="interpret_run_id",
+        fresh_after=requested_at - timedelta(days=1),
+    )
+    assert sent[0]["reuse_run_id"] == old  # 重新解读之后开始的失败批次照常沿用
 
 
 async def test_reusable_skips_404_tombstones_and_zero_done_runs_to_reuse_paid_batch(

@@ -7,6 +7,7 @@
 - 重新解读：清掉解读和市场机会的完成时间，回到解读待办；人工验证过的解读行照样不覆盖。
 - 重新补市场机会：清掉市场机会完成时间，回到市场机会待办；没人改过的 AI 解读行上的市场机会一起清空，
   不然市场机会那一步只问空着的组，会把这些政策全部跳过。
+- 后两种记下请求时间（answer_retag_at）：之后的批次不沿用这之前开始的失败批次答好的行，免得把旧答案原样抄回来。
 旧的失败说明从备注里去掉：列表上马上显示「等待重新判断类型」而不是还挂着失败，重打成功了也不会留着上次的原因。
 """
 
@@ -59,6 +60,10 @@ def _queue(tag: BaseTag, step: str) -> bool:
         # 已经在排队的保留原来的时间：再点一次不该挪到队尾。
         tag.type_retag_at = tag.type_retag_at or utcnow()
     else:
+        # 这之前开始的失败批次里答好的行不再沿用（pipeline.ask 的 fresh_after）。市场机会每次都清空已写的答案，
+        # 所以每次都记；解读只在真把它放回待办时记，本来就在待办里（还没解读过）的，之前答好没写进去的照样可以沿用。
+        if step == "opportunity" or tag.interpreted_at is not None:
+            tag.answer_retag_at = utcnow()
         tag.opportunity_at = None
         if step == "interpret":
             tag.interpreted_at = None

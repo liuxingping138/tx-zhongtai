@@ -170,13 +170,21 @@ async def _book_final_cost(run_field: str, ai_run_id: str, final: Decimal) -> De
         return delta
 
 
-async def _reusable(run_id: uuid.UUID, run_field: str) -> tuple[str, Decimal]:
+async def _reusable(run_id: uuid.UUID, run_field: str, fresh_after: datetime | None = None) -> tuple[str, Decimal]:
     """从新到旧查最近几次失败批次：跳过 404、空 prompt_id 墓碑和 done_count==0 的批次，找到前面已付费答好的那批。
-    同时把已停稳批次尚未入账的差额补记，返回 (可沿用的 ai_run_id, 今日新增费用差额)。"""
+    同时把已停稳批次尚未入账的差额补记，返回 (可沿用的 ai_run_id, 今日新增费用差额)。
+
+    fresh_after：这批里有政策在这个时间点了「重新解读 / 补市场机会」，在它之前开始的批次答的是旧问题，不沿用；
+    尾款照样补记。"""
 
     async with SessionLocal() as session:
         since = utcnow() - timedelta(days=REUSE_DAYS)
         candidates = await repo.failed_ai_runs(session, run_field, current=run_id, since=since, limit=REUSE_CANDIDATES)
+        allowed = set(candidates)
+        if fresh_after is not None and fresh_after > since:
+            allowed = set(
+                await repo.failed_ai_runs(session, run_field, current=run_id, since=fresh_after, limit=REUSE_CANDIDATES)
+            )
     today_delta = Decimal(0)
     for previous in candidates:
         status = await _settled(previous)
@@ -185,7 +193,8 @@ async def _reusable(run_id: uuid.UUID, run_field: str) -> tuple[str, Decimal]:
         today_delta += await _book_final_cost(run_field, previous, cost_of(status))
         if not status.get("prompt_id") or int(status.get("done_count") or 0) <= 0:
             continue
-        return previous, today_delta
+        # 候选从新到旧：最近一批答过的若在重新打标之前，更早的也都在之前，一起不沿用。
+        return (previous if previous in allowed else ""), today_delta
     return "", today_delta
 
 
@@ -198,14 +207,16 @@ async def ask(  # noqa: PLR0913  五个打标任务共用的一次 AI 调用，�
     caller: str,
     run_field: str,
     reuse: bool = True,
+    fresh_after: datetime | None = None,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """用上线模板跑一批行，返回（任务状态，逐行结果）。结果和 rows 同序，没轮到的行 error 以「未执行」开头。
 
     ai-service 那边一行最多跑三轮：网络失败、格式不对的隔一会儿重问，这里拿到的已经是三轮之后的结果。
     reuse=False（人点了「重新打标」的批次）不沿用之前失败批次答好的行：要的就是重问。上一批尚未入账的尾款照样补记。
+    fresh_after（这批政策里最晚一次「重新解读 / 补市场机会」的时间）：只沿用这之后开始的失败批次。
     """
 
-    previous, delta = await _reusable(run_id, run_field)
+    previous, delta = await _reusable(run_id, run_field, fresh_after)
     if not reuse:
         previous = ""
     spend.before += delta

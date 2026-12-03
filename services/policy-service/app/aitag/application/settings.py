@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date
 from decimal import Decimal
 from http import HTTPStatus
@@ -20,6 +21,8 @@ from app.aitag.repositories import tagging as repo
 from app.common import internal_clients
 from app.common.audit_emit import enqueue_event
 
+logger = logging.getLogger("policy.aitag.settings")
+TEMPLATES_UNAVAILABLE = "AI 服务暂时不可用，取不到上线模板，请稍后刷新；其余设置照样能改"
 BATCH_SIZE_RANGE = (1, 20_000)
 # 0 = 全文照传；要截就至少留 500 字。
 CONTENT_RANGE = (500, 200_000)
@@ -96,8 +99,15 @@ async def templates() -> dict[str, Any]:
 
     try:
         return {"items": await _online_templates(), "error": ""}
-    except Exception as exc:  # noqa: BLE001  模板列表取不到不影响看和改其余设置
-        return {"items": [], "error": f"取上线模板失败：{exc}"}
+    except ApiError as exc:
+        # ai-service 明确拒绝（422）的说明是写给人看的，照原样给；连不上、5xx 的原文带内部地址和路径，只记日志。
+        if exc.http_status == HTTPStatus.UNPROCESSABLE_ENTITY:
+            return {"items": [], "error": f"取上线模板失败：{exc.message}"}
+        logger.warning("online_templates_unavailable: %s", exc.message)
+        return {"items": [], "error": TEMPLATES_UNAVAILABLE}
+    except Exception:  # 模板列表取不到不影响看和改其余设置
+        logger.exception("online_templates_failed")
+        return {"items": [], "error": TEMPLATES_UNAVAILABLE}
 
 
 async def _check_prompt(code: str, prompt_id: str) -> None:

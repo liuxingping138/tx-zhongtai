@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from datetime import datetime
 from typing import Any
 
 import anyio
@@ -38,6 +39,12 @@ def _append_remark(tag: BaseTag, message: str) -> None:
 
     tag.remark = f"{tag.remark}{NOTE_SEP}{message}" if tag.remark else message
     tag.version += 1
+
+
+def _fresh_after(tags: list[BaseTag]) -> datetime | None:
+    """这批政策里最晚一次「重新解读 / 补市场机会」的时间：在它之前开始的失败批次答好的行不沿用（pipeline.ask）。"""
+
+    return max((tag.answer_retag_at for tag in tags if tag.answer_retag_at is not None), default=None)
 
 
 async def _prompt_rows(tags: list[BaseTag], max_chars: int) -> list[dict[str, str]]:
@@ -175,6 +182,7 @@ async def interpret_step(run_id: uuid.UUID, config: PolicyAiTask, spend: Spend) 
         prompt_id=config.prompt_id,
         rows=rows,
         caller="政策AI打标·政策解读",
+        fresh_after=_fresh_after(tags),
         run_field="interpret_run_id",
     )
     counts = await _save_interpretations(run_id, tags, results, await _codes(results))
@@ -324,6 +332,7 @@ async def opportunity_step(run_id: uuid.UUID, config: PolicyAiTask, spend: Spend
         prompt_id=config.prompt_id,
         rows=rows,
         caller="政策AI打标·市场机会",
+        fresh_after=_fresh_after(tags),
         run_field="opportunity_run_id",
     )
     counts = await _save_opportunities(run_id, tags, plans, results)

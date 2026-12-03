@@ -183,6 +183,11 @@ class BaseTag(Base):
     type_retag_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True, comment="重新判断类型的请求时间"
     )
+    # 在列表上点「重新解读」「重新补市场机会」的时间：之后的解读、市场机会批次不沿用这之前开始的失败批次答好的行，
+    # 否则模板没改时 ai-service 会把旧答案原样抄回来，人要的重问没发生。不清空，只看先后。
+    answer_retag_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, comment="重新解读或补市场机会的请求时间"
+    )
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1, comment="版本号")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, comment="入库时间")
     created_by_id: Mapped[str] = mapped_column(String(64), nullable=False, comment="入库人ID")
