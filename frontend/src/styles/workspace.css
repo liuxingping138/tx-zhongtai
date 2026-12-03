@@ -139,8 +139,9 @@
   width: 60px; flex: 0 0 60px;
 }
 .workspace-rail__head {
-  padding: 2px 18px 8px; font-size: 11.5px; font-weight: 600; letter-spacing: 0.04em;
-  color: var(--zt-ink-400); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  padding: 2px 16px 12px; margin: 0 0 8px; border-bottom: 1px solid var(--zt-divider);
+  font-size: 14px; font-weight: 650; line-height: 1.4; letter-spacing: -0.01em;
+  color: var(--zt-ink-900); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .workspace-module-nav {
   display: flex; flex-direction: column; flex: 1; gap: 3px; min-height: 0; padding: 0 10px 10px;
