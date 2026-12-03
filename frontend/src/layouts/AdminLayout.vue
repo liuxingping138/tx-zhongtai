@@ -1,14 +1,26 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ArrowDown, ArrowRight, Moon, Sunny, User } from '@element-plus/icons-vue'
+import { ArrowDown, ArrowRight, Expand, Fold, Moon, Search, Sunny, User } from '@element-plus/icons-vue'
 import UserAccountMenu from '@/layouts/UserAccountMenu.vue'
+import QuickJumpDialog from './QuickJumpDialog.vue'
 import { useWorkspace } from './workspace'
 import { useMenuBadges } from './menuBadges'
+import {
+  readStorageBool,
+  readStorageRecord,
+  resolveDomainTarget,
+  writeStorageBool,
+  writeStorageRecord,
+} from './navState'
 import { useTheme } from '@/composables/useTheme'
 import { useActivityTracker } from '@/composables/useActivityTracker'
 import logoUrl from '@/assets/brand/telelands-logo.svg'
 import '@/styles/workspace.css'
+
+const RAIL_STORAGE_KEY = 'zt:nav:rail-collapsed'
+const SECTIONS_STORAGE_KEY = 'zt:nav:collapsed-sections'
+const LAST_PATHS_STORAGE_KEY = 'zt:nav:last-paths'
 
 const { groups } = useWorkspace()
 const { counts: badges } = useMenuBadges()
@@ -19,13 +31,51 @@ const activePath = computed(() => (typeof route.meta.menuPath === 'string' && ro
 const activeGroup = computed(() => groups.value.find(group => group.entries.some(entry => entry.path === activePath.value)))
 // 平台概览与个人设置是独立全宽仪表盘页，不展示左侧子菜单栏，释放横向展示空间。
 const showSidebar = computed(() => route.name !== 'profile' && activeGroup.value?.key !== 'overview')
-// 403、个人设置不在任何菜单下。侧栏继续显示这个角色能进的菜单，避免只剩「个人设置」。
+// 403 等不在任何菜单下的页面继续展示第一个可用分组，避免空白侧栏。
 const sidebarGroup = computed(() => activeGroup.value ?? groups.value[0])
 const firstModulePath = computed(() => groups.value[0]?.entries[0]?.path || '/no-modules')
-const collapsed = ref<Record<string, boolean>>({})
-function toggleSection(id: string) {
-  collapsed.value[id] = !collapsed.value[id]
+
+const railCollapsed = ref(readStorageBool(RAIL_STORAGE_KEY, false))
+const collapsed = ref<Record<string, boolean>>(readStorageRecord<boolean>(SECTIONS_STORAGE_KEY))
+const lastPaths = ref<Record<string, string>>(readStorageRecord<string>(LAST_PATHS_STORAGE_KEY))
+const quickJumpOpen = ref(false)
+const quickJumpBtnRef = ref<HTMLButtonElement | null>(null)
+const isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent)
+const shortcutHint = isMac ? '⌘K' : 'Ctrl K'
+
+function toggleRail() {
+  railCollapsed.value = !railCollapsed.value
+  writeStorageBool(RAIL_STORAGE_KEY, railCollapsed.value)
 }
+
+function toggleSection(id: string) {
+  collapsed.value = { ...collapsed.value, [id]: !collapsed.value[id] }
+  writeStorageRecord(SECTIONS_STORAGE_KEY, collapsed.value)
+}
+
+watch([activePath, activeGroup], ([path, group]) => {
+  if (!group || !path) return
+  if (!group.entries.some(entry => entry.path === path)) return
+  if (lastPaths.value[group.key] === path) return
+  lastPaths.value = { ...lastPaths.value, [group.key]: path }
+  writeStorageRecord(LAST_PATHS_STORAGE_KEY, lastPaths.value)
+}, { immediate: true })
+
+watch(quickJumpOpen, (open, wasOpen) => {
+  if (!open && wasOpen) {
+    void nextTick(() => quickJumpBtnRef.value?.focus())
+  }
+})
+
+function onGlobalKeydown(event: KeyboardEvent) {
+  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+    event.preventDefault()
+    quickJumpOpen.value = !quickJumpOpen.value
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onGlobalKeydown))
+onBeforeUnmount(() => window.removeEventListener('keydown', onGlobalKeydown))
 </script>
 
 <template>
@@ -48,6 +98,10 @@ function toggleSection(id: string) {
         >
       </router-link>
       <span class="workspace-platform-name">鲲宇数智</span>
+      <span
+        class="workspace-brand-sep"
+        aria-hidden="true"
+      />
       <nav
         class="workspace-domains"
         aria-label="一级模块"
@@ -55,7 +109,7 @@ function toggleSection(id: string) {
         <router-link
           v-for="group in groups"
           :key="group.key"
-          :to="{ path: group.entries[0]!.path }"
+          :to="{ path: resolveDomainTarget(group, activeGroup?.key, lastPaths) }"
           :class="{ 'is-active': activeGroup?.key === group.key }"
           :aria-current="activeGroup?.key === group.key ? 'true' : undefined"
         >
@@ -69,6 +123,23 @@ function toggleSection(id: string) {
         </router-link>
       </nav>
       <div class="workspace-masthead-actions">
+        <button
+          ref="quickJumpBtnRef"
+          type="button"
+          class="quick-jump-btn"
+          :title="`查找业务模块 (${shortcutHint})`"
+          :aria-label="`查找业务模块 (${shortcutHint})`"
+          @click="quickJumpOpen = true"
+        >
+          <el-icon
+            :size="15"
+            aria-hidden="true"
+          >
+            <Search />
+          </el-icon>
+          <span class="quick-jump-btn__label">查找模块</span>
+          <kbd class="quick-jump-btn__kbd">{{ shortcutHint }}</kbd>
+        </button>
         <button
           type="button"
           class="theme-toggle-btn"
@@ -88,13 +159,46 @@ function toggleSection(id: string) {
       <aside
         v-if="showSidebar"
         class="workspace-rail"
+        :class="{ 'is-collapsed': railCollapsed }"
         :aria-label="(sidebarGroup?.title || '工作空间') + '子模块'"
       >
+        <div
+          v-if="!railCollapsed && sidebarGroup"
+          class="workspace-rail__head"
+        >
+          {{ sidebarGroup.title }}
+        </div>
         <nav
           class="workspace-module-nav"
           aria-label="子模块导航"
         >
-          <template v-if="sidebarGroup?.sections?.length">
+          <template v-if="railCollapsed && sidebarGroup">
+            <el-tooltip
+              v-for="entry in sidebarGroup.entries"
+              :key="entry.path"
+              :content="badges[entry.path] ? `${entry.title}（待审 ${badges[entry.path]?.toLocaleString()}）` : entry.title"
+              placement="right"
+              :show-after="160"
+            >
+              <router-link
+                :to="{ path: entry.path }"
+                class="workspace-nav-icon-link"
+                :class="{ 'is-active': activePath === entry.path }"
+                :aria-label="entry.title"
+                :aria-current="activePath === entry.path ? 'page' : undefined"
+              >
+                <el-icon aria-hidden="true">
+                  <component :is="entry.icon" />
+                </el-icon>
+                <span
+                  v-if="badges[entry.path]"
+                  class="workspace-badge-dot"
+                  aria-hidden="true"
+                />
+              </router-link>
+            </el-tooltip>
+          </template>
+          <template v-else-if="sidebarGroup?.sections?.length">
             <div
               v-for="sec in sidebarGroup.sections"
               :key="sec.id"
@@ -175,6 +279,28 @@ function toggleSection(id: string) {
             </router-link>
           </template>
         </nav>
+        <div class="workspace-rail__footer">
+          <el-tooltip
+            :content="railCollapsed ? '展开侧栏' : '收起侧栏'"
+            placement="right"
+            :disabled="!railCollapsed"
+            :show-after="160"
+          >
+            <button
+              type="button"
+              class="workspace-rail__toggle"
+              :aria-expanded="!railCollapsed"
+              :aria-label="railCollapsed ? '展开侧栏' : '收起侧栏'"
+              @click="toggleRail"
+            >
+              <el-icon aria-hidden="true">
+                <Expand v-if="railCollapsed" />
+                <Fold v-else />
+              </el-icon>
+              <span v-if="!railCollapsed">收起侧栏</span>
+            </button>
+          </el-tooltip>
+        </div>
       </aside>
       <main
         id="workspace-main"
@@ -191,5 +317,11 @@ function toggleSection(id: string) {
         </router-view>
       </main>
     </div>
+    <QuickJumpDialog
+      v-model="quickJumpOpen"
+      :groups="groups"
+      :active-path="activePath"
+      :badges="badges"
+    />
   </div>
 </template>
