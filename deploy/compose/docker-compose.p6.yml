@@ -20,6 +20,12 @@ volumes:
     name: tx-zhongtai-p6-thinktank-data
 
 services:
+  postgres:
+    # Docker 26+ 不为仅挂在 internal 网络的容器发布宿主机端口；P6 集成测试要经 127.0.0.1:$POSTGRES_HOST_PORT 连库，
+    # 仅在隔离验收栈多挂 gateway 网络（主 compose 的 ports 仍只绑 127.0.0.1）。
+    networks:
+      - data
+      - gateway
   iam-service:
     volumes:
       - ../secrets/jwt-p6:/secrets/jwt

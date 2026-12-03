@@ -18,10 +18,10 @@ def run() -> None:
         return api.call('GET', detail)
 
     suffix = uuid.uuid4().hex[:10]
+    # policy/base-tags、policy/interpretations 已取消手工 POST 新建（只经 AI 打标和 Excel 导入产生，
+    # 局部更新与乐观锁由 policy-service 单测与连库测试覆盖）；这里覆盖支持手工新建的业务与码表资源。
     cases = [
         ('policy/sources', {'site_name': '验收'+suffix, 'province_code': '440000', 'department': '保留字段'}, 'url'),
-        ('policy/base-tags', {'policy_name': '验收'+suffix, 'issuing_dept': '保留字段'}, 'remark'),
-        ('policy/interpretations', {'policy_title': '验收'+suffix, 'target_customers': '保留字段'}, 'policy_summary'),
         ('codebook/policy-types', {'type_name': '验收'+suffix, 'seq_no': '123'}, 'definition'),
         ('codebook/scenarios', {'scenario_tag': '验收'+suffix, 'industry_l1': '保留字段'}, 'desc_90'),
         ('codebook/area-codes', {'county_id': suffix, 'prov_name': '保留字段'}, 'alias_city_name'),
