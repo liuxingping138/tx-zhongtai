@@ -30,7 +30,7 @@ const emit = defineEmits<{
   >
     <el-table-column
       label="标题"
-      min-width="280"
+      min-width="180"
     >
       <template #default="{ row }">
         <span class="fav-title-wrap">
@@ -54,7 +54,7 @@ const emit = defineEmits<{
 
     <el-table-column
       label="来源库"
-      width="104"
+      width="92"
     >
       <template #default="{ row }">
         <el-tag
