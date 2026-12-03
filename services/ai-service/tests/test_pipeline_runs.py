@@ -138,6 +138,16 @@ async def test_results_map_back_to_source_ids_with_expanded_items_and_failures(m
     with pytest.raises(ApiError, match="还在运行"):
         await pipeline_runs.results(FakeSession(), RUN_ID)  # type: ignore[arg-type]
 
+    async def stopped(*_: Any, **__: Any) -> Any:
+        return run(status="cancelled", output_fields="行业|场景")
+
+    # 到了费用上限停下：第 2、3 轮没问，失败的行不是最终结果，报成未执行留给下一批。
+    monkeypatch.setattr(run_repo, "get", stopped)
+    data = await pipeline_runs.results(FakeSession(), RUN_ID)  # type: ignore[arg-type]
+    assert data["items"][0]["error"] == ""
+    assert data["items"][1]["error"].startswith("未执行（任务提前停止") and "限流" in data["items"][1]["error"]
+    assert data["items"][2]["error"] == "未执行（任务停止或中断）"
+
 
 async def test_execution_stops_itself_at_the_cost_limit(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _Recorder()

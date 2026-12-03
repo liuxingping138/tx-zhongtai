@@ -672,7 +672,7 @@ async def test_retag_keeps_manual_edits_and_does_not_duplicate_another_row(monke
     ok = {"error": "", "items": [{"政策类型名称": "信息化建设类"}]}
     counts = await tagging._save_types(uuid.uuid4(), rows, [ok, ok], ["信息化建设类"], retag=True)
 
-    assert counts == {"processed": 2, "tagged": 1, "failed": 0, "duplicate": 1}
+    assert counts == {"processed": 2, "resume": 2, "tagged": 1, "failed": 0, "duplicate": 1}
     assert failed.type_retag_at is None and failed.policy_types == ""
     assert failed.remark == f"{rules.DUPLICATE_NOTE}（源政策ID c1）"
     assert manual.type_retag_at is None and manual.policy_types == "信息化建设类"
@@ -1365,6 +1365,42 @@ async def test_new_copies_of_an_existing_policy_are_remembered_so_a_rescan_does_
     results = [{"error": "", "items": [{"政策类型名称": "信息化建设类"}]}]
     await tagging._save_types(uuid.uuid4(), rows, results, ["信息化建设类"], retag=False)
     assert marked == [["c9"]]
+
+
+async def test_rows_answered_after_an_unfinished_one_are_written_but_the_cursor_stops_before_it(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """任务提前停下时，中间的行可能还没问完（ai-service 报成「未执行」）：它后面已经答好的照样写（钱花了），
+    读取进度停在它前面，下次重读时答好的按「已打过类型标」跳过，只重问它。
+    还没有读取进度的（空）也要能前移，不能一直当成「有人改过起始日期」。"""
+
+    session = FakeSession()
+    config = SimpleNamespace(cursor_date=None, cursor_content_id="")
+
+    async def by_source(*_: Any) -> dict[str, Any]:
+        return {}
+
+    async def task(*_: Any, **__: Any) -> Any:
+        return config
+
+    async def noop(*_: Any, **__: Any) -> None:
+        return None
+
+    monkeypatch.setattr(repo, "base_tags_by_source", by_source)
+    monkeypatch.setattr(repo, "base_tags_by_hashes", by_source)
+    monkeypatch.setattr(repo, "mark_skipped", noop)
+    monkeypatch.setattr(repo, "task", task)
+    monkeypatch.setattr(tagging, "enqueue_event", noop)
+    monkeypatch.setattr(tagging, "SessionLocal", lambda: session)
+    rows = [{"content_id": f"c{index}", "name": f"政策{index}", "collect_date": DAY} for index in range(3)]
+    ok = {"error": "", "items": [{"政策类型名称": "信息化建设类"}]}
+    cut = {"error": "未执行（任务提前停止，这一行还没问完：限流）", "items": []}
+    counts = await tagging._save_types(
+        uuid.uuid4(), rows, [ok, cut, ok], ["信息化建设类"], retag=False, start=(None, "")
+    )
+    assert sorted(tag.source_content_id for tag in session.added) == ["c0", "c2"]
+    assert (counts["processed"], counts["resume"], counts["failed"]) == (2, 1, 0)
+    assert (config.cursor_date, config.cursor_content_id) == (DAY, "c0")
 
 
 def test_retag_needs_the_ai_tagging_permission_too() -> None:

@@ -27,6 +27,7 @@ from app.aitag.application.pipeline import (
     Spend,
     ask,
     day_start,
+    not_run,
     reused_note,
     stop_quietly,
     today,
@@ -72,8 +73,11 @@ async def _save_types(
     retag: bool,
     start: tuple[Any, str] | None = None,
 ) -> dict[str, int]:
-    processed = rules.resume_point(results, NOT_RUN)
-    done_rows, done_results = rows[:processed], results[:processed]
+    # 读取进度只前移到第一条没执行的行之前；它后面已经答好的照样写（钱花了），下次重读时按「已打过类型标」跳过。
+    # 没执行的有两种：没轮到的，和任务提前停下（费用到上限、中断）时还没问完、带着第 1 轮错误的行。
+    resume = rules.resume_point(results, NOT_RUN)
+    answered = [(row, result) for row, result in zip(rows, results, strict=True) if not not_run(result)]
+    done_rows, done_results = [row for row, _ in answered], [result for _, result in answered]
     tagged = failed = duplicate = 0
     seen: set[str] = set()
     # 重判后不再是信息化建设类的：它没人核对过的 AI 解读行要清掉，不然解读列表里一直挂着不该有的解读。
@@ -119,8 +123,8 @@ async def _save_types(
         # 重新判断的是列表上点名的旧政策，不动按天读取的进度；这一批跑的时候有人在设置里改了起始日期，
         # 也不能按这一批读到的位置把它改回去。
         moved = start is not None and (locked.cursor_date, locked.cursor_content_id) != start
-        if done_rows and not retag and not moved:
-            last = done_rows[-1]
+        if resume and not retag and not moved:
+            last = rows[resume - 1]
             locked.cursor_date, locked.cursor_content_id = last["collect_date"], str(last["content_id"])
         await enqueue_event(
             session,
@@ -130,7 +134,7 @@ async def _save_types(
             extra={"rows": len(done_rows), "tagged": tagged, "failed": failed, "duplicate": duplicate},
         )
         await session.commit()
-    return {"processed": processed, "tagged": tagged, "failed": failed, "duplicate": duplicate}
+    return {"processed": len(done_rows), "resume": resume, "tagged": tagged, "failed": failed, "duplicate": duplicate}
 
 
 def _cursor_text(day: Any, content_id: str) -> str:
@@ -148,9 +152,12 @@ async def _type_step(run_id: uuid.UUID, config: PolicyAiTask, spend: Spend) -> s
     # 只读到前天整天：源库每个采集日的数据第二天才入库，最晚到第二天晚上（实测 10-22 的数据最后一条 10-23 19:48 入库）。
     # 源政策 ID 是哈希、不按入库先后排，读过一天之后再入库、ID 更小的就永远读不到了。
     until = today() - timedelta(days=SOURCE_SETTLE_DAYS)
-    start = (config.cursor_date or until, config.cursor_content_id)
+    # start 记的是库里原样的进度（收尾时据此判断期间有没有人改过起始日期）；还没有进度时从前天读起。
+    # 记成「前天」的话库里还是空的，收尾总当成被人改过，进度永远不前移，每批都重读同一天开头那几条。
+    start = (config.cursor_date, config.cursor_content_id)
     provinces = list(config.provinces or [])
-    rows = await anyio.to_thread.run_sync(source.read_batch, start[0], start[1], config.batch_size, until, provinces)
+    first = start[0] or until
+    rows = await anyio.to_thread.run_sync(source.read_batch, first, start[1], config.batch_size, until, provinces)
     scope = f"（只读 {'、'.join(provinces)}）" if provinces else ""
     if not rows:
         return f"没有新的源政策{scope}"
@@ -196,7 +203,7 @@ async def _tag(
         reuse=not retag,
     )
     counts = await _save_types(run_id, rows, results, known, retag=retag, start=start)
-    last = rows[counts["processed"] - 1] if counts["processed"] and not retag else None
+    last = rows[counts["resume"] - 1] if counts["resume"] and not retag else None
     await update_run(
         run_id,
         tagged_rows=counts["tagged"],

@@ -276,12 +276,12 @@ async def test_retag_accepts_interpretation_ids_and_resolves_parent_base_tags(
 
 async def test_answer_retags_record_when_old_answers_stop_being_reusable(tags: dict[uuid.UUID, Any]) -> None:
     """重新解读 / 补市场机会记下请求时间，之后的批次不沿用这之前的失败批次答好的行。
-    还在解读待办里（从没解读过）的再点重新解读不记：之前答好没写进去的照样可以沿用。"""
+    还在解读待办里的也记：它可能正在某一批里跑着，用的是改模板前的版本，那批答完不该写回。"""
 
     done, waiting = _tag(), _tag(interpreted_at=None, opportunity_at=None, remark="")
     tags.update({done.id: done, waiting.id: waiting})
     await retag.request(None, ACTOR, [done.id, waiting.id], "interpret")  # type: ignore[arg-type]
-    assert done.answer_retag_at is not None and waiting.answer_retag_at is None
+    assert done.answer_retag_at is not None and waiting.answer_retag_at is not None
 
     again = _tag(opportunity_at=None)
     tags[again.id] = again

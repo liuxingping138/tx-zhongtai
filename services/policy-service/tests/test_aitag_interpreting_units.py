@@ -250,6 +250,49 @@ async def test_answers_are_dropped_when_someone_turned_interpretation_off_meanwh
     assert world.deleted == []
 
 
+async def test_answers_asked_before_a_new_reask_request_are_not_written_back(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """批次跑着的时候有人改好模板、对这条点了「重新解读」：手里的答案是旧模板问的，不写回、不记完成，下批重问。"""
+
+    world.tags = [_tag("c1")]
+
+    async def by_ids(_session: Any, _ids: list[Any]) -> dict[Any, Any]:
+        later = pipeline.datetime.now(pipeline.UTC) + timedelta(seconds=1)
+        return {tag.id: SimpleNamespace(**{**vars(tag), "answer_retag_at": later}) for tag in world.tags}
+
+    monkeypatch.setattr(repo, "base_tags_by_ids", by_ids)
+    await interpreting.interpret_step(uuid.uuid4(), CONFIG, Spend(limit=Decimal(10), before=Decimal(0)))  # type: ignore[arg-type]
+    assert not [item for item in world.session.added if isinstance(item, Interpretation)]
+    assert world.deleted == []
+
+
+async def test_opportunity_answers_asked_before_a_new_reask_request_are_not_written_back(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = pipeline.datetime.now(pipeline.UTC)
+    row = SimpleNamespace(
+        industry_l1="党政行业",
+        scenario_l1_name="数字政府",
+        data_status="待验证",
+        tagged_at=now,
+        updated_at=now,
+        source_content_id="c1",
+        market_opportunity="",
+        version=1,
+    )
+    world.tags, world.rows = [_tag("c1")], {"c1": [row]}
+    locked = SimpleNamespace(**vars(world.tags[0]))
+
+    async def by_ids(_session: Any, _ids: list[Any]) -> dict[Any, Any]:
+        locked.answer_retag_at = pipeline.datetime.now(pipeline.UTC) + timedelta(seconds=1)
+        return {locked.id: locked}
+
+    monkeypatch.setattr(repo, "base_tags_by_ids", by_ids)
+    await interpreting.opportunity_step(uuid.uuid4(), CONFIG, Spend(limit=Decimal(10), before=Decimal(0)))  # type: ignore[arg-type]
+    assert (row.market_opportunity, row.version, locked.opportunity_at) == ("", 1, None)
+
+
 async def test_opportunities_fill_matching_untouched_rows(world: SimpleNamespace) -> None:
     now = pipeline.datetime.now(pipeline.UTC)
 

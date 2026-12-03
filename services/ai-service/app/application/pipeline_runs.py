@@ -34,6 +34,7 @@ from app.domain.code_tables import code_table_name
 from app.domain.models import (
     ACTIVE_STATUSES,
     RUN_CANCELLED,
+    RUN_DONE,
     RUN_QUEUED,
     RUN_SOURCE_PIPELINE,
     BatchRun,
@@ -51,6 +52,9 @@ ROWS_MAX = 20_000
 PIPELINE_TIER = "flex"
 TOMBSTONE_TITLE = "（调用方已放弃的定时任务）"
 TOMBSTONE_NOTE = "调用方在任务建好之前已经放弃（超时或中断）：这一行占住任务ID，迟到的建任务请求不再执行"
+# 调用方据「未执行」开头把行留到下一批（政策服务 pipeline.NOT_RUN）。
+NOT_RUN = "未执行（任务停止或中断）"
+CUT_SHORT = "未执行（任务提前停止，这一行还没问完"
 _ZERO_COUNTS = (
     "total_count",
     "done_count",
@@ -312,30 +316,39 @@ async def status(session: AsyncSession, run_id: str) -> dict[str, Any]:
     return run_to_dict(await require_run(session, run_id))
 
 
-def _parse_results(run_id: str, output_fields: str) -> list[dict[str, Any]]:
+def _parse_results(run_id: str, output_fields: str, completed: bool) -> list[dict[str, Any]]:
+    """completed=False（到了费用上限、被停、中断、执行出错）时，失败的行也报成「未执行」：任务停下后
+    第 2、3 轮不再重问，停的那一刻正等着重发的行也直接收手，它们的错误多半只是没轮到补救，不是最终结果。
+    调用方据此把它们留到下一批，不当成打标失败落库（落了库就不会再自动重问）。"""
+
     _, rows = read_run_input(storage.run_dir(run_id))
     raw = read_raw(storage.run_file(run_id, "raw"))
     fields = split_fields(output_fields)
     results: list[dict[str, Any]] = []
     for index, row in enumerate(rows):
+        source_id = row.get(SOURCE_ID, "")
         answer = raw.get(build_myid(index))
         if answer is None:
-            results.append({"source_id": row.get(SOURCE_ID, ""), "items": [], "error": "未执行（任务停止或中断）"})
+            results.append({"source_id": source_id, "items": [], "error": NOT_RUN})
+            continue
+        if answer.error and not completed:
+            results.append({"source_id": source_id, "items": [], "error": f"{CUT_SHORT}：{answer.error[:200]}）"})
             continue
         items = [] if answer.error else parse_fields(answer.text, fields) or []
-        results.append({"source_id": row.get(SOURCE_ID, ""), "items": items, "error": answer.error})
+        results.append({"source_id": source_id, "items": items, "error": answer.error})
     return results
 
 
 async def results(session: AsyncSession, run_id: str) -> dict[str, Any]:
-    """逐行结果：解析出的字段（一行可能展开成多条）或失败原因。任务结束后才能取，运行中结果还不全。"""
+    """逐行结果：解析出的字段（一行可能展开成多条）或失败原因。任务结束后才能取，运行中结果还不全。
+    没跑完（不是「完成」）的任务，失败的行也报成未执行，见 _parse_results。"""
 
     run = await require_run(session, run_id)
     if run.status in ACTIVE_STATUSES:
         raise ApiError("任务还在运行，结束后再取结果", code=ErrorCode.VERSION_CONFLICT, http_status=409)
     if not has_run_input(storage.run_dir(run.id)):
         raise NotFoundError("任务的输入快照不存在")
-    items = await anyio.to_thread.run_sync(_parse_results, run.id, run.output_fields)
+    items = await anyio.to_thread.run_sync(_parse_results, run.id, run.output_fields, run.status == RUN_DONE)
     return {"run": run_to_dict(run), "items": items}
 
 

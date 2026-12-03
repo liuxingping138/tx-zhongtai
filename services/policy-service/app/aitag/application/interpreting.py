@@ -47,6 +47,13 @@ def _fresh_after(tags: list[BaseTag]) -> datetime | None:
     return max((tag.answer_retag_at for tag in tags if tag.answer_retag_at is not None), default=None)
 
 
+def _requeued(tag: BaseTag, since: datetime) -> bool:
+    """这批取待办之后，有人又对这条点了「重新解读 / 补市场机会」：手里的答案是那之前问的（多半是改模板前的），
+    不写回、不记完成，留在待办里下批按新的问。已花的钱照记。"""
+
+    return tag.answer_retag_at is not None and tag.answer_retag_at > since
+
+
 async def _prompt_rows(tags: list[BaseTag], max_chars: int) -> list[dict[str, str]]:
     ids = [str(tag.source_content_id) for tag in tags]
     contents = await anyio.to_thread.run_sync(source.read_contents, ids)
@@ -110,7 +117,11 @@ def _row_values(item: dict[str, Any], codes: dict[str, str] | None) -> dict[str,
 
 
 async def _save_interpretations(
-    run_id: uuid.UUID, tags: list[BaseTag], results: list[dict[str, Any]], codes: dict[str, dict[str, str]]
+    run_id: uuid.UUID,
+    tags: list[BaseTag],
+    results: list[dict[str, Any]],
+    codes: dict[str, dict[str, str]],
+    since: datetime,
 ) -> dict[str, int]:
     written = failed = 0
     stale: set[uuid.UUID] = set()
@@ -121,7 +132,7 @@ async def _save_interpretations(
         for index, (snapshot, result) in enumerate(zip(tags, results, strict=True)):
             tag = locked.get(snapshot.id)
             # 批次跑的一两个小时里有人改成了不需要解读：答案作废，不写回（已花的钱照记）
-            if tag is None or not_run(result) or tag.need_interpret != YES:
+            if tag is None or not_run(result) or tag.need_interpret != YES or _requeued(tag, since):
                 continue
             tag.interpreted_at, tag.opportunity_at = utcnow(), None
             if result.get("error") or not result.get("items"):
@@ -170,6 +181,7 @@ async def _classify_new_rows() -> None:
 
 
 async def interpret_step(run_id: uuid.UUID, config: PolicyAiTask, spend: Spend) -> str:
+    since = utcnow()
     async with SessionLocal() as session:
         tags = await repo.interpret_backlog(session, config.batch_size)
     if not tags:
@@ -185,7 +197,7 @@ async def interpret_step(run_id: uuid.UUID, config: PolicyAiTask, spend: Spend) 
         fresh_after=_fresh_after(tags),
         run_field="interpret_run_id",
     )
-    counts = await _save_interpretations(run_id, tags, results, await _codes(results))
+    counts = await _save_interpretations(run_id, tags, results, await _codes(results), since)
     await _classify_new_rows()
     await update_run(run_id, interpret_rows=counts["rows"], interpret_failed=counts["failed"])
     left = sum(1 for result in results if not_run(result))
@@ -248,6 +260,7 @@ async def _save_opportunities(
     tags: list[BaseTag],
     plans: list[tuple[BaseTag, str, str]],
     results: list[dict[str, Any]],
+    since: datetime,
 ) -> dict[str, int]:
     """答好的组马上写回（同一条政策别的组没轮到也写，已付费的答案不丢）；一条政策的组都问过了才记完成时间。"""
 
@@ -261,7 +274,7 @@ async def _save_opportunities(
         for snapshot in tags:
             tag = locked.get(snapshot.id)
             entries = by_tag.get(snapshot.id, [])
-            if tag is None:
+            if tag is None or _requeued(tag, since):
                 continue
             rows = grouped.get(str(tag.source_content_id), [])
             errors: list[str] = []
@@ -305,6 +318,7 @@ def _within_cap(tags: list[BaseTag], pairs: dict[str, list[dict[str, str]]], cap
 
 
 async def opportunity_step(run_id: uuid.UUID, config: PolicyAiTask, spend: Spend) -> str:
+    since = utcnow()
     async with SessionLocal() as session:
         tags = await repo.opportunity_backlog(session, config.batch_size)
         grouped = await repo.ai_interpretations(session, [str(tag.source_content_id) for tag in tags])
@@ -335,7 +349,7 @@ async def opportunity_step(run_id: uuid.UUID, config: PolicyAiTask, spend: Spend
         fresh_after=_fresh_after(tags),
         run_field="opportunity_run_id",
     )
-    counts = await _save_opportunities(run_id, tags, plans, results)
+    counts = await _save_opportunities(run_id, tags, plans, results, since)
     await update_run(run_id, opportunity_rows=counts["rows"], opportunity_failed=counts["failed"])
     unfinished = {tag.id for (tag, _, _), result in zip(plans, results, strict=True) if not_run(result)}
     note = (
