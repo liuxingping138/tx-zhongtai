@@ -7,6 +7,7 @@ import dataclasses
 import os
 import uuid
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import httpx
@@ -228,11 +229,12 @@ async def test_empty_database_refuses_automatic_backfill():
 
 async def test_api_authorization_validation_and_queue():
     class Authz:
-        async def authorize(self, *, access_token, resource, action):
+        async def authorize(self, *, access_token, resource, action, **_options):  # scope_prefixes、client_ip 等
             assert resource == "system.scheduler"
             if access_token == "readonly" and action != "list":
                 raise PermissionDeniedError()
-            return type("Principal", (), {"user_id": ACTOR.id, "display_name": ACTOR.name})()
+            level = "READ" if access_token == "readonly" else "FULL"
+            return SimpleNamespace(user_id=ACTOR.id, display_name=ACTOR.name, username="", level=level)
 
     app.dependency_overrides[get_authz_client] = Authz
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as client:

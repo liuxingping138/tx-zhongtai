@@ -14,7 +14,8 @@ from platform_common.actors import Actor
 from sqlalchemy import delete, select, text
 
 from app.aitag.application import pipeline, retag, settings, tagging
-from app.aitag.domain.models import PolicyAiRun, PolicyAiTask
+from app.aitag.domain.models import PolicyAiDailyCost, PolicyAiRun, PolicyAiTask
+from app.aitag.repositories import tagging as tagging_repo
 from app.common import internal_clients
 from app.common.errors import UserFacingError
 from app.core.database import SessionLocal, engine
@@ -81,6 +82,7 @@ async def isolated(monkeypatch: pytest.MonkeyPatch):
         await session.execute(delete(Interpretation))
         await session.execute(delete(BaseTag))
         await session.execute(delete(PolicyAiRun))
+        await session.execute(delete(PolicyAiDailyCost))  # 每日上限、「今日已花」都读它，不清会串到下一个用例
         await session.execute(
             text(
                 "UPDATE policy_ai_tasks SET prompt_id=CASE WHEN code='type' THEN :prompt ELSE '' END,"
@@ -165,17 +167,7 @@ async def test_nothing_is_read_once_today_s_budget_is_spent(monkeypatch: pytest.
     calls = _serve(monkeypatch, ROWS, FakeAi({}))
     async with SessionLocal() as session:
         await session.execute(text("UPDATE policy_ai_tasks SET daily_cost_limit=1"))
-        session.add(
-            PolicyAiRun(
-                id=uuid.uuid4(),
-                task="type",
-                status="success",
-                stage="done",
-                cost=Decimal(2),
-                type_cost=Decimal(2),
-                started_at=tagging.utcnow(),
-            )
-        )
+        await tagging_repo.add_daily_cost(session, "type", pipeline.today(), Decimal(2))
         await session.commit()
     monkeypatch.setattr(tagging, "today", pipeline.today)
     await tagging.run_batch(uuid.uuid4(), "type")
@@ -184,30 +176,19 @@ async def test_nothing_is_read_once_today_s_budget_is_spent(monkeypatch: pytest.
     assert any("达到每日上限" in run.note for run in runs)
 
 
-async def test_each_task_has_its_own_daily_budget_and_old_combined_runs_split_by_step(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+async def test_each_task_has_its_own_daily_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    """「今日已花」按任务、按花钱那天读每日费用（policy_ai_daily_costs），昨天花的不算今天。"""
+
+    today = settings.today()
     async with SessionLocal() as session:
-        # 拆分前的批次三步一起跑，记在类型判断名下，各步费用在各自的列里。
-        session.add(
-            PolicyAiRun(
-                id=uuid.uuid4(),
-                task="type",
-                status="success",
-                stage="done",
-                source_rows=10,
-                interpret_rows=24,
-                cost=Decimal("0.6"),
-                type_cost=Decimal("0.3"),
-                interpret_cost=Decimal("0.2"),
-                opportunity_cost=Decimal("0.1"),
-                started_at=tagging.utcnow(),
-            )
-        )
+        await tagging_repo.add_daily_cost(session, "type", today, Decimal("0.3"))
+        await tagging_repo.add_daily_cost(session, "interpret", today, Decimal("0.2"))
+        await tagging_repo.add_daily_cost(session, "interpret", today, Decimal("0.05"))
+        await tagging_repo.add_daily_cost(session, "opportunity", today - timedelta(days=1), Decimal("9"))
         await session.commit()
         listed = {item["code"]: item for item in (await settings.list_tasks(session))["items"]}
     assert list(listed) == ["type", "interpret", "opportunity", "scenario", "enrich"]
-    assert [listed[code]["spent_today"] for code in listed] == ["0.300000", "0.200000", "0.100000", "0", "0"]
+    assert [listed[code]["spent_today"] for code in listed] == ["0.300000", "0.250000", "0", "0", "0"]
     assert listed["type"]["cursor_date"] == DAY.isoformat() and listed["interpret"]["cursor_date"] == ""
 
 

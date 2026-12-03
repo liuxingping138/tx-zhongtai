@@ -222,6 +222,9 @@ check:
 	@echo "== 文件行数与忽略注释原因 =="
 	@python3 scripts/check_code_rules.py
 	@python3 scripts/test_check_code_rules.py
+	@echo "== 前后端、跨服务要一起改的约定 =="
+	@python3 scripts/check_contracts.py
+	@python3 scripts/test_check_contracts.py
 	@bash scripts/test_migrate_check.sh
 	@if docker info >/dev/null 2>&1; then bash scripts/test_restore_owner.sh; else echo "跳过 test_restore_owner.sh（Docker 未运行）"; fi
 	@echo "== OpenAPI 与应用对象一致 =="
@@ -235,6 +238,7 @@ test-unit:
 	@(cd frontend && pnpm test)
 	@python3 scripts/test_scan_scope.py
 	@python3 scripts/test_check_code_rules.py
+	@python3 scripts/test_check_contracts.py
 	@bash scripts/test_migrate_check.sh
 
 p6-env:
@@ -330,6 +334,7 @@ test-integration: p6-up
 	  && python3 tests/p6/business_patch.py'
 	@P6_COMPOSE="$(P6_COMPOSE)" DOCKER="$(P6_DOCKER)" P6_SERVER="$(P6_SERVER)" bash scripts/scheduler-integration.sh
 	@P6_COMPOSE="$(P6_COMPOSE)" DOCKER="$(P6_DOCKER)" P6_SERVER="$(P6_SERVER)" bash scripts/ai-integration.sh
+	@P6_COMPOSE="$(P6_COMPOSE)" DOCKER="$(P6_DOCKER)" P6_SERVER="$(P6_SERVER)" bash scripts/iam-integration.sh
 	@bash scripts/test_restore_owner.sh
 
 p6-fixtures:
