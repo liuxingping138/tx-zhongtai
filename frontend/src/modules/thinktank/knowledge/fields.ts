@@ -12,10 +12,12 @@ import {
   preferOptions,
   PRODUCT_TYPE_FALLBACK,
   PROVINCE_FALLBACK,
+  scopedOptions,
   splitPipeTags,
   suffixTagType,
   TAG_STATUS_OPTIONS,
 } from '../shared/options'
+import type { SharedMetaFieldSpec } from '../shared/metaFieldSpec'
 
 export {
   joinPipeTags,
@@ -141,62 +143,93 @@ export interface KnowledgeDynamicOptions {
   market_category?: readonly string[]
 }
 
-export type TextFieldKey =
-  | 'file_name'
-  | 'file_type'
-  | 'operator_type'
-  | 'depart_affiliation'
-  | 'app_scenario'
-  | 'market_category'
-  | 'product_sub_type'
-  | 'prov_name'
-  | 'data_time'
-  | 'remark'
-
-export interface MetaFormSpec {
-  key: TextFieldKey | 'industry_types' | 'product_types'
-  label: string
-  required?: boolean
-  span?: boolean
-  kind: 'input' | 'textarea' | 'select' | 'multi'
-  options?: readonly string[]
-  clearable?: boolean
-  allowCreate?: boolean
+/** 能改到哪些文件类型、行业：按这个人的数据范围收窄（KnowledgeAccessSummary）；为空表示不限。 */
+export interface KnowledgeEditScope {
+  editable_file_types?: readonly string[] | null
+  editable_industries?: readonly string[] | null
 }
 
-export function buildMetaSectionSpecs(
-  title: string,
-  fileTypeChoices: readonly string[],
-  canClearFileType: boolean,
-  industryChoices: readonly string[],
-  provinces: readonly string[],
-  extra?: Pick<KnowledgeDynamicOptions, 'depart_affiliation' | 'product_type' | 'market_category'>,
-): MetaFormSpec[] {
-  const provinceChoices = preferOptions(provinces, PROVINCE_OPTIONS)
-  const deptChoices = preferOptions(extra?.depart_affiliation, DEPARTMENT_OPTIONS)
-  const marketChoices = preferOptions(extra?.market_category, MARKET_CATEGORY_OPTIONS)
-  const productChoices = preferOptions(extra?.product_type, PRODUCT_TYPE_OPTIONS)
-  if (title === '基本信息') {
-    return [
-      { key: 'file_name', label: '资料名称', required: true, span: true, kind: 'input' },
-      { key: 'file_type', label: '文件类型', kind: 'select', options: fileTypeChoices, clearable: canClearFileType },
-      { key: 'operator_type', label: '运营商类型', kind: 'select', options: OPERATOR_OPTIONS, clearable: true },
-      { key: 'depart_affiliation', label: '部门归属', kind: 'select', options: deptChoices, clearable: true, allowCreate: true },
-      { key: 'prov_name', label: '省份', kind: 'select', options: provinceChoices, clearable: true },
-      { key: 'data_time', label: '资料时间', kind: 'input' },
-    ]
+/** 范围里没有「未定义」「无」的人，不能把文件类型、行业清空（清空就等于改成它们）。 */
+export function knowledgeClearable(scope?: KnowledgeEditScope | null): { fileType: boolean; industry: boolean } {
+  return {
+    fileType: !scope?.editable_file_types || scope.editable_file_types.includes('未定义'),
+    industry: !scope?.editable_industries || scope.editable_industries.includes('无'),
   }
-  if (title === '行业与产品标签') {
-    return [
-      { key: 'industry_types', label: '行业类型（可多选）', span: true, kind: 'multi', options: industryChoices },
+}
+
+export type KnowledgeMetaSpecs = Record<'基本信息' | '行业与产品标签', SharedMetaFieldSpec[]>
+
+/** 资料库编辑表单（ThinktankMetaCard）的分区字段；多选的行业、产品类型按 | 拼回一列。 */
+export function buildKnowledgeMetaSpecs(
+  options: KnowledgeDynamicOptions = {},
+  scope?: KnowledgeEditScope | null,
+): KnowledgeMetaSpecs {
+  const clearable = knowledgeClearable(scope)
+  const fileTypes = scopedOptions(options.file_type, EDITABLE_FILE_TYPE_OPTIONS, scope?.editable_file_types, ['未定义'])
+  const industries = scopedOptions(options.industry_type, INDUSTRY_OPTIONS, scope?.editable_industries)
+  return {
+    基本信息: [
+      { key: 'file_name', label: '资料名称', required: true, span: true, kind: 'input' },
+      { key: 'file_type', label: '文件类型', kind: 'select', options: fileTypes, clearable: clearable.fileType },
+      { key: 'operator_type', label: '运营商类型', kind: 'select', options: OPERATOR_OPTIONS, clearable: true },
+      {
+        key: 'depart_affiliation',
+        label: '部门归属',
+        kind: 'select',
+        options: preferOptions(options.depart_affiliation, DEPARTMENT_OPTIONS),
+        clearable: true,
+        allowCreate: true,
+      },
+      {
+        key: 'prov_name',
+        label: '省份',
+        kind: 'select',
+        options: preferOptions(options.prov_name, PROVINCE_OPTIONS),
+        clearable: true,
+      },
+      { key: 'data_time', label: '资料时间', kind: 'input' },
+    ],
+    行业与产品标签: [
+      { key: 'industry_type', label: '行业类型（可多选）', span: true, kind: 'multi', options: industries },
       { key: 'app_scenario', label: '应用场景', span: true, kind: 'input' },
-      { key: 'market_category', label: '市场类别', kind: 'select', options: marketChoices, clearable: true },
-      { key: 'product_types', label: '产品类型（可多选）', span: true, kind: 'multi', options: productChoices },
+      {
+        key: 'market_category',
+        label: '市场类别',
+        kind: 'select',
+        options: preferOptions(options.market_category, MARKET_CATEGORY_OPTIONS),
+        clearable: true,
+      },
+      {
+        key: 'product_type',
+        label: '产品类型（可多选）',
+        span: true,
+        kind: 'multi',
+        options: preferOptions(options.product_type, PRODUCT_TYPE_OPTIONS),
+      },
       { key: 'product_sub_type', label: '产品子类型', span: true, kind: 'input' },
       { key: 'remark', label: '备注', span: true, kind: 'textarea' },
-    ]
+    ],
   }
-  return []
+}
+
+export const KNOWLEDGE_MULTI_KEYS = ['industry_type', 'product_type'] as const
+
+export function validateKnowledgeForm(
+  values: Record<string, string | string[]>,
+  scope?: KnowledgeEditScope | null,
+): Record<string, string> {
+  const errors: Record<string, string> = {}
+  const clearable = knowledgeClearable(scope)
+  const name = typeof values.file_name === 'string' ? values.file_name.trim() : ''
+  if (!name) errors.file_name = '请填写资料名称'
+  if (!values.file_type && !clearable.fileType) {
+    errors.file_type = '当前账号无「未定义」文件类型管理权限，请选择具体文件类型'
+  }
+  const industries = Array.isArray(values.industry_type) ? values.industry_type : []
+  if (!industries.length && !clearable.industry) {
+    errors.industry_type = '当前账号无「无」行业类型管理权限，请至少选择一个行业类型'
+  }
+  return errors
 }
 
 export function displayFileType(value: string | undefined | null): string {

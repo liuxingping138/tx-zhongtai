@@ -151,6 +151,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 - 编辑、导入标签表只校验改了的字段（`knowledge_write.changed_values`）：码表停用或改名的旧值留在记录上不挡保存。「导出未定义」带「版本号」列，导入时有改动的行版本对不上就跳过（三个库都是，`upload_utils.stale_version_reason`）；按名称定位时同名不止一条（资料库只数自己看得到的）也跳过，要求填文件ID
 - 文件存储 `app/core/storage.py`：配了 `THINKTANK_MINIO_ENDPOINT` 读写 MinIO（S3v4 签名，沿用原服务器的对象键），没配落本地卷 `thinktank-data`（`/data/thinktank`）；
   存储连不上回 503。上传只收 PDF / Word / Excel / PPT / TXT / CSV / MD，单个上限 `THINKTANK_UPLOAD_MAX_BYTES`（50MB），网关这个前缀另用 `thinktank-limit`。
+  前端：报告库、方案库的列表、预览、上传对话框共用 `modules/thinktank/shared/LibraryList.vue` / `LibraryPreview.vue` / `LibraryUploadDialog.vue`，两个库不同的名称、路由、字段、接口都在 `reports/library.ts`、`proposals/library.ts`（`LibraryConfig`），上传表单和标签编辑用同一套 `metaSpecs`；新加字段改 `fields.ts` 和这份配置，不要再复制页面。资料库有数据范围和 PDF 阅读器，页面单独写，但摘要卡、标签卡、行内操作、操作记录同样用 `shared/Thinktank*.vue`。
   三个库的上传对话框都可一次选多个（最多 50 个，共用一套标签；多选时报告 / 方案名称留空、各取文件名）：前端 `modules/thinktank/shared/useBatchUpload.ts`（队列在 `useUploadQueue.ts`，界面 `BatchUploadField.vue`）逐个调单文件上传接口、同时 2 个，后端接口不变。已上传的不再传；超时、断网、502/504 记「结果不明」，不随「上传」自动重传，要人刷新列表确认后单独点重传，免得出重复资料。
   上传整份读进内存，三个库合计同时最多处理 3 个（`app/core/upload_slots.py`），多的排队；标签随 multipart 表单字段提交（兼容查询串）。
   先写对象再写库：写库失败（含请求被取消）由 `app/common/storage_cleanup.py` 删掉刚上传的对象，COMMIT 发出后才失败的先另开会话确认没落库才删；删记录先提交再删对象，删对象失败只记日志

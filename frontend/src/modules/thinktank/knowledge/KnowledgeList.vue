@@ -14,6 +14,7 @@ import {
   favoriteKnowledge,
   getKnowledgeAccess,
   listKnowledge,
+  listKnowledgeLogs,
   unfavoriteKnowledge,
   uploadKnowledgeTags,
   type KnowledgeAccessSummary,
@@ -36,8 +37,8 @@ import { reviewQuery } from '@/modules/policy/shared/reviewQuery'
 import { useAuthStore } from '@/stores/auth'
 import ThinktankBatchToolbar from '../shared/ThinktankBatchToolbar.vue'
 import KnowledgeFilters, { type KnowledgeFilterQuery } from './KnowledgeFilters.vue'
-import KnowledgeLogsDrawer from './KnowledgeLogsDrawer.vue'
-import KnowledgeRowActions from './KnowledgeRowActions.vue'
+import ThinktankLogsDrawer from '../shared/ThinktankLogsDrawer.vue'
+import ThinktankRowActions from '../shared/ThinktankRowActions.vue'
 import KnowledgeUploadDialog from './KnowledgeUploadDialog.vue'
 import {
   displayFileType,
@@ -341,9 +342,13 @@ onMounted(() => { void Promise.all([load(), filters.load(), loadAccess()]) })
         </template>
 
         <template #row-actions="{ row, index }">
-          <KnowledgeRowActions
+          <ThinktankRowActions
             v-if="row?.id"
-            :row="row"
+            :title="row.file_name"
+            :can-edit="row.can_edit"
+            :can-download="row.can_download"
+            :is-favorited="row.is_favorited"
+            item-noun="资料"
             :detail-to="detailRoute(row, index)"
             :edit-to="editRoute(row, index)"
             :busy="busyRowIds.has(row.id)"
@@ -365,10 +370,11 @@ onMounted(() => { void Promise.all([load(), filters.load(), loadAccess()]) })
       :editable-industries="accessScope?.editable_industries ?? []"
       @uploaded="refresh"
     />
-    <KnowledgeLogsDrawer
+    <ThinktankLogsDrawer
       v-model="logTarget.visible"
       :file-id="logTarget.id"
       :file-name="logTarget.name"
+      :fetch-logs="listKnowledgeLogs"
     />
   </div>
 </template>

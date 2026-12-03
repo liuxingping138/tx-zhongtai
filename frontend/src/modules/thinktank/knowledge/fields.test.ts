@@ -2,7 +2,8 @@ import { describe, expect, it } from 'vitest'
 
 import {
   buildKnowledgeFacts,
-  buildMetaSectionSpecs,
+  buildKnowledgeMetaSpecs,
+  validateKnowledgeForm,
   DETAIL_SYSTEM_COLUMNS,
   displayFileType,
   EDITABLE_FILE_TYPE_OPTIONS,
@@ -73,21 +74,33 @@ describe('资料库字段与工具函数', () => {
     expect(factsEmpty.find(f => f.label === '省份')?.value).toBe('—')
     expect(factsEmpty.find(f => f.label === '上传')?.value).toBe('—')
 
-    expect(buildMetaSectionSpecs('基本信息', ['产品'], true, ['党政'], ['北京'])).toHaveLength(6)
-    expect(buildMetaSectionSpecs('行业与产品标签', ['产品'], false, ['党政'], ['北京'])).toHaveLength(6)
-    expect(buildMetaSectionSpecs('系统信息', ['产品'], false, ['党政'], ['北京'])).toEqual([])
+    const specs = buildKnowledgeMetaSpecs()
+    expect(Object.keys(specs)).toEqual(['基本信息', '行业与产品标签'])
+    expect(specs['基本信息']).toHaveLength(6)
+    expect(specs['行业与产品标签']).toHaveLength(6)
+    expect(specs['基本信息'].find(s => s.key === 'prov_name')?.options).toContain('集团')
 
-    const dynamicBasic = buildMetaSectionSpecs('基本信息', ['产品'], true, ['党政'], [], {
-      depart_affiliation: ['政企部'],
-    })
-    expect(dynamicBasic.find(s => s.key === 'depart_affiliation')?.options).toEqual(['政企部'])
-    expect(dynamicBasic.find(s => s.key === 'prov_name')?.options).toContain('集团')
+    const dynamic = buildKnowledgeMetaSpecs({ depart_affiliation: ['政企部'], market_category: ['行客'], product_type: ['量子'] })
+    expect(dynamic['基本信息'].find(s => s.key === 'depart_affiliation')?.options).toEqual(['政企部'])
+    expect(dynamic['行业与产品标签'].find(s => s.key === 'market_category')?.options).toEqual(['行客'])
+    expect(dynamic['行业与产品标签'].find(s => s.key === 'product_type')?.options).toEqual(['量子'])
+  })
 
-    const dynamicTags = buildMetaSectionSpecs('行业与产品标签', ['产品'], false, ['党政'], ['北京市'], {
-      market_category: ['行客'],
-      product_type: ['量子'],
+  it('编辑表单按数据范围收窄：选不到范围外的类型，范围里没有「未定义」「无」就不能清空', () => {
+    const scope = { editable_file_types: ['产品'], editable_industries: ['党政'] }
+    const specs = buildKnowledgeMetaSpecs({ file_type: ['产品', '方案', '未定义'], industry_type: ['党政', '教育'] }, scope)
+    const fileType = specs['基本信息'].find(s => s.key === 'file_type')
+    expect([fileType?.options, fileType?.clearable]).toEqual([['产品'], false])
+    expect(specs['行业与产品标签'].find(s => s.key === 'industry_type')?.options).toEqual(['党政'])
+
+    expect(validateKnowledgeForm({ file_name: ' ', file_type: '', industry_type: [] }, scope)).toEqual({
+      file_name: '请填写资料名称',
+      file_type: '当前账号无「未定义」文件类型管理权限，请选择具体文件类型',
+      industry_type: '当前账号无「无」行业类型管理权限，请至少选择一个行业类型',
     })
-    expect(dynamicTags.find(s => s.key === 'market_category')?.options).toEqual(['行客'])
-    expect(dynamicTags.find(s => s.key === 'product_types')?.options).toEqual(['量子'])
+    // 不限范围（或范围里有「未定义」「无」）的可以清空
+    expect(validateKnowledgeForm({ file_name: '资料', file_type: '', industry_type: [] })).toEqual({})
+    const wide = { editable_file_types: ['产品', '未定义'], editable_industries: ['党政', '无'] }
+    expect(validateKnowledgeForm({ file_name: '资料', file_type: '', industry_type: [] }, wide)).toEqual({})
   })
 })

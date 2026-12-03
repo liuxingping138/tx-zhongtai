@@ -29,7 +29,7 @@ export interface KnowledgeOpLogItem {
   created_at: string
 }
 
-interface ThinktankBaseItem {
+export interface ThinktankBaseItem {
   id: string
   uploaded_at: string
   file_suffix: string

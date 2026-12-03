@@ -14,8 +14,10 @@ import {
   fetchKnowledgeContentBlob,
   getKnowledgeAccess,
   listKnowledge,
+  listKnowledgeLogs,
   previewKnowledge,
   unfavoriteKnowledge,
+  updateKnowledge,
   type KnowledgeAccessSummary,
   type KnowledgeItem,
 } from '@/api/thinktank'
@@ -23,14 +25,27 @@ import DetailSkeleton from '@/components/DetailSkeleton.vue'
 import { listQuery, parseReviewQuery, reviewQuery } from '@/modules/policy/shared/reviewQuery'
 import { useAuthStore } from '@/stores/auth'
 import KnowledgeDocViewer from './KnowledgeDocViewer.vue'
-import KnowledgeLogsDrawer from './KnowledgeLogsDrawer.vue'
-import KnowledgeMetaCard from './KnowledgeMetaCard.vue'
-import KnowledgeSummaryCard from './KnowledgeSummaryCard.vue'
+import { formatTime } from '@/utils/time'
+import ThinktankLogsDrawer from '../shared/ThinktankLogsDrawer.vue'
+import ThinktankMetaCard from '../shared/ThinktankMetaCard.vue'
+import ThinktankSummaryCard from '../shared/ThinktankSummaryCard.vue'
 import { fetchNeighbors } from './neighborWindow'
 import { openRecord } from './previewFlow'
 import { isOfficeFile, useKnowledgeContent } from './useKnowledgeContent'
 import { usePreviewPanels } from './usePreviewPanels'
-import { FILTER_KEYS, parseContentDispositionFilename, type KnowledgeDynamicOptions } from './fields'
+import {
+  buildKnowledgeFacts,
+  buildKnowledgeMetaSpecs,
+  DETAIL_SYSTEM_COLUMNS,
+  displayFileType,
+  EDITOR_GROUPS,
+  FILTER_KEYS,
+  KNOWLEDGE_MULTI_KEYS,
+  parseContentDispositionFilename,
+  TABLE_COLUMNS,
+  validateKnowledgeForm,
+  type KnowledgeDynamicOptions,
+} from './fields'
 
 const route = useRoute()
 const router = useRouter()
@@ -44,6 +59,13 @@ const item = ref<KnowledgeItem | null>(null)
 const dynamicOptions = ref<KnowledgeDynamicOptions>({})
 const accessScope = ref<KnowledgeAccessSummary | null>(null)
 const logsOpen = ref(false)
+const specsBySection = computed(() => buildKnowledgeMetaSpecs(dynamicOptions.value, accessScope.value))
+const summaryFacts = computed(() => (item.value ? buildKnowledgeFacts(item.value, formatTime) : []))
+const displayRow = computed(() => (item.value ? { ...item.value, file_type: displayFileType(item.value.file_type) } : undefined))
+function saveKnowledge(id: string, payload: Record<string, unknown> & { version: number }): Promise<KnowledgeItem> {
+  return updateKnowledge(id, payload)
+}
+const validateMeta = (values: Record<string, string | string[]>) => validateKnowledgeForm(values, accessScope.value)
 const metaCardRef = ref<{ confirmDiscard: () => Promise<boolean>; startEdit: () => void } | null>(null)
 const { previewCollapsed, metaCollapsed, setPreviewCollapsed, setMetaCollapsed } = usePreviewPanels(() => metaCardRef.value)
 const content = useKnowledgeContent(
@@ -266,8 +288,15 @@ onMounted(() => {
     </div>
 
     <template v-else-if="item">
-      <KnowledgeSummaryCard
-        :item="item"
+      <ThinktankSummaryCard
+        :title="item.file_name"
+        :file-suffix="item.file_suffix"
+        :is-defined="item.is_defined"
+        :is-favorited="item.is_favorited"
+        :can-download="item.can_download"
+        :can-edit="item.can_edit"
+        audit-module="thinktank.knowledge"
+        :facts="summaryFacts"
         :downloading="downloading"
         @toggle-favorite="onToggleFavorite"
         @download="onDownload"
@@ -282,14 +311,18 @@ onMounted(() => {
           'is-meta-collapsed': metaCollapsed && !previewCollapsed,
         }"
       >
-        <KnowledgeMetaCard
+        <ThinktankMetaCard
           v-if="!metaCollapsed || previewCollapsed"
           ref="metaCardRef"
           :item="item"
-          :provinces="dynamicOptions.prov_name ?? []"
-          :options="dynamicOptions"
-          :editable-file-types="accessScope?.editable_file_types"
-          :editable-industries="accessScope?.editable_industries"
+          :display-row="displayRow"
+          :table-columns="TABLE_COLUMNS"
+          :system-columns="DETAIL_SYSTEM_COLUMNS"
+          :editor-groups="EDITOR_GROUPS"
+          :specs-by-section="specsBySection"
+          :multi-keys="KNOWLEDGE_MULTI_KEYS"
+          :validate="validateMeta"
+          :save="saveKnowledge"
           @updated="item = $event"
         />
 
@@ -322,10 +355,11 @@ onMounted(() => {
         />
       </div>
 
-      <KnowledgeLogsDrawer
+      <ThinktankLogsDrawer
         v-model="logsOpen"
         :file-id="fileId"
         :file-name="item.file_name"
+        :fetch-logs="listKnowledgeLogs"
       />
     </template>
   </div>
