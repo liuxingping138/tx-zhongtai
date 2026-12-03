@@ -87,7 +87,12 @@ async def test_missed_days_catch_up_once_and_manual_race():
 
 
 async def test_pause_cancels_pending_and_version_conflict():
-    await trigger()
+    now = datetime.now(UTC)
+    async with SessionLocal() as session:
+        job = await scheduler.get_job(session, "crawler", lock=True)
+        job.next_run_at = now - timedelta(minutes=1)
+        await scheduler.schedule_due(session, now)
+        await session.commit()
     async with SessionLocal() as session:
         await scheduler.update_job(session, "crawler", ACTOR, enabled=False, daily_time="11:00", version=1)
         await session.commit()
@@ -95,8 +100,12 @@ async def test_pause_cancels_pending_and_version_conflict():
     async with SessionLocal() as session:
         with pytest.raises(VersionConflictError):
             await scheduler.update_job(session, "crawler", ACTOR, enabled=True, daily_time="12:00", version=1)
-    # 停用计划后仍允许一次手动执行。
+    # 停用计划后仍允许一次手动执行，且保存计划不取消人点的手动执行。
     assert (await trigger())["status"] == "queued"
+    async with SessionLocal() as session:
+        await scheduler.update_job(session, "crawler", ACTOR, enabled=False, daily_time="12:00", version=2)
+        await session.commit()
+        assert (await scheduler.history(session, "crawler", 1, 20))["items"][0]["status"] == "queued"
 
 
 async def test_failure_retry_success_and_saved_result(monkeypatch):
