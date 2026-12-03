@@ -105,7 +105,6 @@ watch(
       <div class="detail-topbar__left">
         <el-button
           :icon="ArrowLeft"
-          size="small"
           @click="router.push(back)"
         >
           返回列表
@@ -133,7 +132,6 @@ watch(
           :href="sourceUrl"
           target="_blank"
           rel="noopener noreferrer"
-          size="small"
           :icon="Link"
         >
           查看原文链接
@@ -190,7 +188,6 @@ watch(
           </div>
           <el-button
             v-if="!contentError && rawHtml !== null"
-            size="small"
             :icon="Refresh"
             :loading="contentLoading"
             @click="loadContent"

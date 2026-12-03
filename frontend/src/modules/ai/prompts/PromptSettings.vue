@@ -316,7 +316,7 @@ defineExpose({
   flex-wrap: wrap;
 }
 .studio-ribbon__cat { width: 86px; flex: none; }
-.studio-ribbon__model { flex: 0 1 182px; min-width: 146px; }
+.studio-ribbon__model { flex: 0 1 240px; min-width: 180px; }
 .studio-ribbon__model :deep(.model-picker) { flex-wrap: nowrap; gap: 6px; width: 100%; }
 .studio-ribbon__model :deep(.model-picker__select--small) { width: 100%; }
 .studio-ribbon__model :deep(.model-picker__off) { display: none; }

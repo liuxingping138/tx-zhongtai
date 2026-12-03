@@ -17,8 +17,8 @@ useActivityTracker()
 const route = useRoute()
 const activePath = computed(() => (typeof route.meta.menuPath === 'string' && route.meta.menuPath) || route.path)
 const activeGroup = computed(() => groups.value.find(group => group.entries.some(entry => entry.path === activePath.value)))
-// 平台概览是独立全宽总览页，不展示左侧单条子菜单栏，释放横向展示空间。
-const showSidebar = computed(() => activeGroup.value?.key !== 'overview')
+// 平台概览与个人设置是独立全宽仪表盘页，不展示左侧子菜单栏，释放横向展示空间。
+const showSidebar = computed(() => route.name !== 'profile' && activeGroup.value?.key !== 'overview')
 // 403、个人设置不在任何菜单下。侧栏继续显示这个角色能进的菜单，避免只剩「个人设置」。
 const sidebarGroup = computed(() => activeGroup.value ?? groups.value[0])
 const firstModulePath = computed(() => groups.value[0]?.entries[0]?.path || '/no-modules')

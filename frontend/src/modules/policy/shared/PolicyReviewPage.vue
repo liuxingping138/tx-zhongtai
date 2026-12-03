@@ -378,9 +378,9 @@ function setContentOpen(open: boolean) {
 .review__body.has-no-content { grid-template-columns: minmax(0, 1fr); max-width: 1040px; margin: 0 auto; width: 100%; box-sizing: border-box; }
 .review__summary--centered, .review__bar--centered { max-width: 1040px; width: 100%; margin-left: auto; margin-right: auto; box-sizing: border-box; }
 .review__panel { min-height: 0; display: flex; flex-direction: column; background: var(--zt-panel); border: 1px solid var(--zt-border); border-radius: var(--zt-radius); }
-.review__tabs { flex: none; display: flex; gap: 28px; padding: 0 20px; border-bottom: 1px solid var(--zt-border); }
-.review__tabs button { height: 44px; padding: 0; border: 0; background: none; color: var(--zt-ink-700); font: inherit; font-size: 14px; cursor: pointer; }
-.review__tabs button.is-active { color: var(--zt-blue-600); font-weight: 600; box-shadow: inset 0 -2px 0 var(--zt-blue-600); }
+.review__tabs { flex: none; display: flex; align-items: center; gap: 28px; padding: 0 20px; border-bottom: 1px solid var(--zt-border); }
+.review__tabs > button:not(.el-button) { height: 44px; padding: 0; border: 0; background: none; color: var(--zt-ink-700); font: inherit; font-size: 14px; cursor: pointer; }
+.review__tabs > button:not(.el-button).is-active { color: var(--zt-blue-600); font-weight: 600; box-shadow: inset 0 -2px 0 var(--zt-blue-600); }
 .review__mark { display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: var(--zt-warning); vertical-align: 2px; }
 .review__scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding: 16px 20px 24px; }
 .review__edit { align-self: center; margin-left: auto; }

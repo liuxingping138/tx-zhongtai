@@ -7,7 +7,7 @@ export const TABLE_COLUMNS: DataColumn[] = [
   { prop: 'site_code', label: '网站编码', width: 130 },
   { prop: 'site_type', label: '网站类型', width: 120 },
   { prop: 'crawler_status', label: '爬虫状态', width: 110 },
-  { prop: 'online_date', label: '上线时间', width: 110 },
+  { prop: 'online_date', label: '上线时间', width: 124 },
   { prop: 'province_name', label: '省份', width: 100 },
   { prop: 'city_name', label: '地市', width: 110 },
   { prop: 'district_name', label: '区县', width: 120 },

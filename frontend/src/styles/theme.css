@@ -278,7 +278,7 @@ html.dark .el-button--primary:not(.is-plain):not(.is-text):not(.is-link):not(.is
 }
 
 html.dark .workspace-brand img {
-  filter: invert(0.92) hue-rotate(180deg);
+  filter: invert(1) hue-rotate(180deg) brightness(1.25) contrast(1.08);
 }
 
 /* 紧凑视图（Dense Mode）：提高数据密度，适合审核与排查大批量数据 */
@@ -402,6 +402,18 @@ body {
 .el-pager li,
 .el-pagination button {
   border-radius: var(--zt-radius);
+}
+
+/* Google Material 3 36px 标准表单控件高度（排除小号控件与分页器下拉） */
+.el-input:not(.el-input--small) .el-input__wrapper,
+.el-select:not(.el-select--small) .el-select__wrapper,
+.el-date-editor.el-input__wrapper:not(.el-date-editor--small) {
+  min-height: 36px;
+}
+
+.el-date-editor--daterange:not(.el-date-editor--small),
+.el-date-editor--datetimerange:not(.el-date-editor--small) {
+  height: 36px;
 }
 
 /* Google Material Design 3 现代立体按钮规范：微渐变、顶部高光、主题色图标与按压回弹 */
@@ -568,7 +580,8 @@ body {
   right: 0;
   z-index: 2;
   background: var(--zt-panel);
-  box-shadow: -8px 0 10px -8px var(--zt-shadow-edge);
+  border-left: 1px solid var(--zt-divider);
+  box-shadow: -10px 0 14px -8px var(--zt-shadow-edge);
 }
 
 .el-table.data-table th.table-action {

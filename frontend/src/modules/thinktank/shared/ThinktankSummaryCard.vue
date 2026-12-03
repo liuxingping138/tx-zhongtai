@@ -57,7 +57,6 @@ const emit = defineEmits<{
       </div>
       <div class="review__actions">
         <el-button
-          size="small"
           :icon="isFavorited ? StarFilled : Star"
           :type="isFavorited ? 'warning' : 'default'"
           plain
@@ -67,7 +66,6 @@ const emit = defineEmits<{
         </el-button>
         <el-button
           v-if="canDownload"
-          size="small"
           :icon="Download"
           :loading="downloading"
           @click="emit('download')"
@@ -75,7 +73,6 @@ const emit = defineEmits<{
           {{ downloading ? '下载中…' : '下载源文件' }}
         </el-button>
         <el-button
-          size="small"
           :icon="Tickets"
           @click="emit('openLogs')"
         >
@@ -84,7 +81,6 @@ const emit = defineEmits<{
         <AuditLogButton :module="auditModule" />
         <el-button
           v-if="canEdit"
-          size="small"
           type="danger"
           plain
           :icon="Delete"

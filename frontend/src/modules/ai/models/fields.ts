@@ -158,7 +158,7 @@ export const TABLE_COLUMNS: DataColumn[] = [
   { prop: 'enabled', label: '状态', minWidth: 94, grow: 1 },
   { prop: 'provider', label: '厂商', minWidth: 88, grow: 1, tags: { 字节方舟: 'primary', 百度千帆: 'success' } },
   { prop: 'web_search', label: '联网', minWidth: 74, grow: 1, tags: { 联网: 'success', 不联网: 'info' } },
-  { prop: 'service_tier', label: '服务档位', minWidth: 108, grow: 1, tags: { '低优（flex）': 'warning', '常规（auto）': 'primary', 按模型默认: 'info' } },
+  { prop: 'service_tier', label: '服务档位', minWidth: 124, grow: 1, tags: { '低优（flex）': 'warning', '常规（auto）': 'primary', 按模型默认: 'info' } },
   { prop: 'input_price', label: '常规输入', fullLabel: '常规输入单价', minWidth: 86, grow: 1 },
   { prop: 'output_price', label: '常规输出', fullLabel: '常规输出单价', minWidth: 86, grow: 1 },
   { prop: 'flex_input_price', label: '低优输入', fullLabel: '低优输入单价', minWidth: 88, grow: 1 },

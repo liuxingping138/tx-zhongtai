@@ -220,12 +220,15 @@ const industries = computed(() => {
   display: grid;
   grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
   gap: var(--zt-space-8);
+  max-width: 100%;
+  box-sizing: border-box;
   padding: var(--zt-space-4) var(--zt-space-6);
   border: 1px solid var(--zt-border);
   border-radius: var(--zt-radius);
   background: var(--zt-panel);
   font-size: 13px;
   line-height: 20px;
+  white-space: normal;
 }
 
 @media (max-width: 1100px) {
@@ -254,6 +257,8 @@ const industries = computed(() => {
 
 .expand p {
   margin: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .expand__main,

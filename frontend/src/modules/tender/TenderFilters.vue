@@ -202,8 +202,8 @@ function setRange(key: typeof DATES[number]['key'], value: [string, string] | nu
   gap: var(--zt-space-3) var(--zt-space-4);
 }
 .tender-filters :deep(.filter-bar__fields > .el-form-item) {
-  flex: 1 1 160px;
-  max-width: 240px;
+  flex: 1 1 200px;
+  max-width: 270px;
 }
 .tender-filters :deep(.filter-bar__fields > .el-form-item:first-child) {
   flex: 1.5 1 200px;

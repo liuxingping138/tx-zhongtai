@@ -251,7 +251,6 @@ onMounted(() => void load())
 
           <el-button
             v-if="canExport"
-            type="primary"
             :loading="exporting"
             @click="onExport"
           >
@@ -292,6 +291,7 @@ onMounted(() => void load())
         <OverviewKpiRow
           :kpis="data.kpis"
           :prev-label="prevLabel"
+          :hide-admin="hideAdmin"
           @open-online="openOnlineDrawer"
         />
 

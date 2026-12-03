@@ -227,6 +227,14 @@ defineExpose({ clearSelection: () => table.value?.clearSelection() })
 .candidates-table :deep(td.el-table__cell.el-table__expanded-cell) {
   padding: 0 var(--zt-space-4) var(--zt-space-4) 76px;
   background: var(--zt-surface-subtle);
+  white-space: normal;
+}
+
+.candidates-table :deep(td.el-table__cell.el-table__expanded-cell .cell) {
+  padding: 0;
+  white-space: normal;
+  overflow: visible;
+  text-overflow: clip;
 }
 
 .candidates-table :deep(tr.is-open > td.el-table__cell) {

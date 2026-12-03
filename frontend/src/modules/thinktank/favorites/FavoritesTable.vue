@@ -69,7 +69,7 @@ const emit = defineEmits<{
 
     <el-table-column
       label="类别"
-      width="136"
+      width="116"
       show-overflow-tooltip
     >
       <template #default="{ row }">
@@ -79,7 +79,7 @@ const emit = defineEmits<{
 
     <el-table-column
       label="行业"
-      min-width="140"
+      min-width="120"
       show-overflow-tooltip
     >
       <template #default="{ row }">
@@ -89,7 +89,7 @@ const emit = defineEmits<{
 
     <el-table-column
       label="区域"
-      width="110"
+      width="104"
       show-overflow-tooltip
     >
       <template #default="{ row }">
@@ -99,7 +99,7 @@ const emit = defineEmits<{
 
     <el-table-column
       label="格式 / 大小"
-      width="152"
+      width="138"
     >
       <template #default="{ row }">
         <span class="fav-format">
@@ -117,7 +117,7 @@ const emit = defineEmits<{
 
     <el-table-column
       label="收藏时间"
-      width="178"
+      width="168"
     >
       <template #default="{ row }">
         {{ formatTime(row.favorited_at) || '—' }}
@@ -126,7 +126,7 @@ const emit = defineEmits<{
 
     <el-table-column
       label="操作"
-      width="228"
+      width="244"
       class-name="table-action"
     >
       <template #default="{ row }">

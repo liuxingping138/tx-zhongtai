@@ -7,6 +7,7 @@ import { formatDeltaPct, formatDuration } from './overview'
 const props = defineProps<{
   kpis: OverviewKpis
   prevLabel: string
+  hideAdmin?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -50,7 +51,7 @@ const uvDeltaText = computed(() => {
       </div>
       <div class="ov-kpi-sub">
         <span>活跃会话 {{ kpis.active_sessions }} 个</span>
-        <span>5 分钟内活跃</span>
+        <span>{{ hideAdmin ? '不含管理员' : '5 分钟内活跃' }}</span>
       </div>
     </div>
 
@@ -109,7 +110,7 @@ const uvDeltaText = computed(() => {
         <span class="ov-kpi-unit">次</span>
       </div>
       <div class="ov-kpi-sub">
-        <span>上传 · 下载 · 审核 · 导出</span>
+        <span>上传 / 下载 / 审核等</span>
         <span :class="(kpis.action_delta_pct ?? 0) >= 0 ? 'ov-delta-up' : 'ov-delta-down'">
           {{ formatDeltaPct(kpis.action_delta_pct) }}
         </span>

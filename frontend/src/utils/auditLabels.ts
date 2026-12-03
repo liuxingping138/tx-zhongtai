@@ -87,6 +87,7 @@ export const ACTION_LABELS: Record<string, string> = {
   unfavorite: '取消收藏',
   download: '下载',
   export_undefined: '导出未定义数据',
+  'thinktank.statistics.exported': '导出统计汇报',
   upload_tags: '上传标签',
   access_denied: '越权访问被拒',
 }

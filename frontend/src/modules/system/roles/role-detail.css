@@ -147,10 +147,12 @@
 }
 
 .role-detail__notice {
+  width: auto;
   margin: 0 20px 10px;
 }
 
 .role-detail__notice--inner {
+  width: auto;
   margin: 10px 20px 0;
 }
 

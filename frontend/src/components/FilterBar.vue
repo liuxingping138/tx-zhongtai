@@ -207,7 +207,7 @@ function submit() {
 .filter-bar__toggle { padding: 0 2px; }
 .filter-bar__badge { min-width: 18px; margin-left: 4px; padding: 0 5px; border-radius: 9px; background: var(--zt-blue-600); color: var(--zt-on-primary); font-size: 12px; line-height: 18px; text-align: center; }
 .filter-bar :deep(.el-form-item__label) { color: var(--zt-ink-700); margin: 0 0 6px; padding: 0; line-height: 20px; font-size: 13px; }
-.filter-bar--left { align-items: center; }
+.filter-bar--left { align-items: flex-start; }
 .filter-bar--left .filter-bar__fields { align-items: center; gap: 12px 16px; }
 .filter-bar--left .filter-bar__fields :deep(> .el-form-item) { display: flex; align-items: center; flex: 1 1 200px; max-width: 270px; }
 .filter-bar--left .filter-bar__fields :deep(> .el-form-item:first-child) { flex: 1.4 1 240px; max-width: 340px; }
