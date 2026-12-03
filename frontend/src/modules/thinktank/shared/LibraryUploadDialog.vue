@@ -100,6 +100,11 @@ function isName(key: string): boolean {
   return key === config.nameKey
 }
 
+// 表单标签去掉「（可多选）」「(≤100字)」这类和占位符、字数计数重复的说明，保留「(万元)」等单位，免得折行拥挤。
+function labelFor(label: string): string {
+  return label.replace(/[（(](?:可多选|≤\d+字)[）)]/g, '').trim()
+}
+
 function placeholderFor(key: string, label: string, kind: string, given?: string): string {
   if (isName(key)) return batch.multiple.value ? '多个文件时各用自己的文件名' : '留空默认使用上传文件名'
   if (key === config.typeKey) return '留空则归入未定义'
@@ -132,7 +137,7 @@ function placeholderFor(key: string, label: string, kind: string, given?: string
 
     <el-form
       class="upload-tags-form"
-      label-width="112px"
+      label-width="124px"
       :disabled="uploading"
     >
       <el-row :gutter="12">
@@ -141,7 +146,7 @@ function placeholderFor(key: string, label: string, kind: string, given?: string
           :key="spec.key"
           :span="spec.span ? 24 : 12"
         >
-          <el-form-item :label="spec.label">
+          <el-form-item :label="labelFor(spec.label)">
             <el-select
               v-if="spec.kind === 'multi'"
               v-model="form[spec.key]"
@@ -226,5 +231,12 @@ function placeholderFor(key: string, label: string, kind: string, given?: string
 
 <style scoped>
 .upload-tags-form { margin-top: 16px; }
+.upload-tags-form :deep(.el-form-item) { margin-bottom: 12px; }
+.upload-tags-form :deep(.el-form-item__label) {
+  height: auto;
+  min-height: 32px;
+  line-height: 1.35;
+  align-items: center;
+}
 .w-full { width: 100%; }
 </style>

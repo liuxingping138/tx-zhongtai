@@ -80,8 +80,8 @@ describe('LibraryUploadDialog.vue', () => {
   })
 
   it.each([
-    [REPORT_LIBRARY, '上传报告库文件', '报告名称', ['所属项目', '交付部门', '是否临时支撑', '交付日期', '核心结论摘要(≤100字)']],
-    [PROPOSAL_LIBRARY, '上传方案库文件', '方案名称', ['商机来源', '招标方式', '投标截止日期', '报价(万元)', '结果']],
+    [REPORT_LIBRARY, '上传报告库文件', '报告名称', ['所属项目', '交付部门', '是否临时支撑', '交付日期', '核心结论摘要']],
+    [PROPOSAL_LIBRARY, '上传方案库文件', '方案名称', ['商机来源', '招标方式', '投标截止日期', '报价(万元)', '结果', '方案核心卖点摘要']],
   ])('表单字段就是标签编辑那一套：%#', (config, title, nameLabel, labels) => {
     const wrapper = mountDialog(config)
     expect(wrapper.find('.dialog').attributes('data-title')).toBe(title)
@@ -90,7 +90,7 @@ describe('LibraryUploadDialog.vue', () => {
     // 类型留空归入未定义；行业可多选
     const typeLabel = config === REPORT_LIBRARY ? '报告类型' : '方案类型'
     expect(field(wrapper, typeLabel).find('.select').attributes('data-placeholder')).toBe('留空则归入未定义')
-    expect(field(wrapper, '行业赛道标签（可多选）').find('.select').attributes('data-placeholder')).toBe('可多选')
+    expect(field(wrapper, '行业赛道标签').find('.select').attributes('data-placeholder')).toBe('可多选')
   })
 
   it('一个文件：标签随文件发出，多选的行业按 | 拼成一列', async () => {
@@ -124,7 +124,7 @@ describe('LibraryUploadDialog.vue', () => {
   it('名称以外校验不过就不发：摘要超过 100 字', async () => {
     const wrapper = mountDialog(REPORT_LIBRARY)
     pick(wrapper, 'a.pdf')
-    await field(wrapper, '核心结论摘要(≤100字)').find('input').setValue('字'.repeat(101))
+    await field(wrapper, '核心结论摘要').find('input').setValue('字'.repeat(101))
     await submit(wrapper)
     expect(mocks.warning).toHaveBeenCalledWith('核心结论摘要不能超过 100 字')
     expect(mocks.uploadReport).not.toHaveBeenCalled()
