@@ -61,6 +61,8 @@ _EVENT_META = {
     "thinktank.proposals.favorited": ("thinktank.proposals", "favorite", "proposal_file", "收藏方案文件"),
     "thinktank.proposals.unfavorited": ("thinktank.proposals", "unfavorite", "proposal_file", "取消收藏方案文件"),
     "thinktank.proposals.downloaded": ("thinktank.proposals", "download", "proposal_file", "下载方案文件"),
+    # 明细 Excel 和汇报 PPT 共用这一个事件；没登记时操作日志里模块只剩 thinktank、动作显示成英文事件名
+    "thinktank.statistics.exported": ("thinktank.statistics", "export", "statistics", "导出智库统计"),
 }
 
 _emitter = AuditEmitter(

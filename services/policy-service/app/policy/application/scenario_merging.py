@@ -7,6 +7,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import uuid
 from typing import Any
@@ -178,13 +179,31 @@ async def rename_target(
         "/internal/v1/scenarios/rename",
         json={"path": list(target), "new_name": new_name, "caller_name": actor.name, "caller_id": actor.id},
     )
+    try:
+        await _rename_local(session, target, new_name, exclude_id=exclude_id)
+    except BaseException:
+        # 码表已经改名提交：本地这几步失败（含请求被取消）要把码表改回去，否则两边名字分裂、再合并按旧路径查不到
+        await asyncio.shield(revert_rename(actor, renamed, target[-1]))
+        raise
+    return renamed
+
+
+async def _rename_local(
+    session: AsyncSession, target: tuple[str, ...], new_name: str, *, exclude_id: uuid.UUID | None
+) -> None:
+    """改名的本地部分：解读行、挂在它下面的候选、合并到它（或它下级）的候选的目标。"""
+
+    renamed = (*target[:-1], new_name)
     await repo.rename_rows(session, target, new_name)
     level = len(target)
     # 解读行改了名，没编码的行关联主键里带着名称，要重算
     await engine.rekey(session, await repo.codeless_rows_with_prefix(session, renamed))
     assigned: set[str] = set()
     for candidate in await repo.candidates_with_prefix(session, target):
-        if exclude_id is not None and candidate.id == exclude_id:
+        # 已合并的候选按 target 写码表：不跟着改，以后 AI 再写这个说法会按旧名在码表里重新建一个场景
+        if candidate.target()[:level] == target:
+            setattr(candidate, f"target_l{level}", new_name)
+        if candidate.path()[:level] != target or (exclude_id is not None and candidate.id == exclude_id):
             continue
         setattr(candidate, f"scenario_l{level}", new_name)
         key = candidate_key(
@@ -197,4 +216,3 @@ async def rename_target(
         if key != candidate.key and key not in assigned and not await repo.key_taken(session, key):
             candidate.key = key
             assigned.add(key)
-    return renamed

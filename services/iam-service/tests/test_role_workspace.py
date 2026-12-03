@@ -125,7 +125,19 @@ async def test_add_members_skips_users_who_already_have_the_role(monkeypatch: py
     has_it, lacks_it = SimpleNamespace(id=uuid.uuid4()), SimpleNamespace(id=uuid.uuid4())
     users = {has_it.id: has_it, lacks_it.id: lacks_it}
     current = {has_it.id: [role_id], lacks_it.id: [uuid.uuid4()]}
-    monkeypatch.setattr(user_admin.user_repo, "get_user_for_update", AsyncMock(side_effect=lambda _s, uid: users[uid]))
+    order: list[str] = []
+    supers = [SimpleNamespace(id=uuid.uuid4())]
+
+    async def lock_supers(_s: object) -> list[SimpleNamespace]:
+        order.append("superadmins")
+        return supers
+
+    async def lock_user(_s: object, uid: uuid.UUID) -> SimpleNamespace:
+        order.append("user")
+        return users[uid]
+
+    monkeypatch.setattr(user_admin.user_repo, "lock_superadmin_users", lock_supers)
+    monkeypatch.setattr(user_admin.user_repo, "get_user_for_update", lock_user)
     monkeypatch.setattr(user_admin.user_repo, "list_user_role_ids", AsyncMock(side_effect=lambda _s, uid: current[uid]))
     set_roles = AsyncMock()
     monkeypatch.setattr(user_admin, "_set_roles", set_roles)
@@ -135,6 +147,8 @@ async def test_add_members_skips_users_who_already_have_the_role(monkeypatch: py
     assert added == 1
     assert set_roles.await_count == 1
     assert set_roles.await_args.args[3] == [*current[lacks_it.id], role_id]
+    # 锁序同改角色、删人：先锁超级管理员，再锁目标，免得人里有超管时互等死锁
+    assert order[0] == "superadmins" and set_roles.await_args.kwargs["locked_superadmins"] is supers
 
 
 @pytest.mark.asyncio

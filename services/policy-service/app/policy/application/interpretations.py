@@ -28,6 +28,7 @@ from app.policy.domain.fields import (
     POLICY_TITLE_MAX,
     SCENARIO_CODE_FIELDS,
     SCENARIO_NAME_FIELDS,
+    SCENARIO_STATE_DUPLICATE,
 )
 from app.policy.domain.models import INTERPRETATION_WRITE_FIELDS, Interpretation
 from app.policy.repositories import interpretations as repo
@@ -271,7 +272,9 @@ async def update_interpretation(
     row.updated_at = utcnow()
     row.updated_by_id = actor.id
     row.updated_by_name = actor.name
-    if renamed or any(field in changes for field in SCENARIO_CODE_FIELDS):
+    # 「重复」行改了机会类型：关联主键已不再撞车，不重新归集的话会一直卡在「重复」、按决定写码表时永远被跳过
+    redo = row.scenario_state == SCENARIO_STATE_DUPLICATE and "opportunity_type" in changes
+    if redo or renamed or any(field in changes for field in SCENARIO_CODE_FIELDS):
         # 场景换了：重新和码表比对、归集（可能落到已经决定过的候选，按决定处理）
         old_candidate = row.candidate_id
         row.scenario_state, row.candidate_id = "", None

@@ -39,8 +39,11 @@ class CallTally:
         self.search_events = 0
         self.output_chars = 0
         self.estimated = False
+        # 厂商已接收请求（2xx）：读进去的提示词多半已经收费。报错事件自己带 accepted，其余事件都说明已经连上
+        self.accepted = False
 
     def add(self, event: dict[str, Any]) -> None:
+        self.accepted = self.accepted or (bool(event.get("accepted")) if event.get("error") else True)
         if isinstance(event.get("usage"), dict):
             self.usage = event["usage"]
         elif event.get("tool_event", {}).get("stage") == "web_search_in_progress":

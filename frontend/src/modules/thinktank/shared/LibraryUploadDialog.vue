@@ -215,6 +215,7 @@ function placeholderFor(key: string, label: string, kind: string, given?: string
                 v-model="form[spec.key]"
                 type="date"
                 value-format="YYYY-MM-DD"
+                value-on-clear=""
                 :placeholder="spec.placeholder || '选择日期'"
                 class="w-full"
               />

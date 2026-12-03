@@ -87,6 +87,10 @@ def normalize_path(raw: str) -> str:
     return " / ".join(part for part in _PATH_SEPARATORS.split(raw.strip()) if part)
 
 
+def has_path_separator(raw: str) -> bool:
+    return bool(_PATH_SEPARATORS.search(raw))
+
+
 def resolve_import_value(raw: str, departments: Iterable[DepartmentRef]) -> tuple[uuid.UUID | None, str]:
     """Excel「部门」一格对到哪个部门：先按完整路径，再按名称（名称要唯一）。返回 (部门 id, 错误说明)。
 

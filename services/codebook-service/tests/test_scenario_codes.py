@@ -87,8 +87,12 @@ async def test_sync_writes_only_new_scenarios_and_reports_each_item(monkeypatch:
     async def record(_session: Any, **kwargs: Any) -> None:
         events.append(kwargs)
 
+    async def no_template(_session: Any, _names: Any) -> None:
+        return None
+
     monkeypatch.setattr(scenario_sync.repo, "scenario_codes", rows)
     monkeypatch.setattr(scenario_sync.repo, "lock_scenario_codes", nothing)
+    monkeypatch.setattr(scenario_sync.repo, "same_scenario_row", no_template)
     monkeypatch.setattr(scenario_sync, "enqueue_event", record)
     session = _Session()
     names = ("industry_l1", "industry_l2", "industry_l3", "scenario_l1_name", "scenario_l2_name", "scenario_l3_name")
@@ -116,6 +120,40 @@ async def test_sync_writes_only_new_scenarios_and_reports_each_item(monkeypatch:
     assert len(session.added) == 1 and events[0]["extra"] == {"items": 3, "created": 1}
     lookups = await scenario_sync.lookup(session, items[1:])  # type: ignore[arg-type]
     assert [item["scenario_code"] for item in lookups] == ["234569261000", ""]
+
+
+async def test_an_existing_scenario_linked_to_a_new_industry_keeps_its_descriptions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """已有场景新挂一个行业：照抄这个场景的描述和补充状态，不当成新场景排进 AI 补描述再花一次钱。"""
+
+    from types import SimpleNamespace
+
+    own = dict.fromkeys(scenario_sync.SCENARIO_OWN_FIELDS, "")
+    own.update(desc_90="已有的九十字描述", scenario_l3_desc="已有的三级描述")
+    template = SimpleNamespace(**own, enrich_status="")
+
+    async def rows(_session: Any) -> list[Any]:
+        return ROWS
+
+    async def nothing(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def same(_session: Any, names: Any) -> Any:
+        assert names == ("交通数字化管理", "交通行业内部管理与运营", "")
+        return template
+
+    monkeypatch.setattr(scenario_sync.repo, "scenario_codes", rows)
+    monkeypatch.setattr(scenario_sync.repo, "lock_scenario_codes", nothing)
+    monkeypatch.setattr(scenario_sync.repo, "same_scenario_row", same)
+    monkeypatch.setattr(scenario_sync, "enqueue_event", nothing)
+    session = _Session()
+    names = ("industry_l1", "industry_l2", "industry_l3", "scenario_l1_name", "scenario_l2_name", "scenario_l3_name")
+    item = {"key": "k", **dict(zip(names, (*CAR, "交通数字化管理", "交通行业内部管理与运营", ""), strict=True))}
+    results = await scenario_sync.sync(session, Actor(id="policy-service", name="张三"), [item])  # type: ignore[arg-type]
+    assert results[0]["created"] is True
+    added = session.added[0]
+    assert (added.desc_90, added.scenario_l3_desc, added.enrich_status) == ("已有的九十字描述", "已有的三级描述", "")
 
 
 @pytest.mark.parametrize(

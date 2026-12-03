@@ -54,8 +54,19 @@ def normalize_header(value: str) -> str:
 
 
 def header_is_exact(columns: tuple[ColumnSpec, ...], header: str) -> bool:
+    return header_exactness(columns, header) > 0
+
+
+def header_exactness(columns: tuple[ColumnSpec, ...], header: str) -> int:
+    """表头和字段名对得有多准：2 原样相同，1 去掉空格后的说明（如「备注\n(选填)」）后相同，0 只是前缀。
+
+    几列对到同一字段时按它挑：「备注 (旧)」规整后也是「备注」，不能因为排在前面就盖过真正的「备注」列。
+    """
+
     raw = (header or "").replace("\n", " ").strip()
-    return any(spec.header in (raw, normalize_header(raw)) for spec in columns)
+    if any(spec.header == raw for spec in columns):
+        return 2
+    return 1 if any(spec.header == normalize_header(raw) for spec in columns) else 0
 
 
 def header_to_field(columns: tuple[ColumnSpec, ...], header: str) -> str | None:

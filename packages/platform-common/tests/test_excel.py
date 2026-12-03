@@ -8,7 +8,7 @@ import pytest
 from openpyxl import Workbook, load_workbook
 
 from platform_common.columns import ColumnSpec
-from platform_common.excel import append_text_row, build_workbook, cell_to_str, parse_sheet
+from platform_common.excel import append_text_row, build_workbook, cell_to_str, parse_sheet, parse_sheet_with_fields
 from platform_common.xlsx_writer import EXCEL_MAX_CELL_CHARS, write_text_xlsx
 
 _COLUMNS = (ColumnSpec("site_name", "网站名称"),)
@@ -70,6 +70,9 @@ def test_two_columns_for_the_same_field_do_not_overwrite_each_other() -> None:
     headers = ["政策名称", "备注（旧）", "备注", "省份名称", "省份名称拼音"]
     # 完全相同的「备注」胜过前缀匹配的「备注（旧）」；两个都是前缀匹配时认最前面那列。
     assert map_headers(columns, headers) == ["policy_name", None, "remark", "province", None]
+    # 「备注 (旧)」去掉空格后的说明也是「备注」：仍不能因为排在前面就盖过原样相同的「备注」。
+    assert map_headers(columns, ["备注\n(旧)", "备注"]) == [None, "remark"]
+    assert map_headers(columns, ["备注\n(选填)"]) == ["remark"]
 
 
 def test_write_text_xlsx_truncates_cells_exceeding_excel_limit() -> None:
@@ -135,3 +138,21 @@ def test_append_text_row_strips_illegal_xml_control_chars() -> None:
     assert loaded["B1"].value == "=1+1"
     assert loaded["B1"].data_type == "s"
     assert loaded["C1"].value == 42
+
+
+def test_parse_sheet_with_fields_reports_only_columns_in_header() -> None:
+    """按行更新已有记录的导入要知道哪些列真的在表里：表里没有的列不能当成「改成空」。"""
+
+    columns = (ColumnSpec("site_name", "网站名称"), ColumnSpec("url", "网址"), ColumnSpec("remark", "备注"))
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["网站名称", "备注"])
+    sheet.append(["某网站", "改了备注"])
+    buffer = BytesIO()
+    book.save(buffer)
+
+    items, present = parse_sheet_with_fields(buffer.getvalue(), columns)
+    assert present == frozenset({"site_name", "remark"})
+    assert items == [{"site_name": "某网站", "url": "", "remark": "改了备注", "skip_reason": ""}]
+    assert parse_sheet(buffer.getvalue(), columns) == items

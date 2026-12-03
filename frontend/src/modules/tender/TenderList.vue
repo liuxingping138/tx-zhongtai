@@ -21,7 +21,8 @@ const resource = computed(() => `tender.${props.kind}`)
 const columns = tenderColumns(props.kind)
 const defaults = columns.map(column => column.prop)
 const selected = ref([...defaults])
-const query = reactive(initialQuery())
+// URL 恢复基线里发布时间必须留空，否则用户清空发布时间改按采集时间查询并刷新时会被还原回近 7 天。
+const query = reactive(initialQuery(false))
 const listQuery = useListQuery(query, (): Promise<void> => load())
 const { items, total, loading, loadError, resultFiltered, hasMore, countMessage, load } = useTenderList(props.kind, listQuery)
 
@@ -49,8 +50,17 @@ function onSearch() {
   void listQuery.search()
 }
 
+function onReset() {
+  Object.assign(query, initialQuery(true), { page: 1, page_size: query.page_size })
+  listQuery.search()
+}
+
 function detailRoute(row: TenderRecord) {
-  return { name: `tender-${props.kind}-detail`, params: { id: row.id }, query: { ...listQuery.requested(), row_status: String(row.project_status) } }
+  const requested = listQuery.requested()
+  // 「全部」视图读原始表：行 ID 是原始表的，详情也要按 all 去原始表取，不能按行上的状态去交付表找
+  const listStatus = String(requested.project_status ?? '')
+  const rowStatus = listStatus === '0' || listStatus === '1' ? String(row.project_status) : 'all'
+  return { name: `tender-${props.kind}-detail`, params: { id: row.id }, query: { ...requested, row_status: rowStatus } }
 }
 onMounted(() => {
   if (applyDefaultDateRange(query)) {
@@ -112,7 +122,7 @@ onMounted(() => {
         v-model="query"
         :applied="listQuery.applied"
         @search="onSearch"
-        @reset="listQuery.resetFilters"
+        @reset="onReset"
       />
     </template>
     <template #actions>
@@ -147,7 +157,7 @@ onMounted(() => {
       :loading="loading"
       :filtered="resultFiltered"
       :detail-route="detailRoute"
-      @reset="listQuery.resetFilters"
+      @reset="onReset"
     >
       <template #cell-project_status="{ row }">
         <el-tag

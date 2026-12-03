@@ -108,8 +108,8 @@ export function recentDaysRange(days = 7, refDate: Date = new Date()): [string, 
   return recentRange(refDate, days)
 }
 
-export function initialQuery() {
-  const [from, to] = recentDaysRange(7)
+export function initialQuery(withDefaultDates = true) {
+  const [from, to] = withDefaultDates ? recentDaysRange(7) : ['', '']
   return {
     project_name: '', project_content_id: '', project_status: '1',
     purchaser_provname: [] as string[], purchaser_cityname: [] as string[], purchaser_countyname: [] as string[],

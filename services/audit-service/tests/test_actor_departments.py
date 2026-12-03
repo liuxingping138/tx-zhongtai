@@ -137,3 +137,16 @@ async def test_department_options_come_from_iam() -> None:
         return httpx.Response(200, json={"data": {"items": tree}})
 
     assert await _client(httpx.MockTransport(handle)).department_tree() == tree
+
+
+async def test_rejected_internal_credentials_are_a_dependency_error_not_a_logout() -> None:
+    """IAM 拒收的是本服务的内部密钥（配置错）：回 503，不能当成用户未登录让前端掉登录。"""
+
+    from platform_common.errors import UnauthenticatedError
+
+    rejected = httpx.Response(401, json={"code": "INTERNAL_CALLER_REJECTED", "message": "内部调用凭据无效"})
+    with pytest.raises(DependencyUnavailableError):
+        await _client(httpx.MockTransport(lambda _r: rejected)).authenticate("token")
+    expired = httpx.Response(401, json={"code": "AUTH_UNAUTHENTICATED", "message": "未认证"})
+    with pytest.raises(UnauthenticatedError):
+        await _client(httpx.MockTransport(lambda _r: expired)).authenticate("token")

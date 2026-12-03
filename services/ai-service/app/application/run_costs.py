@@ -42,6 +42,9 @@ class Ledger:
         self._unbooked: dict[date, Spend] = {}
 
     def add(self, when: datetime, spend: Spend) -> None:
+        # 一分钱没花、一个 token 没用的（没接收就失败的行）不记：记了账单会多出 0 元的一次调用
+        if spend == Spend():
+            return
         self._unbooked.setdefault(when.astimezone(BEIJING).date(), Spend()).add(spend)
 
     def take(self) -> dict[date, Spend]:

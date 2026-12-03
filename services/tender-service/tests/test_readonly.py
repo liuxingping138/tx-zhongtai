@@ -175,8 +175,8 @@ def test_bigint_ids_are_strings_and_dates_are_preserved(monkeypatch):
 
 def test_missing_record_and_body_return_404(monkeypatch):
     for fn, results in [
-        (service.get_record, [[], []]),
-        (service.get_content, [[], []]),
+        (service.get_record, [[], [], []]),
+        (service.get_content, [[], [], []]),
         (service.get_content, [[{"id": 1, "project_content_id": ""}]]),
     ]:
         bind_reader(monkeypatch, service, Reader(results))
@@ -191,6 +191,34 @@ def test_fallback_finds_record_in_alternate_status(monkeypatch):
     row = service.get_record("winbid", "0", 1001)
     assert row["id"] == "1001"
     assert row["project_status"] == "1"
+
+
+def test_raw_row_with_status_one_is_found_without_the_status_filter(monkeypatch):
+    # 「全部」视图里的状态 1 行（原始表主键）：交付表、原始表按状态都对不上，最后不限状态查原始表找到它
+    raw = {"id": 2002, "project_name": "原始表里通过的", "project_status": "1"}
+    reader = Reader([[], [], [raw]])
+    bind_reader(monkeypatch, service, reader)
+    row = service.get_record("winbid", "1", 2002)
+    assert row["id"] == "2002"
+    last_sql, last_params = reader.calls[-1]
+    assert "bid_winbid_info_dis_pro " in last_sql and "project_status" not in last_sql.split("WHERE")[1]
+    assert last_params == (2002,)
+
+
+def test_content_id_with_spaces_still_reads_the_content():
+    reader = Reader([[{"html": "<p>正文</p>"}]])
+    assert records.read_content(reader, {"project_content_id": " 12345 "}) == {"html": "<p>正文</p>"}
+    assert reader.calls[0][1] == (12345,)
+
+
+def test_raw_row_content_reuses_its_own_collect_date_without_extra_lookup(monkeypatch):
+    # 「全部」视图（all）直接读原始表，已带有 collect_date，即使该行 project_status='1' 也不重复反查原始表
+    raw = {"id": 2002, "project_content_id": "a" * 32, "collect_date": "2026-11-12", "project_status": "1"}
+    reader = Reader([[raw], [{"html": "<p>原始表正文</p>"}]])
+    bind_reader(monkeypatch, service, reader)
+    body, effective = service._resolve_content_and_status("winbid", "all", 2002)
+    assert body == {"html": "<p>原始表正文</p>"} and effective == "1"
+    assert len(reader.calls) == 2 and "zhaobiao2021_prod" in reader.calls[1][0]
 
 
 def test_workflow_counts_equal_without_double_counting_source(monkeypatch):
@@ -798,17 +826,17 @@ async def test_view_content_records_resolved_project_status_on_fallback_and_all(
     body = await service.view_content("winbid", "0", 20, actor=Actor(id="u1", name="测试"))
     assert body == {"html": "<p>回退正文</p>"}
 
-    # 请求 status="all" 在总表里读到 project_status="1" 的记录：按交付记录反查原始采集日并记状态 "1"
+    # 请求 status="all" 在原始表里读到 project_status="1" 的记录：已有原始表 collect_date，直接查正文并记状态 "1"
     all_reader = Reader(
         [
-            [{"id": 21, "project_content_id": "b" * 32, "collect_date": "wrong", "project_status": "1"}],
-            [{"project_content_id": "b" * 32, "collect_date": "2026-11-10"}],
+            [{"id": 21, "project_content_id": "b" * 32, "collect_date": "2026-11-10", "project_status": "1"}],
             [{"html": "<p>总表交付正文</p>"}],
         ]
     )
     bind_reader(monkeypatch, service, all_reader)
     body_all = await service.view_content("winbid", "all", 21, actor=Actor(id="u1", name="测试"))
     assert body_all == {"html": "<p>总表交付正文</p>"}
+    assert len(all_reader.calls) == 2
     assert recorded == ["1", "1"]
 
 

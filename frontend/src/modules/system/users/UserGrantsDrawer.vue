@@ -127,7 +127,14 @@ async function load(): Promise<void> {
 watch(visible, open => { if (open) void load() })
 
 async function guardIncompleteScopes(): Promise<boolean> {
-  const incomplete = findIncompleteThinktankLibraries(thinktankLibs.value, selected.value)
+  // 范围按「角色继承 + 单独授权」合起来看：角色已给了范围、这里只单独开子库的，不该提示「看不到任何文件」
+  const effective: Grants = { ...inherited.value }
+  for (const [code, level] of Object.entries(selected.value)) {
+    if (level !== 'NONE') effective[code] = level
+  }
+  const incomplete = findIncompleteThinktankLibraries(thinktankLibs.value, effective).filter(
+    lib => (selected.value[lib.code] ?? 'NONE') !== 'NONE',
+  )
   if (!incomplete.length) return true
   const first = incomplete[0]!
   const namesText = incomplete.map(lib => `「${lib.name}」`).join('、')

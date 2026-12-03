@@ -394,3 +394,31 @@ async def test_export_statistics_ppt_builds_five_native_slides(monkeypatch: pyte
     assert sum(1 for shape in prs.slides[1].shapes if shape.has_chart) == 2
     assert sum(1 for shape in prs.slides[3].shapes if shape.has_chart) == 2
     assert events == ["thinktank.statistics.exported"]
+
+
+def test_favorite_ranking_uses_current_favorites_not_past_clicks() -> None:
+    """全部取消收藏后不在当前收藏里：收藏榜按 0 算，不退回日志里历史点过的「收藏」次数。"""
+
+    from app.statistics.repositories import rankings
+
+    gone, kept = ("knowledge", uuid.uuid4()), ("knowledge", uuid.uuid4())
+    raw = {gone: (0, 5, 3), kept: (0, 1, 1)}
+    order = rankings._rank_top_doc_keys(raw, {kept: 2}, metric_idx=2, use_total_fav=True)  # type: ignore[arg-type]
+    assert order == [kept]
+
+
+def test_every_literal_audit_event_is_registered() -> None:
+    """没登记的事件在操作日志里模块只剩 thinktank、动作显示成英文事件名。"""
+
+    import re
+    from pathlib import Path
+
+    from app.common.audit_emit import _EVENT_META
+
+    app_dir = Path(__file__).resolve().parents[1] / "app"
+    used = {
+        name
+        for path in app_dir.rglob("*.py")
+        for name in re.findall(r'event_type="(thinktank\.[a-z_.]+)"', path.read_text(encoding="utf-8"))
+    }
+    assert used and used <= set(_EVENT_META), sorted(used - set(_EVENT_META))

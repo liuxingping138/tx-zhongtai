@@ -91,8 +91,28 @@ async def context(session: AsyncSession, items: list[dict[str, Any]]) -> list[di
     return out
 
 
-def _new_row(item: ScenarioItem, codes: Codes, caller: Actor, source_policy: str) -> Scenario:
+# 场景本身的说明（和挂在哪个行业、哪个客群无关）：已有场景新挂一个行业时照抄，不当成新场景重新写描述。
+SCENARIO_OWN_FIELDS = (
+    "scenario_tag",
+    "scenario_level",
+    "scenario_type",
+    "desc_90",
+    "desc_130",
+    "desc_pest",
+    "scenario_source",
+    "scenario_hierarchy",
+    "scenario_l1_desc",
+    "scenario_l2_desc",
+    "scenario_l3_desc",
+)
+
+
+def _new_row(
+    item: ScenarioItem, codes: Codes, caller: Actor, source_policy: str, template: Scenario | None = None
+) -> Scenario:
     values = dict.fromkeys(SCENARIO_FIELDS, "")
+    if template is not None:
+        values.update({field: str(getattr(template, field) or "") for field in SCENARIO_OWN_FIELDS})
     values.update(
         industry_scenario_code=codes.industry_scenario_code,
         industry_code=codes.industry_code,
@@ -109,7 +129,8 @@ def _new_row(item: ScenarioItem, codes: Codes, caller: Actor, source_policy: str
         content_hash=content_hash(values, SCENARIO_FIELDS),
         is_new_scenario="是",
         source_policy=source_policy[:500],
-        enrich_status=ENRICH_PENDING,
+        # 已有场景跟着它的补充状态走：已确认 / 原有的不再花钱重写描述；还在待补充、待确认的随同一场景一起写、一起确认
+        enrich_status=ENRICH_PENDING if template is None else template.enrich_status,
         version=1,
         created_at=now,
         created_by_id=caller.id,
@@ -142,7 +163,8 @@ async def sync(
             results.append(_codes_out(key, None, created=False, error=msg))
             continue
         if is_new:
-            session.add(_new_row(item, codes, caller, str(raw.get("source_policy") or "")))
+            template = await repo.same_scenario_row(session, item.scenario)
+            session.add(_new_row(item, codes, caller, str(raw.get("source_policy") or ""), template))
             created += 1
         results.append(_codes_out(key, codes, created=is_new, error=""))
     if atomic and errors:

@@ -118,3 +118,15 @@ async def lock_scenario_codes(session: AsyncSession) -> None:
     """分配新编码要「读最大号 → 加一 → 写入」，两个同步并发会拿到同一个号。事务级锁串行化。"""
 
     await session.execute(text("SELECT pg_advisory_xact_lock(:key)"), {"key": SCENARIO_CODE_LOCK})
+
+
+async def same_scenario_row(session: AsyncSession, names: tuple[str, str, str]) -> Scenario | None:
+    """码表里同一场景路径（三级名称都一样）的一行，有描述的优先：给这个场景新挂行业时照抄它的描述。"""
+
+    statement = (
+        select(Scenario)
+        .where(*(column == name for column, name in zip(_SCENARIO_LEVELS[3:], names, strict=True)))
+        .order_by((Scenario.desc_90 == "").asc(), Scenario.id)
+        .limit(1)
+    )
+    return (await session.scalars(statement)).first()

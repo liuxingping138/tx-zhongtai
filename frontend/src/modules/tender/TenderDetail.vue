@@ -23,10 +23,14 @@ const rawHtml = ref<string | null>(null)
 const html = computed(() => (rawHtml.value === null ? null : isolatedHtml(rawHtml.value, isDark.value)))
 const contentError = ref('')
 const contentLoading = ref(false)
-const status = computed<'0' | '1'>(() => ((route.query.row_status ?? route.query.project_status) === '0' ? '0' : '1'))
+// 「全部」视图列的是原始表，行要按 all 到原始表里取（交付表的主键和原始表不是一套）
+const status = computed<'0' | '1' | 'all'>(() => {
+  const value = route.query.row_status ?? route.query.project_status
+  return value === '0' || value === 'all' ? value : '1'
+})
 const effectiveStatus = computed<'0' | '1'>(() => {
   const actual = String(record.value?.project_status ?? '').trim()
-  return actual === '0' || actual === '1' ? actual : status.value
+  return actual === '0' || actual === '1' ? actual : status.value === '0' ? '0' : '1'
 })
 const sections = computed(() => buildDetailSections(tenderColumns(props.kind), tenderDetailGroups(props.kind)))
 const back = computed(() => {

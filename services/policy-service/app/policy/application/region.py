@@ -6,6 +6,8 @@ import hashlib
 import re
 from collections.abc import Iterable
 
+from platform_common.errors import ApiError, ErrorCode
+
 _DIGITS = re.compile(r"\D")
 
 # 行政区划编码位数：省 2 位、市 4 位、区县 6 位，下级编码以上级编码为前缀。
@@ -114,6 +116,27 @@ def site_code_prefix(province_code: str, city_code: str, district_code: str) -> 
     return ""
 
 
+# 自动编号的序号段：区县 6 位后面 5 位。导入的非标准长编码（如 16 位）不参与取号，
+# 否则序号跟着它往上长，到 16 位上限再 +1 就成了 17 位，写库报错。
+SITE_SEQ_LENGTH = 5
+SITE_SEQ_MAX = 10**SITE_SEQ_LENGTH - 1
+
+
+def _site_seq(digits: str, prefix: str) -> int | None:
+    seq = digits[len(prefix) :]
+    return int(seq) if digits.startswith(prefix) and seq.isdigit() and len(seq) <= SITE_SEQ_LENGTH else None
+
+
+def _format_site_code(prefix: str, seq: int) -> str:
+    if seq > SITE_SEQ_MAX:
+        raise ApiError(
+            f"区划 {prefix} 下的网站编码序号已用完（最多 {SITE_SEQ_MAX} 个），请手工填写网站编码",
+            code=ErrorCode.VALIDATION_ERROR,
+            http_status=422,
+        )
+    return f"{prefix}{seq:0{SITE_SEQ_LENGTH}d}"
+
+
 class SiteCodeAllocator:
     """导入一批时用：已有编码按区县前缀只扫一遍，之后每行 O(1) 取号。
     逐行调 next_site_code 是行数 × 库里编码数次正则，2 万行库 + 2 千行文件要跑几十秒，还占着事件循环。"""
@@ -122,27 +145,20 @@ class SiteCodeAllocator:
         self._max: dict[str, int] = {}
         for code in existing_codes:
             digits = digits_only(code)
-            prefix, seq = digits[:DISTRICT_CODE_LENGTH], digits[DISTRICT_CODE_LENGTH:]
-            if len(prefix) == DISTRICT_CODE_LENGTH and seq.isdigit():
-                self._max[prefix] = max(self._max.get(prefix, 0), int(seq))
+            prefix = digits[:DISTRICT_CODE_LENGTH]
+            if len(prefix) == DISTRICT_CODE_LENGTH and (seq := _site_seq(digits, prefix)) is not None:
+                self._max[prefix] = max(self._max.get(prefix, 0), seq)
 
     def allocate(self, district_code: str) -> str:
         prefix = _fit(digits_only(district_code), DISTRICT_CODE_LENGTH)
+        code = _format_site_code(prefix, self._max.get(prefix, 0) + 1)
         self._max[prefix] = self._max.get(prefix, 0) + 1
-        return f"{prefix}{self._max[prefix]:05d}"
+        return code
 
 
 def next_site_code(district_code: str, existing_codes: Iterable[str]) -> str:
     """同区县取当前网站编码最大序号再 +1。"""
 
     prefix = _fit(digits_only(district_code), DISTRICT_CODE_LENGTH)
-    max_seq = 0
-    for code in existing_codes:
-        digits = digits_only(code)
-        if not digits.startswith(prefix) or len(digits) <= len(prefix):
-            continue
-        try:
-            max_seq = max(max_seq, int(digits[len(prefix) :]))
-        except ValueError:
-            continue
-    return f"{prefix}{max_seq + 1:05d}"
+    seqs = (_site_seq(digits_only(code), prefix) for code in existing_codes)
+    return _format_site_code(prefix, max((seq for seq in seqs if seq is not None), default=0) + 1)

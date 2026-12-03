@@ -161,6 +161,9 @@ async def _idempotent_replay(session: AsyncSession, client_run_id: str) -> dict[
     existing = await run_repo.get(session, client_run_id, deleted=True)
     if existing is not None and existing.source == RUN_SOURCE_PIPELINE:
         return {**run_to_dict(existing), "reused": 0}
+    if existing is not None:
+        # 撞上的是页面发起的任务或样本试跑：往下走会把快照写进它的目录，插入失败后还会连目录删掉
+        raise ApiError("client_run_id 已被其他任务占用", code=ErrorCode.DUPLICATE, http_status=409)
     return None
 
 
@@ -186,11 +189,17 @@ async def create(session: AsyncSession, caller: Actor, values: dict[str, Any]) -
     code = await releases.release_code(release)
     prompts.require_code(release.content, code)
     run_id = client_run_id or new_id()
-    await anyio.to_thread.run_sync(_write_snapshot, run_id, headers, rows, code)
-    reused = 0
-    if previous is not None:
-        reused = await anyio.to_thread.run_sync(_reuse_answers, previous, run_id, rows, code)
-        logger.info("pipeline_run_reused run=%s previous=%s rows=%s", run_id, previous.id, reused)
+    try:
+        await anyio.to_thread.run_sync(_write_snapshot, run_id, headers, rows, code)
+        reused = 0
+        if previous is not None:
+            reused = await anyio.to_thread.run_sync(_reuse_answers, previous, run_id, rows, code)
+            logger.info("pipeline_run_reused run=%s previous=%s rows=%s", run_id, previous.id, reused)
+    except BaseException:
+        # 写快照、抄上一批答案时出错或请求被取消：库里还没有这条任务，目录不清会一直留在盘上
+        with anyio.CancelScope(shield=True):
+            await _cleanup_run_dir(run_id)
+        raise
     run = BatchRun(
         id=run_id,
         prompt_id=release.prompt_id,
@@ -232,6 +241,10 @@ async def create(session: AsyncSession, caller: Actor, values: dict[str, Any]) -
                 await _cleanup_run_dir(run_id)
             return {**run_to_dict(existing), "reused": 0}
         await _cleanup_run_dir(run_id)
+        raise
+    except BaseException:
+        with anyio.CancelScope(shield=True):
+            await _cleanup_run_dir(run_id)
         raise
     changes: dict[str, Any] = {"prompt_id": release.prompt_id, "release_no": release.release_no, "rows": len(rows)}
     if reused:

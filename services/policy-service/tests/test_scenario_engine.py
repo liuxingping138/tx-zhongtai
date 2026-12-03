@@ -571,6 +571,69 @@ async def test_a_merge_that_cannot_be_saved_puts_the_codebook_name_back(
     assert calls[-1]["path"] == renamed and calls[-1]["new_name"] == TARGET[1]
 
 
+async def test_rename_reverts_the_codebook_when_the_local_part_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    """码表改名已提交、本地改解读行时出错：在 rename_target 里就把码表改回去，调用方不用自己记得补偿。"""
+
+    from app.policy.application import scenario_merging
+
+    calls: list[dict[str, Any]] = []
+
+    async def codebook(_method: str, _path: str, **kwargs: Any) -> Any:
+        calls.append(kwargs["json"])
+        return {"rows": 1}
+
+    async def broken(*_args: Any, **_kwargs: Any) -> int:
+        raise RuntimeError("库断了")
+
+    monkeypatch.setattr(internal_clients, "codebook", codebook)
+    monkeypatch.setattr(repo, "rename_rows", broken)
+    with pytest.raises(RuntimeError, match="库断了"):
+        await scenario_merging.rename_target(Session(), ACTOR, ("甲", "乙"), "丙")  # type: ignore[arg-type]
+    assert [(c["path"], c["new_name"]) for c in calls] == [(["甲", "乙"], "丙"), (["甲", "丙"], "乙")]
+
+
+async def test_rename_moves_merge_targets_that_point_at_the_old_name(monkeypatch: pytest.MonkeyPatch) -> None:
+    """已合并到旧名的候选，target 跟着改：否则 AI 再写那个说法会按旧名去码表新建场景。"""
+
+    from app.policy.application import scenario_merging
+
+    merged = SimpleNamespace(
+        id=uuid.uuid4(),
+        kind="new",
+        key="k",
+        new_level="二级",
+        industry_l1="",
+        industry_l2="",
+        industry_l3="",
+        scenario_l1="别的",
+        scenario_l2="说法",
+        scenario_l3="",
+        target_l1="甲",
+        target_l2="乙",
+        target_l3="丁",
+    )
+    merged.path = lambda: (merged.scenario_l1, merged.scenario_l2, merged.scenario_l3)
+    merged.target = lambda: (merged.target_l1, merged.target_l2, merged.target_l3)
+
+    async def codebook(*_args: Any, **_kwargs: Any) -> Any:
+        return {"rows": 1}
+
+    async def nothing(*_args: Any, **_kwargs: Any) -> Any:
+        return []
+
+    async def with_prefix(*_args: Any) -> list[Any]:
+        return [merged]
+
+    monkeypatch.setattr(internal_clients, "codebook", codebook)
+    monkeypatch.setattr(repo, "rename_rows", nothing)
+    monkeypatch.setattr(repo, "codeless_rows_with_prefix", nothing)
+    monkeypatch.setattr(repo, "candidates_with_prefix", with_prefix)
+    monkeypatch.setattr(scenario_engine, "rekey", nothing)
+    await scenario_merging.rename_target(Session(), ACTOR, ("甲", "乙"), "丙")  # type: ignore[arg-type]
+    assert merged.target() == ("甲", "丙", "丁")
+    assert merged.path() == ("别的", "说法", "") and merged.key == "k"
+
+
 async def test_batch_reject_skips_ones_already_decided(world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
     from app.policy.application import scenario_batch
 

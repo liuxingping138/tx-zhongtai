@@ -71,6 +71,8 @@ const { retagging, start: startRetagPoll } = useReviewRetagPoll<InterpretationIt
   editing: () => review.editing.value,
   fetchRecord: getInterpretation,
   reload: () => review.load(),
+  // 补市场机会会当场清空 AI 机会并加版本号：不先重新载入的话，第一次轮询就把这次改动当成「打标已完成」
+  reloadBeforeStart: true,
   hasChanged: (fresh, base) => fresh.version !== base.version,
   onUpdated: () => {
     ElMessage.success('重新打标已完成，已刷新最新结果')

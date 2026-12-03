@@ -17,6 +17,8 @@ const RESOURCE = 'policy.base_tags'
 const FACTS = ['province_name', '是否政策', 'policy_types', 'issued_at', 'need_interpret']
 const auth = useAuthStore()
 const canWrite = computed(() => auth.canFull(RESOURCE))
+// 重新打标会让下一批强制重问、要花钱：和列表页一样，还要 AI 打标的管理档（后端同一条件）
+const canRetag = computed(() => canWrite.value && auth.canFull('policy.ai_tagging'))
 const { columns } = useDetailColumns(TABLE_COLUMNS, EDITOR_GROUPS)
 
 const review = useReviewRecord<BaseTagItem>({
@@ -93,7 +95,7 @@ const status = computed(() => {
       <template #actions="{ row, editing, ready }">
         <AuditLogButton :module="RESOURCE" />
         <el-button
-          v-if="canWrite && row.ai_status"
+          v-if="canRetag && row.ai_status"
           :loading="retagging"
           :disabled="editing || !ready"
           @click="openRetag(row)"

@@ -520,16 +520,12 @@ async def test_library_export_undefined_upload_tags_and_warmup(monkeypatch: pyte
             row.id, missing_id = missing_id, row.id
         monkeypatch.setattr(export_import.repo, "get_for_update", AsyncMock(side_effect=[row, None]))
         monkeypatch.setattr(export_import.repo, "ids_by_title", AsyncMock(return_value=[]))
-        monkeypatch.setattr(
-            export_import,
-            "parse_sheet_async",
-            AsyncMock(
-                return_value=[
-                    {"id": str(row.id), spec.category_field: "标杆类", "industry_tags": "金融|教育"},
-                    {"id": str(missing_id), spec.title_field: "不存在"},
-                ]
-            ),
-        )
+        parsed = [
+            {"id": str(row.id), spec.category_field: "标杆类", "industry_tags": "金融|教育"},
+            {"id": str(missing_id), spec.title_field: "不存在"},
+        ]
+        present = frozenset({"id", spec.title_field, spec.category_field, "industry_tags"})
+        monkeypatch.setattr(export_import, "parse_sheet_with_fields_async", AsyncMock(return_value=(parsed, present)))
         res = await export_import.upload_tags(session, spec, actor=ACTOR, content=b"xlsx")  # type: ignore[arg-type]
         assert res["updated"] == 1 and res["skipped"] == 1 and res["skipped_file"] is not None
         assert row.is_defined is True and row.industry_tags == "金融|教育"

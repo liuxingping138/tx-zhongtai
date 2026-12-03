@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ArrowDown, Download, Lightning, Refresh } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { computed, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 
@@ -128,18 +129,41 @@ function onCustomRangeChange(val: [string, string] | null) {
   void load()
 }
 
+type DrillLibrary = Exclude<ThinktankStatsLibrary, 'all'>
+const LIBRARY_ROUTES: Record<DrillLibrary, string> = {
+  knowledge: 'thinktank-knowledge',
+  reports: 'thinktank-reports',
+  proposals: 'thinktank-proposals',
+}
+// 各库的主类型字段：它空着就是「未定义」，可以按 tag_status 筛；别的字段空着列表没有对应的筛选
+const PRIMARY_TYPE_FIELDS = new Set(['file_type', 'report_type', 'proposal_type'])
+
+function canOpen(lib: DrillLibrary): boolean {
+  if (auth.canRead(`thinktank.${lib}`)) return true
+  ElMessage.info('没有这个库的查看权限，不能跳到明细列表')
+  return false
+}
+
 function goUndefined() {
-  const targetLib = library.value === 'all' ? 'knowledge' : library.value
-  const routeName = { knowledge: 'thinktank-knowledge', reports: 'thinktank-reports', proposals: 'thinktank-proposals' }[targetLib]
-  void router.push({ name: routeName, query: { tag_status: '未定义' } })
+  // 「全部」跳第一个看得到的库：固定跳资料库，没有资料库权限的人会被带到无权限页
+  const targetLib = library.value === 'all'
+    ? (Object.keys(LIBRARY_ROUTES) as DrillLibrary[]).find(lib => auth.canRead(`thinktank.${lib}`))
+    : library.value
+  if (!targetLib || !canOpen(targetLib)) return
+  void router.push({ name: LIBRARY_ROUTES[targetLib], query: { tag_status: '未定义' } })
 }
 
 function onDrill(payload: { library: ThinktankStatsLibrary; field: string; value: string }) {
-  const targetLib = payload.library === 'all' ? 'knowledge' : payload.library
-  const routeName = { knowledge: 'thinktank-knowledge', reports: 'thinktank-reports', proposals: 'thinktank-proposals' }[targetLib]
-  const queryValue = payload.value === '未定义' || payload.value === '未填写' ? undefined : payload.value
-  const query = queryValue ? { [payload.field]: queryValue } : { tag_status: '未定义' }
-  void router.push({ name: routeName, query })
+  // 「全部」的维度字段用的是资料库的字段名，只能下钻到资料库
+  const targetLib: DrillLibrary = payload.library === 'all' ? 'knowledge' : payload.library
+  if (!canOpen(targetLib)) return
+  const empty = payload.value === '未定义' || payload.value === '未填写'
+  if (empty && !PRIMARY_TYPE_FIELDS.has(payload.field)) {
+    ElMessage.info('列表暂不支持按空值筛选这一项')
+    return
+  }
+  const query = empty ? { tag_status: '未定义' } : { [payload.field]: payload.value }
+  void router.push({ name: LIBRARY_ROUTES[targetLib], query })
 }
 
 function openDocPeek(doc: RankedDocItem) {

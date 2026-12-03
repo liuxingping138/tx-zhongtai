@@ -418,3 +418,11 @@ async def test_member_ids_sql_includes_unassigned_when_asked() -> None:
     await repo.member_ids(_Capture(), [uuid.uuid4()], include_none=True)  # type: ignore[arg-type]
     assert "iam_users.department_id IN" in captured[0] and "iam_users.department_id IS NULL" in captured[0]
     assert await repo.member_ids(_Capture(), [], include_none=False) == []  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("name", ["研究/开发", "研究 / 开发", "研究 > 开发", "研究／开发", "研究 ＞ 开发"])
+def test_department_names_cannot_contain_path_separators(name: str) -> None:
+    """名字里带「/」「>」：导出的完整路径再导回来会被拆成几级，永远对不上这个部门。"""
+
+    with pytest.raises(ApiError, match="分隔符"):
+        service._clean(_input(name))

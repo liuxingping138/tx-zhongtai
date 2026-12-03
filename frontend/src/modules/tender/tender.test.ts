@@ -158,5 +158,13 @@ describe('招中标页面规则', () => {
     const queryWithOtherDate = { ...initialQuery(), public_date_from: '', public_date_to: '', collect_date_from: '2026-11-01' }
     expect(applyDefaultDateRange(queryWithOtherDate)).toBe(false)
     expect(queryWithOtherDate.public_date_from).toBe('')
+
+    // URL 基线用 initialQuery(false) 留空日期：改用采集时间后，不回填近 7 天发布时间
+    const urlBase = initialQuery(false)
+    expect(urlBase.public_date_from).toBe('')
+    expect(urlBase.public_date_to).toBe('')
+    const byCollect = { ...urlBase, collect_date_from: '2026-10-01', collect_date_to: '2026-10-31' }
+    expect(applyDefaultDateRange(byCollect)).toBe(false)
+    expect(byCollect.public_date_from).toBe('')
   })
 })

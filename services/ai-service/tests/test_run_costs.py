@@ -21,3 +21,11 @@ def test_spend_is_split_by_beijing_day_and_restored_when_booking_fails() -> None
     again = ledger.take()
     assert again[date(2026, 10, 22)] == Spend(25, 2, 1, Decimal("0.25"), Decimal("0.004"))
     assert again[date(2026, 10, 21)].inference_cost == Decimal("0.1")
+
+
+def test_rows_that_cost_nothing_are_not_booked() -> None:
+    """一个 token 没用、一分钱没花的行（没接收就失败）不记流水：记了账单上会多出 0 元的一次调用。"""
+
+    ledger = Ledger()
+    ledger.add(datetime(2026, 11, 1, 1, tzinfo=UTC), Spend())
+    assert ledger.take() == {}

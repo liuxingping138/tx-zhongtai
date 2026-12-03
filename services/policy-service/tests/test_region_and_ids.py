@@ -2,11 +2,14 @@ from __future__ import annotations
 
 from io import BytesIO
 
+import pytest
 from openpyxl import Workbook
 from platform_common.columns import header_to_field
+from platform_common.errors import ApiError
 from platform_common.excel import parse_sheet
 
 from app.policy.application.region import (
+    SiteCodeAllocator,
     make_internal_id,
     make_policy_uid,
     make_relation_key,
@@ -45,6 +48,16 @@ def test_site_code_sequence() -> None:
     assert next_site_code("110101", ["11010100099", "11010500088"]) == "11010100100"
     assert next_site_code("110101", ["11010199"]) == "11010100100"
     assert len(next_site_code("110000", ["11000000001"])) == 11
+
+
+def test_long_imported_codes_do_not_push_the_sequence_past_the_column_width() -> None:
+    """导入过 16 位的非标准编码：不参与取号，否则序号一路长到 17 位、写库报错。"""
+
+    assert next_site_code("110101", ["1101019999999999", "11010100007"]) == "11010100008"
+    allocator = SiteCodeAllocator(["1101019999999999", "11010100007"])
+    assert allocator.allocate("110101") == "11010100008"
+    with pytest.raises(ApiError, match="序号已用完"):
+        next_site_code("110101", ["11010199999"])
 
 
 def test_internal_id_md5() -> None:

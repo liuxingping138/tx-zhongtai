@@ -27,11 +27,12 @@ export async function postEventStream(
       notifyUnauthorized()
     }
   }
-  if (response.status === 403) {
-    notifyForbidden()
-  }
   if (!response.ok || !response.body) {
-    throw await toError(response)
+    const apiError = await toError(response)
+    if (response.status === 403) {
+      notifyForbidden(apiError)
+    }
+    throw apiError
   }
   let finished: boolean
   try {

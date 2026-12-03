@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Any
 
 from platform_common.filters import Filters, contains_ilike, filter_values, in_any
-from sqlalchemy import ColumnElement, Select, distinct, exists, func, or_, select, update
+from sqlalchemy import ColumnElement, Select, and_, distinct, exists, func, or_, select, update
 from sqlalchemy.dialects.postgresql import aggregate_order_by
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -338,6 +338,7 @@ async def pending_others(session: AsyncSession, exclude: uuid.UUID) -> list[Scen
 
 _NAME_COLUMNS = (Interpretation.scenario_l1_name, Interpretation.scenario_l2_name, Interpretation.scenario_l3_name)
 _CANDIDATE_COLUMNS = (C.scenario_l1, C.scenario_l2, C.scenario_l3)
+_TARGET_COLUMNS = (C.target_l1, C.target_l2, C.target_l3)  # 已有场景改名时，合并到它的候选的目标也要跟着改
 
 
 def _prefix(columns: tuple[Any, ...], path: tuple[str, ...]) -> list[ColumnElement[bool]]:
@@ -376,7 +377,8 @@ async def codeless_rows_with_prefix(session: AsyncSession, path: tuple[str, ...]
 
 
 async def candidates_with_prefix(session: AsyncSession, path: tuple[str, ...]) -> list[ScenarioCandidate]:
-    statement = select(C).where(*_prefix(_CANDIDATE_COLUMNS, path)).order_by(C.id).with_for_update()
+    prefix = or_(and_(*_prefix(_CANDIDATE_COLUMNS, path)), and_(*_prefix(_TARGET_COLUMNS, path)))
+    statement = select(C).where(prefix).order_by(C.id).with_for_update()
     return list(await session.scalars(statement))
 
 

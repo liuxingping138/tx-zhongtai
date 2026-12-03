@@ -77,6 +77,13 @@ def _sample_file(**overrides: Any) -> KnowledgeFile:
     return KnowledgeFile(**defaults)
 
 
+def _parsed(rows: list[dict[str, str]]) -> AsyncMock:
+    """替身：表头就是这些行里出现过的字段。"""
+
+    present = frozenset(field for row in rows for field in row)
+    return AsyncMock(return_value=(rows, present))
+
+
 def _hook_events(monkeypatch: pytest.MonkeyPatch, *modules: Any) -> list[dict[str, Any]]:
     events: list[dict[str, Any]] = []
 
@@ -338,7 +345,7 @@ async def test_export_undefined_and_upload_tags(monkeypatch: pytest.MonkeyPatch)
             "industry_type": "教育",
         },
     ]
-    monkeypatch.setattr(export_import, "parse_sheet_async", AsyncMock(return_value=parsed_rows))
+    monkeypatch.setattr(export_import, "parse_sheet_with_fields_async", _parsed(parsed_rows))
 
     result = await export_import.upload_knowledge_tags(session, actor=ACTOR, access=FULL_ACCESS, content=b"xlsx")  # type: ignore[arg-type]
     assert result["total"] == 2
@@ -351,7 +358,7 @@ async def test_export_undefined_and_upload_tags(monkeypatch: pytest.MonkeyPatch)
 
     # 重复提交无变化的行不再虚增 updated 计数
     monkeypatch.setattr(export_import.repo, "get_for_update", AsyncMock(return_value=undef_row))
-    monkeypatch.setattr(export_import, "parse_sheet_async", AsyncMock(return_value=[parsed_rows[0]]))
+    monkeypatch.setattr(export_import, "parse_sheet_with_fields_async", _parsed([parsed_rows[0]]))
     unchanged_res = await export_import.upload_knowledge_tags(session, actor=ACTOR, access=FULL_ACCESS, content=b"xlsx")  # type: ignore[arg-type]
     assert unchanged_res["updated"] == 0
     assert unchanged_res["skipped"] == 0
@@ -881,3 +888,33 @@ async def test_upload_slots_cap_concurrent_uploads() -> None:
     release.set()
     await asyncio.gather(*tasks)
     assert entered == upload_slots.MAX_UPLOADS + 2
+
+
+async def test_tag_upload_leaves_columns_missing_from_the_sheet_untouched(monkeypatch: pytest.MonkeyPatch) -> None:
+    """标签表只带了「文件ID」「备注」两列：只改备注，表里没有的文件类型、行业等不能被清空。"""
+
+    from io import BytesIO
+
+    from openpyxl import Workbook
+
+    row = _sample_file(file_type="产品", industry_type="教育", operator_type="电信", remark="")
+    _hook_events(monkeypatch, export_import)
+    monkeypatch.setattr(export_import.repo, "get_for_update", AsyncMock(return_value=row))
+    monkeypatch.setattr(export_import.repo, "add_op_log", AsyncMock())
+    headers = {spec.field: spec.header for spec in export_import.UNDEFINED_TAG_COLUMNS}
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append([headers["id"], headers["remark"]])
+    sheet.append([str(row.id), "只改备注"])
+    buffer = BytesIO()
+    book.save(buffer)
+
+    result = await export_import.upload_knowledge_tags(
+        _Session(),  # type: ignore[arg-type]
+        actor=ACTOR,
+        access=FULL_ACCESS,
+        content=buffer.getvalue(),
+    )
+    assert result["updated"] == 1
+    assert (row.remark, row.file_type, row.industry_type, row.operator_type) == ("只改备注", "产品", "教育", "电信")

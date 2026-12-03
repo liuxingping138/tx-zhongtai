@@ -241,9 +241,11 @@ async def retry_run(
     样本试跑也能重跑，和正式任务各管各的：试跑在跑不挡正式任务重跑，反之亦然。"""
 
     await reconcile_stale(session)
-    run = await require_editable(session, access, run_id, lock=True, sample=sample)
+    run = await require_editable(session, access, run_id, sample=sample)
     # 和发起一样先锁模板行：两个人同时重跑同一模板的两个任务、或发起和重跑同时点，都能过「只跑一个」的检查。
+    # 先模板后任务，和删模板（锁模板再改它的样本试跑）同一顺序：反过来两边互等，PostgreSQL 杀掉一个、页面 500。
     await prompt_repo.get(session, run.prompt_id, lock=True)
+    run = await require_editable(session, access, run_id, lock=True, sample=sample)
     if run.status in ACTIVE_STATUSES:
         raise ApiError("任务仍在运行，结束后才能重跑", code=ErrorCode.VALIDATION_ERROR, http_status=422)
     if not await anyio.to_thread.run_sync(_can_retry, run):

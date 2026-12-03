@@ -341,6 +341,21 @@ async def test_cut_off_answers_are_billed_by_estimate_in_the_background(monkeypa
     assert len(recorded) == 2 and recorded[1].estimated
     assert recorded[1].usage == {"input_tokens": 60, "output_tokens": 12}
 
+    # 回显提示词时就断开（还没把请求发给厂商）：不估、不记钱。
+    stream = asking.stream_answer(model, message, thinking=False, trial_fields=[], on_done=record)
+    async for _chunk in stream:
+        break
+    await stream.aclose()
+    await asyncio.sleep(0)
+    assert len(recorded) == 2
+
+    # 已被接收（2xx）、第一个字前就超时：厂商已读进提示词，按字数估输入，不记成 0 元。
+    monkeypatch.setattr(
+        asking, "stream_responses", fake_stream([{"error": "模型接口响应超时", "retryable": True, "accepted": True}])
+    )
+    _ = [chunk async for chunk in asking.stream_answer(model, message, thinking=False, on_done=record)]
+    assert len(recorded) == 3 and recorded[2].usage == {"input_tokens": 60, "output_tokens": 0}
+
 
 async def test_trial_can_pick_any_row_of_the_sample(monkeypatch: pytest.MonkeyPatch) -> None:
     _with_keys(monkeypatch, baidu="k")

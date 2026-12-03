@@ -9,15 +9,15 @@
 # actor_name_snapshot，不动事件内容。账号已物理清除查不到的保持原样。可重复执行。
 set -eu
 
-MAP=$(psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$IAM_DB_NAME" -tA -F '|' <<'SQL'
-SELECT id::text, display_name FROM iam_users WHERE display_name IS NOT NULL AND display_name <> '';
-SQL
-)
+# 用 CSV 导出、导入：显示名里带「|」「\」时，原来的竖线分隔文本格式会错列或把反斜杠当转义吃掉。
+MAP=$(psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$IAM_DB_NAME" -c "COPY (
+SELECT id::text, display_name FROM iam_users WHERE display_name IS NOT NULL AND display_name <> ''
+) TO STDOUT WITH (FORMAT csv)")
 [ -n "$MAP" ] || { echo "iam 库里没有用户，不用补"; exit 0; }
 
 printf '%s\n' "$MAP" | psql -v ON_ERROR_STOP=1 --username "$POSTGRES_USER" --dbname "$AUDIT_DB_NAME" \
   -c "CREATE TEMP TABLE iam_actors (id text, display_name text)" \
-  -c "COPY iam_actors FROM STDIN WITH (FORMAT text, DELIMITER '|')" -c "
+  -c "COPY iam_actors FROM STDIN WITH (FORMAT csv)" -c "
 UPDATE audit_events AS e SET actor_name_snapshot = u.display_name
 FROM iam_actors AS u
 WHERE e.source_service = 'iam-service'

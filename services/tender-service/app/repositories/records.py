@@ -122,7 +122,8 @@ def original_reference(reader: Reader, kind: Kind, row: Row) -> Row | None:
 
 
 def read_content(reader: Reader, reference: Row) -> Row | None:
-    content_id = str(reference.get("project_content_id") or "")
+    # 源库这一列偶有前后空格：不去掉的话长度、是否纯数字都判错，明明有正文也取不到
+    content_id = str(reference.get("project_content_id") or "").strip()
     if not content_id:
         return None
     if len(content_id) <= QLM_ID_MAX_LENGTH:

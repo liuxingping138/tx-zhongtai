@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import re
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from io import BytesIO
 
 from anyio import to_thread
@@ -83,7 +83,12 @@ async def export_users(session: AsyncSession, filters: UserFilters, *, actor: Us
                 "actor_name": actor.display_name,
                 "request_id": get_request_id(),
                 "exported_rows": len(rows),
-                "filters": filters.model_dump(exclude_none=True) if hasattr(filters, "model_dump") else {},
+                # UserFilters 是 dataclass，没有 model_dump：原来恒写 {}，审计里看不出导出时按什么筛的
+                "filters": {
+                    key: value
+                    for key, value in asdict(filters).items()
+                    if key != "department_scope" and value not in (None, "", [], ())
+                },
             },
         )
     return await to_thread.run_sync(_build_export, rows)

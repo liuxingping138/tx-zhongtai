@@ -52,8 +52,10 @@ const filtered = computed(() => Object.values(applied.value).some(values => valu
 const sourceTab = computed({
   get: () => (applied.value.source.length === 1 ? applied.value.source[0] : 'all'),
   set: (val: string) => {
-    query.source = val === 'all' ? [] : [val]
-    search()
+    const next = val === 'all' ? [] : [val]
+    query.source = [...next]
+    applied.value = { ...applied.value, source: next }
+    void reloadFromFirstPage()
   },
 })
 const canManageViewing = computed(() => Boolean(viewing.value && canRun.value && editableCategories.value.includes(viewing.value.prompt_category)))

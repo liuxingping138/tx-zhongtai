@@ -320,12 +320,14 @@ async def add_role_members(session: AsyncSession, actor: User, role_id: uuid.UUI
     """从角色一侧加人：在每个用户现有角色上追加该角色，规则与「给用户分配角色」完全一致。"""
 
     added = 0
+    # 和改角色、删人同一锁序：先锁超级管理员，再按 ID 锁目标。直接按 ID 锁，人里有超管时会和它们互等死锁。
+    locked_superadmins = await user_repo.lock_superadmin_users(session)
     for user_id in sorted(dict.fromkeys(user_ids)):
         user = _require_live(await user_repo.get_user_for_update(session, user_id))
         current = await user_repo.list_user_role_ids(session, user.id)
         if role_id in current:
             continue
-        await _set_roles(session, actor, user, [*current, role_id])
+        await _set_roles(session, actor, user, [*current, role_id], locked_superadmins=locked_superadmins)
         added += 1
     return added
 

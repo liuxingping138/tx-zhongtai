@@ -86,7 +86,13 @@ async def daily(session: AsyncSession, since: datetime, until: datetime) -> list
             func.sum(RunCost.inference_cost + RunCost.search_cost).label("cost"),
         )
         .join(BatchRun, BatchRun.id == RunCost.run_id)
-        .where(RunCost.day >= since.astimezone(BEIJING).date(), RunCost.day < until.astimezone(BEIJING).date())
+        .where(
+            RunCost.day >= since.astimezone(BEIJING).date(),
+            RunCost.day < until.astimezone(BEIJING).date(),
+            # 旧版本记下的全 0 流水不算一次调用（同下面 unbooked 的口径）
+            (RunCost.input_tokens + RunCost.output_tokens + RunCost.search_calls > 0)
+            | (RunCost.inference_cost + RunCost.search_cost > 0),
+        )
         .group_by(ledger_day, BatchRun.model_id, batch_scene, batch_category, batch_purpose)
     )
     batch_day = _day(BatchRun.created_at)

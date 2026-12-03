@@ -873,6 +873,38 @@ async def test_the_next_batch_reuses_answers_from_the_failed_one(
     assert ("POST", f"/internal/v1/pipeline-runs/{old}/stop") in calls
 
 
+async def test_retag_batches_do_not_reuse_earlier_answers(
+    monkeypatch: pytest.MonkeyPatch, run_store: dict[str, Any]
+) -> None:
+    """人点了「重新打标」就是要重问：不把之前失败批次答好的同一行原样抄回来。"""
+
+    run_id = uuid.uuid4()
+    run_store[str(run_id)] = _run_row()
+    old = "o" * 32
+
+    async def failed_ai_runs(*_: Any, **__: Any) -> list[str]:
+        return [old]
+
+    sent: list[dict[str, Any]] = []
+
+    async def ai(method: str, path: str, **kwargs: Any) -> Any:
+        if path == f"/internal/v1/pipeline-runs/{old}":
+            return {"status": "failed", "prompt_id": "p", "done_count": 7}
+        if method == "POST":
+            sent.append(kwargs["json"])
+            return {"id": "r" * 32, "reused": 0}
+        if path.endswith("/results"):
+            return {"items": []}
+        return {"status": "done", "done_count": 1}
+
+    monkeypatch.setattr(repo, "failed_ai_runs", failed_ai_runs)
+    monkeypatch.setattr(internal_clients, "ai", ai)
+    monkeypatch.setattr(pipeline, "POLL_SECONDS", 0)
+    spend = pipeline.Spend(limit=Decimal(10), before=Decimal(0))
+    await pipeline.ask(run_id, spend, prompt_id="p", rows=[], caller="c", run_field="type_run_id", reuse=False)
+    assert sent[0]["reuse_run_id"] == ""
+
+
 async def test_reusable_skips_404_tombstones_and_zero_done_runs_to_reuse_paid_batch(
     monkeypatch: pytest.MonkeyPatch, run_store: dict[str, Any]
 ) -> None:

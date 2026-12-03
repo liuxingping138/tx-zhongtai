@@ -309,3 +309,20 @@ def test_codebook_outage_blocks_only_a_rename(monkeypatch: pytest.MonkeyPatch) -
                 object(), _FakeActor(), row.id, _form(row, version=4, scenario_l1_name="别的")
             )
         )
+
+
+def test_a_duplicate_row_with_a_new_opportunity_type_is_classified_again(monkeypatch: pytest.MonkeyPatch) -> None:
+    """「重复」是关联主键撞车：改了机会类型就不撞了，要重新归集，否则一直卡在「重复」、写码表时永远被跳过。"""
+
+    row = _named(_row("待验证"), **GENERAL_CODES)
+    row.scenario_state = "重复"
+    _patch_update(monkeypatch, row)
+    _codebook(monkeypatch, {})
+    classified: list[Any] = []
+
+    async def classify(_session: Any, rows: list[Any], **_kwargs: Any) -> None:
+        classified.extend(rows)
+
+    monkeypatch.setattr(service.scenario_engine, "classify_quietly", classify)
+    asyncio.run(service.update_interpretation(object(), _FakeActor(), row.id, _form(row, opportunity_type="新机会")))
+    assert classified == [row] and row.scenario_state == ""

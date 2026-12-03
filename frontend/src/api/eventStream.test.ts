@@ -90,9 +90,9 @@ describe('postEventStream', () => {
     await expect(postEventStream('/ai/stream/ask', {}, () => undefined)).rejects.toMatchObject({ status: 401 })
     expect(httpHooks.notifyUnauthorized).toHaveBeenCalledOnce()
 
-    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: 'PERMISSION_DENIED', message: '无权限' }), { status: 403 }))))
-    await expect(postEventStream('/ai/stream/ask', {}, () => undefined)).rejects.toMatchObject({ status: 403 })
-    expect(httpHooks.notifyForbidden).toHaveBeenCalledOnce()
+    vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response(JSON.stringify({ code: 'NETWORK_DENIED', message: '限公司网络' }), { status: 403 }))))
+    await expect(postEventStream('/ai/stream/ask', {}, () => undefined)).rejects.toMatchObject({ status: 403, code: 'NETWORK_DENIED' })
+    expect(httpHooks.notifyForbidden).toHaveBeenCalledWith(expect.objectContaining({ status: 403, code: 'NETWORK_DENIED' }))
 
     session.failRefresh = true
     vi.stubGlobal('fetch', vi.fn(() => Promise.resolve(new Response('', { status: 401 }))))

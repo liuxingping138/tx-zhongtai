@@ -24,7 +24,7 @@ from openpyxl.utils.cell import coordinate_to_tuple
 from openpyxl.worksheet.worksheet import Worksheet
 
 from platform_common.clock import format_beijing
-from platform_common.columns import AUDIT_EXPORT_COLUMNS, ColumnSpec, header_is_exact, header_to_field
+from platform_common.columns import AUDIT_EXPORT_COLUMNS, ColumnSpec, header_exactness, header_to_field
 from platform_common.errors import ApiError, ErrorCode
 from platform_common.xlsx_writer import sanitize_cell_text, write_text_xlsx
 
@@ -61,7 +61,7 @@ def map_headers(columns: tuple[ColumnSpec, ...], headers: list[str]) -> list[str
         if field is None:
             continue
         if field not in chosen or (
-            header_is_exact(columns, headers[index]) and not header_is_exact(columns, headers[chosen[field]])
+            header_exactness(columns, headers[index]) > header_exactness(columns, headers[chosen[field]])
         ):
             chosen[field] = index
     return [field if field is not None and chosen.get(field) == index else None for index, field in enumerate(mapping)]
@@ -190,6 +190,30 @@ def parse_sheet(
     max_columns: int = EXCEL_MAX_COLUMNS,
     max_uncompressed_bytes: int = EXCEL_MAX_UNCOMPRESSED_BYTES,
 ) -> list[dict[str, str]]:
+    """每行都带全部字段（表里没有的列为空串）。按行更新已有记录时用 parse_sheet_with_fields，只改表里有的列。"""
+
+    items, _ = parse_sheet_with_fields(
+        content,
+        columns,
+        subject=subject,
+        max_rows=max_rows,
+        max_columns=max_columns,
+        max_uncompressed_bytes=max_uncompressed_bytes,
+    )
+    return items
+
+
+def parse_sheet_with_fields(
+    content: bytes,
+    columns: tuple[ColumnSpec, ...],
+    *,
+    subject: str = "业务",
+    max_rows: int = EXCEL_MAX_ROWS,
+    max_columns: int = EXCEL_MAX_COLUMNS,
+    max_uncompressed_bytes: int = EXCEL_MAX_UNCOMPRESSED_BYTES,
+) -> tuple[list[dict[str, str]], frozenset[str]]:
+    """同 parse_sheet，另返回表头里实际有的字段：表里没有的列不能当成「改成空」。"""
+
     rows = iter_workbook_rows(
         content, max_rows=max_rows, max_columns=max_columns, max_uncompressed_bytes=max_uncompressed_bytes
     )
@@ -219,7 +243,7 @@ def parse_sheet(
                     continue
                 item[field] = cell_to_str(raw[idx])
             items.append(item)
-        return items
+        return items, frozenset(field for field in mapping if field)
     finally:
         rows.close()
 
@@ -328,6 +352,15 @@ async def parse_sheet_async(
                 max_uncompressed_bytes=max_uncompressed_bytes,
             )
         )
+
+
+async def parse_sheet_with_fields_async(
+    content: bytes, columns: tuple[ColumnSpec, ...], *, subject: str = "业务"
+) -> tuple[list[dict[str, str]], frozenset[str]]:
+    """parse_sheet_with_fields 的线程池版本，与 parse_sheet_async 共用并发名额。"""
+
+    async with _parse_limiter:
+        return await to_thread.run_sync(partial(parse_sheet_with_fields, content, columns, subject=subject))
 
 
 async def build_workbook_async(

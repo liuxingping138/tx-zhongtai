@@ -48,6 +48,7 @@ def _run(**overrides: Any) -> SimpleNamespace:
     base = {
         "id": uuid.uuid4(),
         "job_code": "crawler",
+        "trigger": "scheduled",
         "status": "queued",
         "attempts": 0,
         "started_at": None,
@@ -230,6 +231,13 @@ class TestUpdateJob:
         env.job, env.active = _job(), _run(status="running")
         await env.s.update_job(object(), "crawler", ACTOR, enabled=False, daily_time="10:10", version=1)
         assert env.active.status == "running"
+
+    async def test_saving_a_disabled_plan_keeps_a_manual_run(self, env: SimpleNamespace) -> None:
+        """默认停用、靠手动执行的任务：手动执行排着队或等重试时改一下计划，不能把它取消。"""
+
+        env.job, env.active = _job(enabled=False), _run(status="retrying", trigger="manual")
+        await env.s.update_job(object(), "crawler", ACTOR, enabled=False, daily_time="11:00", version=1)
+        assert env.active.status == "retrying" and env.active.finished_at is None
 
     async def test_changing_the_clock_moves_the_next_run_and_bumps_the_version(self, env: SimpleNamespace) -> None:
         before = env.job.next_run_at

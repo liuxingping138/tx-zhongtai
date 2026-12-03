@@ -12,6 +12,8 @@ Address = ipaddress.IPv4Address | ipaddress.IPv6Address
 # 白名单网段最宽只到这里：再宽就等于对一大片公网放行（同一运营商的其他用户也能进），白名单就没意义了。
 MIN_IPV4_PREFIX = 24
 MIN_IPV6_PREFIX = 64
+# ::ffff:0:0/96 是 IPv4 映射段本身：前缀再往后的位就是 IPv4 地址
+MAPPED_PREFIX = 96
 
 
 class InvalidNetworkError(ValueError):
@@ -42,10 +44,20 @@ def parse_network(raw: str) -> Network:
         net = ipaddress.ip_network(text, strict=False)
     except ValueError as exc:
         raise InvalidNetworkError(f"「{text}」不是有效的 IP 地址或网段") from exc
+    net = _unmapped(net)
     min_prefix = MIN_IPV4_PREFIX if isinstance(net, ipaddress.IPv4Network) else MIN_IPV6_PREFIX
     if net.prefixlen < min_prefix:
         raise InvalidNetworkError(f"网段最宽只能到 /{min_prefix}，请填写具体的 IP")
     return net
+
+
+def _unmapped(net: Network) -> Network:
+    """::ffff:1.2.3.0/120 这种 IPv4 映射写法按 IPv4 网段算：来源 IP 会被解包成 IPv4，留着 IPv6 写法永远对不上。"""
+
+    mapped = net.network_address.ipv4_mapped if isinstance(net, ipaddress.IPv6Network) else None
+    if mapped is None or net.prefixlen < MAPPED_PREFIX:
+        return net
+    return ipaddress.IPv4Network(f"{mapped}/{net.prefixlen - MAPPED_PREFIX}", strict=False)
 
 
 def normalize_network(raw: str) -> str:
@@ -80,7 +92,7 @@ def range_contains(ip_range: str, addr: Address) -> bool:
     """库里存的一条白名单是否覆盖这个地址；脏数据解析不了就当不覆盖。"""
 
     try:
-        net = ipaddress.ip_network(ip_range, strict=False)
+        net = _unmapped(ipaddress.ip_network(ip_range, strict=False))
     except ValueError:
         return False
     return addr.version == net.version and addr in net

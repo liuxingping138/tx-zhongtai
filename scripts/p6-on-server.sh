@@ -8,7 +8,8 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
-env_value() { grep -E "^$1=" "$root/.env" | cut -d= -f2- | tr -d "\"'"; }
+# .env 里没有这一项时 grep 返回 1，在 pipefail 下会让整个脚本悄悄以 1 退出：没配的项按空值，后面走默认值
+env_value() { { grep -E "^$1=" "$root/.env" || true; } | cut -d= -f2- | tr -d "\"'"; }
 host="${DEPLOY_HOST:-$(env_value DEPLOY_HOST)}"
 user="${DEPLOY_USER:-$(env_value DEPLOY_USER)}"
 dest="${P6_DEPLOY_DIR:-/data/tx-zhongtai-p6}"

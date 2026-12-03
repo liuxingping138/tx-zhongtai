@@ -189,15 +189,25 @@ async def _reusable(run_id: uuid.UUID, run_field: str) -> tuple[str, Decimal]:
     return "", today_delta
 
 
-async def ask(
-    run_id: uuid.UUID, spend: Spend, *, prompt_id: str, rows: list[dict[str, str]], caller: str, run_field: str
+async def ask(  # noqa: PLR0913  五个打标任务共用的一次 AI 调用，各参数彼此独立，包成对象反而每个调用处都要先拼一遍
+    run_id: uuid.UUID,
+    spend: Spend,
+    *,
+    prompt_id: str,
+    rows: list[dict[str, str]],
+    caller: str,
+    run_field: str,
+    reuse: bool = True,
 ) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     """用上线模板跑一批行，返回（任务状态，逐行结果）。结果和 rows 同序，没轮到的行 error 以「未执行」开头。
 
     ai-service 那边一行最多跑三轮：网络失败、格式不对的隔一会儿重问，这里拿到的已经是三轮之后的结果。
+    reuse=False（人点了「重新打标」的批次）不沿用之前失败批次答好的行：要的就是重问。上一批尚未入账的尾款照样补记。
     """
 
     previous, delta = await _reusable(run_id, run_field)
+    if not reuse:
+        previous = ""
     spend.before += delta
     if spend.remaining() <= 0:
         spent_today = spend.before + spend.run

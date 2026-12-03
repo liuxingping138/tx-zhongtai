@@ -9,7 +9,7 @@ from platform_common.excel import build_workbook_async
 
 from app.core.audit import emit_content_audit, emit_export_audit
 from app.core.config import get_settings
-from app.core.source import Row, source_reader
+from app.core.source import Reader, Row, source_reader
 from app.domain.fields import Kind, Status, export_columns
 from app.domain.queries import ListQuery
 from app.repositories import records
@@ -38,34 +38,40 @@ def list_records(kind: Kind, query: ListQuery) -> Row:
     }
 
 
+def _locate(reader: Reader, kind: Kind, status: Status, record_id: int) -> tuple[Row | None, Status]:
+    """先按指定状态找，找不到换另一个状态表；都没有再到原始表里不限状态找。
+
+    「全部」视图列的是原始表（状态 0、1 都有），点其中状态 1 的行进详情会带 project_status=1：
+    交付表的主键和原始表不是一套，按状态查两张表都对不上，只有不限状态查原始表才找得到。
+    """
+
+    order: list[Status] = [status, "0" if status == "1" else "1", "all"] if status in ("0", "1") else [status, "1"]
+    for candidate in order:
+        row = records.get_record(reader, kind, candidate, record_id)
+        if row is not None:
+            return row, candidate
+    return None, status
+
+
 def get_record(kind: Kind, status: Status, record_id: int) -> Row:
     with source_reader() as reader:
-        row = records.get_record(reader, kind, status, record_id)
-        if row is None:
-            # 自适应回退：如果指定状态未找到，尝试在另一个状态表中定位
-            alt_status: Status = "0" if status == "1" else "1"
-            row = records.get_record(reader, kind, alt_status, record_id)
+        row, _ = _locate(reader, kind, status, record_id)
     if row is None:
         raise NotFoundError("未找到该招中标记录，数据状态可能已变化")
     return serialize(row)
 
 
 def _resolve_content_and_status(kind: Kind, status: Status, record_id: int) -> tuple[Row, Status]:
-    resolved_status = status
     with source_reader() as reader:
-        row = records.get_record(reader, kind, status, record_id)
-        if row is None:
-            alt_status: Status = "0" if status == "1" else "1"
-            row = records.get_record(reader, kind, alt_status, record_id)
-            if row is not None:
-                resolved_status = alt_status
+        row, resolved_status = _locate(reader, kind, status, record_id)
         if row is None:
             raise NotFoundError("未找到该招中标记录")
         row_status = str(row.get("project_status") or "").strip()
         effective_status: Status = "1" if row_status == "1" or (not row_status and resolved_status == "1") else "0"
         reference = None
-        if effective_status == "1":
-            # 交付数据若本身有符合 QLM 规范的 content_id，可直接取用；否则反查原始表
+        if resolved_status == "1":
+            # 交付数据若本身有符合 QLM 规范的 content_id，可直接取用；否则反查原始表。
+            # 从原始表（resolved_status 为 0/all）命中的行本身已带 collect_date，无需再反查一遍。
             content_id = str(row.get("project_content_id") or "").strip()
             if (
                 content_id

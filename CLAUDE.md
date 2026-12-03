@@ -148,7 +148,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
   （IAM `app/domain/thinktank_catalog.py` 和服务 `app/knowledge/domain/scopes.py` 的编码一一对应，改一边要改另一边）。
   范围档位按模块档位封顶，能力取交集（`app/common/levels.cap_level`：模块 MANAGE、范围 EXPORT → READ）；看和下载要文件类型命中、行业任一命中，编辑要文件的全部行业都有管理能力（MANAGE 或 FULL）。
   越权访问单条记录也记审计。取消收藏不查范围（范围收回后也能清掉自己的收藏）。预览、下载、收藏读记录用 `FOR KEY SHARE`（`repo.KEY_SHARE`），和删除互斥：删除在途时回 404，不在插日志、收藏时撞外键回 500
-- 编辑、导入标签表只校验改了的字段（`knowledge_write.changed_values`）：码表停用或改名的旧值留在记录上不挡保存。「导出未定义」带「版本号」列，导入时有改动的行版本对不上就跳过（三个库都是，`upload_utils.stale_version_reason`）；按名称定位时同名不止一条（资料库只数自己看得到的）也跳过，要求填文件ID
+- 编辑、导入标签表只校验改了的字段（`knowledge_write.changed_values`）：码表停用或改名的旧值留在记录上不挡保存。导入标签表只改表头里有的列（`platform_common.excel.parse_sheet_with_fields_async` 给出实有字段），表里没有的列不当成「改成空」。「导出未定义」带「版本号」列，导入时有改动的行版本对不上就跳过（三个库都是，`upload_utils.stale_version_reason`）；按名称定位时同名不止一条（资料库只数自己看得到的）也跳过，要求填文件ID
 - 文件存储 `app/core/storage.py`：配了 `THINKTANK_MINIO_ENDPOINT` 读写 MinIO（S3v4 签名，沿用原服务器的对象键），没配落本地卷 `thinktank-data`（`/data/thinktank`）；
   存储连不上回 503。上传只收 PDF / Word / Excel / PPT / TXT / CSV / MD，单个上限 `THINKTANK_UPLOAD_MAX_BYTES`（50MB），网关这个前缀另用 `thinktank-limit`。
   前端：报告库、方案库的列表、预览、上传对话框共用 `modules/thinktank/shared/LibraryList.vue` / `LibraryPreview.vue` / `LibraryUploadDialog.vue`，两个库不同的名称、路由、字段、接口都在 `reports/library.ts`、`proposals/library.ts`（`LibraryConfig`），上传表单和标签编辑用同一套 `metaSpecs`；新加字段改 `fields.ts` 和这份配置，不要再复制页面。资料库有数据范围和 PDF 阅读器，页面单独写，但摘要卡、标签卡、行内操作、操作记录同样用 `shared/Thinktank*.vue`。
@@ -287,7 +287,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 ### 系统管理：给人分配角色即授权，个别人可再单独授权
 
 菜单：用户管理、部门管理、角色与权限（角色和权限分配在同一页）、在线用户、登录日志、操作日志、任务调度、访问白名单。
-部门管理（`/system/departments`，资源 `system.departments`，表 `iam_departments`，`app/application/departments.py`）是公司组织架构的部门树，用户挂一个部门（`iam_users.department_id`，可为空）；部门可设负责人（`leader_id`，迁移 `d3f8a1c5b207`，可空、可以不是本部门的人，新选的要是启用账号，删账号时 `department_repo.clear_leader` 清掉，选人走 `/departments/leader-options`）。没有岗位（2026-12-01 用户定的：没用，删了）。**部门不参与权限判定**（用户定的先只做组织归属，按部门控制数据范围是第二期）；用户管理按部门筛选时选上级连下级一起出来（`departments.resolve_filters`，列表、导出查询前都要先过它），选部门的下拉走 `/users/department-options`（挂 `system.users`）。只删空部门（没有下级、没有未删除的人）；停用的部门不能再放人。初始 10 个部门和现有人员归属在迁移 `c6d1e8f2a904` 里，按显示名对上唯一账号才放，对不上的留给管理员在用户管理里选。在线用户、按权限查人每行带 `department_name`（按权限查人的关键词也匹配部门，导出带「部门」列）；用户导入的「部门」列填名称或完整路径（`domain/departments.resolve_import_value`：同名不止一个要写路径，对不上、停用的整行跳过，空着不分配，列全空时不查部门表）；操作日志、登录日志的 `actor_department` 由审计服务每页调一次 IAM `/internal/v1/users/departments`（只给 audit-service）现取，是操作人**现在**的部门、不是当时的快照，IAM 连不上时部门列空着、日志照常显示。操作日志可按操作人部门筛（`actor_department`，选上级连下级，`none` 为未分配部门）：审计服务经 IAM `/internal/v1/departments/members` 把部门换成账号 id（含已删除的）再按 `actor_id` 查，没有操作人的事件不归任何部门；筛选时 IAM 连不上回 503，不能当作没筛。下拉的部门树经审计服务 `/audit/events/department-options` 现取（IAM `/internal/v1/departments`，同样只给 audit-service）。在线用户（`/system/sessions`，读会话表，可按设备下线）的权限跟着 `system.users`，登录日志（操作日志里 `auth` 模块的登录 / 退出事件）跟着 `system.audit`，都不另设资源。
+部门管理（`/system/departments`，资源 `system.departments`，表 `iam_departments`，`app/application/departments.py`）是公司组织架构的部门树，用户挂一个部门（`iam_users.department_id`，可为空）；部门可设负责人（`leader_id`，迁移 `d3f8a1c5b207`，可空、可以不是本部门的人，新选的要是启用账号，删账号时 `department_repo.clear_leader` 清掉，选人走 `/departments/leader-options`）。没有岗位（2026-12-01 用户定的：没用，删了）。**部门不参与权限判定**（用户定的先只做组织归属，按部门控制数据范围是第二期）；用户管理按部门筛选时选上级连下级一起出来（`departments.resolve_filters`，列表、导出查询前都要先过它），选部门的下拉走 `/users/department-options`（挂 `system.users`）。只删空部门（没有下级、没有未删除的人）；停用的部门不能再放人。初始 10 个部门和现有人员归属在迁移 `c6d1e8f2a904` 里，按显示名对上唯一账号才放，对不上的留给管理员在用户管理里选。在线用户、按权限查人每行带 `department_name`（按权限查人的关键词也匹配部门，导出带「部门」列）；部门名称不能含「/」「>」（路径分隔符，`departments._clean` 拦）。用户导入的「部门」列填名称或完整路径（`domain/departments.resolve_import_value`：同名不止一个要写路径，对不上、停用的整行跳过，空着不分配，列全空时不查部门表）；操作日志、登录日志的 `actor_department` 由审计服务每页调一次 IAM `/internal/v1/users/departments`（只给 audit-service）现取，是操作人**现在**的部门、不是当时的快照，IAM 连不上时部门列空着、日志照常显示。操作日志可按操作人部门筛（`actor_department`，选上级连下级，`none` 为未分配部门）：审计服务经 IAM `/internal/v1/departments/members` 把部门换成账号 id（含已删除的）再按 `actor_id` 查，没有操作人的事件不归任何部门；筛选时 IAM 连不上回 503，不能当作没筛。下拉的部门树经审计服务 `/audit/events/department-options` 现取（IAM `/internal/v1/departments`，同样只给 audit-service）。在线用户（`/system/sessions`，读会话表，可按设备下线）的权限跟着 `system.users`，登录日志（操作日志里 `auth` 模块的登录 / 退出事件）跟着 `system.audit`，都不另设资源。
 在线用户列出全部有效登录（没撤销、没过期），最近 `IAM_ONLINE_WINDOW_SECONDS`（30 分钟）内有操作的标「在线」。「最近活跃」由带令牌的请求（含业务服务的 authorize）经 `auth_service.note_activity` 更新：
 每台设备至多 60 秒写一次，写在独立短事务里、行被锁就跳过（`FOR UPDATE SKIP LOCKED`），别改成在请求事务里改这一行，长事务会让同一个人的其他请求等锁。
 这类「请求还占着一条连接时另开的短事务」（最近活跃、登录失败和越权被拒的留痕）一律用 `database.SideSessionLocal` 的小连接池（拿不到半秒就放弃）：和请求共用一个池的话，并发十几个就整池互等到超时，全平台鉴权 503。
@@ -376,7 +376,7 @@ worker 必须连接可出站的 gateway 网络以访问外部 MySQL，只有 int
   一批最多发 `pipeline.PIPELINE_ROWS_BUDGET`（56MB，ai-service 这个前缀收 64MB），超出的行记成未执行、下一批接着做；内部调用的 JSON 按 UTF-8 发（转义的话一个汉字 6 字节）；
   政策服务轮询到结束再取解析结果（ai-service 那边已跑过三轮）。轮询偶尔问不到不放弃（连续 `POLL_MISSES` 次才算失败）；
   调度超时、进程中断、一直问不到都先停掉 ai-service 那边的任务（建任务的请求还在路上、任务还不存在时，ai-service 收到停止或查询会插一行已取消的占位，迟到的建任务撞主键按幂等返回它、不再执行；建任务读完上线版本就提交，不带着模板行锁和事务写快照），批次记失败时把已花的钱补进步骤费用列（`tagging._close`），重试时当日额度才算得到。
-  下一批发起时带上复用期限内最近一次失败的 AI 任务（`pipeline._reusable` → `reuse_run_id`，不要求是最近一批）：同一上线版本、同一模型、同一码表、行数据一模一样且已答好的行，
+  下一批发起时带上复用期限内最近一次失败的 AI 任务（`pipeline._reusable` → `reuse_run_id`，不要求是最近一批；往回遇到成功批次就停，重新判断类型的批次不沿用，免得把人要重问的行抄回旧答案）：同一上线版本、同一模型、同一码表、行数据一模一样且已答好的行，
   ai-service 直接抄进新任务（`pipeline_runs._reuse_answers`），不再花钱重问
 - 类型判断结果用系统政策类型码表核对（缺「类」字的旧写法补上能对上就算），写进基础标签：按 `source_content_id` 更新，
   人工在打标后改过的行不覆盖；失败和没对上码表的写进备注。含「信息化建设类」的标「是否解读 = 是」
@@ -410,7 +410,7 @@ worker 必须连接可出站的 gateway 网络以访问外部 MySQL，只有 int
   候选表 `policy_scenario_candidates` 的 `key` 就是规则：决定过的候选，以后 AI 再写同样的说法直接按决定处理（合并的说法等于别名）。
   系统归集、套用决定只加版本号，不动 `updated_at` / 操作人：AI 按「更新时间 ≤ 打标时间」认没人改过的行，动了会让重新解读、补市场机会跳过它；只有来源政策里逐行「改场景」（`POST /interpretations/{id}/scenario`）算人工编辑。
   采纳、合并经 codebook `/internal/v1/scenarios/sync` 写码表（按编码规则 `app/domain/scenario_codes.py`：各级号全局最大 + 1，已有上级沿用，行业只查不建；合并到没挂在这个行业下的场景只新建关联行），合并前先确认目标码表里有；
-  回填编码后关联主键换成编码形式，撞上同一政策同场景、同机会类型的另一行时这行标「重复」、留原主键，不删（用户定的）。码表里新建的行标「是否新增场景 = 是」、记「来源政策」（不进 Excel 导入列和内容哈希）。
+  回填编码后关联主键换成编码形式，撞上同一政策同场景、同机会类型的另一行时这行标「重复」、留原主键，不删（用户定的）。码表里新建的行标「是否新增场景 = 是」、记「来源政策」（不进 Excel 导入列和内容哈希）；已有场景新挂一个行业时，新行照抄同一场景路径已有行的描述和补充状态（`scenario_sync.SCENARIO_OWN_FIELDS`），不再排进 AI 补描述。
   采纳进码表的新场景只有名称：码表行带「补充状态」`enrich_status`（新建为待补充，原有的为空，不进 Excel 导入和内容哈希）。打标任务「新增场景补描述」（`app/aitag/application/scenario_describing.py`，`policy_ai_enrich`，默认停用）经 codebook `/internal/v1/scenarios/enrich-backlog` 按场景路径取待补充的（带上级描述、同级范文），用上线模板写 90 字 / 130 字 / PEST / 本级描述，经 `/scenarios/enrich` 写回标待确认（没写出来的也标待确认、描述空着，免得天天重问）；业务人员在新增场景审核的「补充待确认」页签核对、改好后确认（codebook `POST /scenarios/enrich-confirm`，要码表管理档），各行业、各客群的行一起写。
   两个待审场景是同一个时并成一个（`scenario_merging.absorb`）：被并入的候选记 `merged_into`，行改成目标的说法搬过去，归集时顺着 `merged_into` 找到最后归到的场景（`scenario_rows.final_candidate`）。合并时可让原场景改用新说法：codebook `/internal/v1/scenarios/rename`（同一上级下已有同名就 409，`dry_run` 只数行数）改码表各行，再整批改解读行名称、挂在它下面的待审候选的路径和 key；本地没保存成功就把码表名字改回去（`scenario_merging.revert_rename`），合并在函数里自己提交。
   采纳时改了名字的，先把名字记在候选的 `adopted_name` 上提交、再写码表：码表写好、本地没保存成功后换个名字重试，会让码表多一条没人用的场景，所以码表里已有上次那个名字时回 409 要求沿用。

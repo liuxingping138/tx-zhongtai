@@ -79,7 +79,8 @@ export function useRoleGrants(options: RoleGrantsOptions) {
   const openedCount = computed(() => {
     if (!options.canSeeGrants()) {
       const counts = role.value?.grant_counts
-      return counts ? counts.read + counts.export + counts.full : 0
+      // 后端按档位分开数：管理档（MANAGE）原来没加进来，只开了管理的模块不算数
+      return counts ? counts.read + counts.export + (counts.manage ?? 0) + counts.full : 0
     }
     return Object.entries(selected.value).filter(
       ([code, level]) => level !== 'NONE' && !isThinktankScopeCode(code) && !isThinktankDownloadCode(code),

@@ -9,7 +9,7 @@ from typing import Any
 from platform_common.actors import Actor
 from platform_common.clock import format_beijing, utcnow
 from platform_common.errors import ApiError, ErrorCode, PermissionDeniedError
-from platform_common.excel import build_workbook_async, encode_skipped_file_async, parse_sheet_async
+from platform_common.excel import build_workbook_async, encode_skipped_file_async, parse_sheet_with_fields_async
 from platform_common.filters import Filters
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -275,7 +275,9 @@ async def upload_knowledge_tags(
     access: KnowledgeAccess,
     content: bytes,
 ) -> dict[str, Any]:
-    rows = await parse_sheet_async(content, UNDEFINED_TAG_COLUMNS, subject="资料标签")
+    parsed, present = await parse_sheet_with_fields_async(content, UNDEFINED_TAG_COLUMNS, subject="资料标签")
+    # 表里没有的列不算「改成空」：只留表头里有的字段，_process_tag_row 据此只改这几列。
+    rows = [{field: value for field, value in row.items() if field in present} for row in parsed]
     if not rows:
         raise ApiError("上传的标签表为空", code=ErrorCode.VALIDATION_ERROR, http_status=422)
 

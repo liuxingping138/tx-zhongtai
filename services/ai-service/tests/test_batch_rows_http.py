@@ -115,3 +115,17 @@ def test_templates_of_a_category_the_user_cannot_edit_are_refused(client: TestCl
     )
     for path in (PREVIEW, START):
         assert client.post(path, json=_body()).status_code == 403
+
+
+def test_body_limit_lets_the_largest_allowed_sample_through() -> None:
+    """取数上限按字数算（UTF-8 一个汉字 3 字节）：这几个 JSON 接口的请求体上限要装得下，否则还没到字数检查就被 413。"""
+
+    from platform_common.body_limit import RequestBodyLimitMiddleware, _is_upload
+
+    middleware = next(m for m in app.user_middleware if m.cls is RequestBodyLimitMiddleware)
+    limiter = RequestBodyLimitMiddleware(app=None, **middleware.kwargs)  # type: ignore[arg-type]
+    need = batch_start.ROWS_CHARS_MAX * 3
+    for path in (PREVIEW, START, f"/api/v1/ai/prompts/{PROMPT_ID}/test-data"):
+        scope = {"type": "http", "method": "POST", "path": path}
+        assert limiter._limit(scope) > need, path
+        assert _is_upload(scope, limiter.upload_paths), path

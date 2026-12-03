@@ -72,16 +72,29 @@ async def failed_ai_runs(
 ) -> list[str]:
     """这一步最近几次失败批次发起的 AI 任务（新到旧）：若紧邻的上一次在建任务阶段就失败（404 / 0 条 / 墓碑），
     调用方可继续往更早的失败批次找，沿用前面已经付费答好的行，避免 100% 重复计费。
+
+    往回找到一次成功的批次就停：失败批次里答好的行之后已经正式写过，再沿用只会把人点「重新打标」要重问的行抄回旧答案。
     """
 
     column: InstrumentedAttribute[str] = getattr(PolicyAiRun, run_field)
-    values = await session.scalars(
-        select(column)
-        .where(PolicyAiRun.id != current, column != "", PolicyAiRun.status == "failed", PolicyAiRun.started_at >= since)
+    rows = await session.execute(
+        select(column, PolicyAiRun.status)
+        .where(
+            PolicyAiRun.id != current,
+            column != "",
+            PolicyAiRun.status.in_(("failed", "success")),
+            PolicyAiRun.started_at >= since,
+        )
         .order_by(PolicyAiRun.started_at.desc())
         .limit(limit)
     )
-    return list(dict.fromkeys(str(value) for value in values if value))
+    found: list[str] = []
+    for value, status in rows.all():
+        if status == "success":
+            break
+        if value and str(value) not in found:
+            found.append(str(value))
+    return found
 
 
 async def failed_ai_run(session: AsyncSession, run_field: str, *, current: uuid.UUID, since: datetime) -> str:

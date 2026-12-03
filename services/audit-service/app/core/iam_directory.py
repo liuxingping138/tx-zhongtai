@@ -9,10 +9,18 @@ from http import HTTPStatus
 from typing import Any
 
 import httpx
-from platform_common.errors import DependencyUnavailableError, UnauthenticatedError
+from platform_common.errors import DependencyUnavailableError, ErrorCode, UnauthenticatedError
 from platform_common.logging_setup import get_logger
 
 logger = get_logger("audit_service.iam_directory")
+
+
+def _caller_rejected(response: httpx.Response) -> bool:
+    try:
+        body: Any = response.json()
+    except ValueError:
+        return False
+    return isinstance(body, dict) and body.get("code") == ErrorCode.INTERNAL_CALLER_REJECTED
 
 
 @dataclass(frozen=True)
@@ -84,6 +92,10 @@ class IamDirectoryClient:
             raise DependencyUnavailableError("身份服务暂时不可用") from exc
 
         if response.status_code == HTTPStatus.UNAUTHORIZED:
+            if _caller_rejected(response):
+                # 本服务的内部密钥配错了：当成「用户未登录」前端会掉登录，真正原因被藏起来（同 platform_common.authz）
+                logger.error("iam_internal_caller_rejected")
+                raise DependencyUnavailableError("身份服务拒绝了本服务的内部调用凭据")
             raise UnauthenticatedError()
         if not response.is_success:
             logger.error("iam_authenticate_failed", status=response.status_code)

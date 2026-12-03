@@ -257,6 +257,7 @@ defineExpose({ editing, dirty, startEdit, cancelEdit, confirmDiscard: canLeave }
                 :model-value="(form[spec.key] as string) ?? ''"
                 type="date"
                 value-format="YYYY-MM-DD"
+                value-on-clear=""
                 :placeholder="spec.placeholder || '选择日期'"
                 class="review__date-picker"
                 @update:model-value="setFieldValue(spec.key, $event)"

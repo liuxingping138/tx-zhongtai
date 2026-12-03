@@ -108,6 +108,9 @@ def _clean(data: DepartmentInput) -> DepartmentInput:
         raise _invalid("请填写部门名称")
     if len(name) > NAME_MAX_LENGTH:
         raise _invalid(f"部门名称最多 {NAME_MAX_LENGTH} 个字")
+    if tree.has_path_separator(name):
+        # 「/」「>」是完整路径的分隔符：名字里带它，导出的路径再导回来会被拆成几级，永远对不上
+        raise _invalid("部门名称里不能有「/」或「>」，它们是部门路径的分隔符")
     if data.status not in DEPARTMENT_STATUSES:
         raise _invalid("无效的部门状态")
     return replace(data, name=name)

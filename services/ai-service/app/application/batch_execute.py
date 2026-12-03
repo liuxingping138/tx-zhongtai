@@ -67,6 +67,7 @@ class Job:
     stop: asyncio.Event = field(default_factory=asyncio.Event)
     # 不是用户点停止、而是任务自己停的原因（如到了费用上限），写进任务的错误信息。
     stop_reason: str = ""
+    lost_lease: bool = False  # 被判定中断（心跳超时）才停的：收尾记「中断」，不是人点的「已取消」
     input_tokens: int = 0
     output_tokens: int = 0
     cached_tokens: int = 0
@@ -229,6 +230,7 @@ async def _watch(job: Job, done: asyncio.Event | None = None) -> None:
         if not alive and not job.stop.is_set():
             logger.warning("batch_run_no_longer_running run=%s", job.run.id)
             job.stop_reason = "任务已被判定中断（有一阵子没写上心跳），不再提交新的提问"
+            job.lost_lease = True
             job.stop.set()
         if cancelled:
             job.stop.set()
@@ -385,7 +387,7 @@ async def execute(run_id: str, *, shutdown: asyncio.Event | None = None) -> None
         await _finish(job, RUN_FAILED, f"执行失败：{exc}"[:ERROR_MAX])
         return
     stopped_early = job.stop.is_set() and (len(job.results) < len(job.rows) or job.rounds_cut)
-    if stopped_early and shutdown is not None and shutdown.is_set():
-        await _finish(job, RUN_INTERRUPTED, interrupted_msg)
+    if stopped_early and (job.lost_lease or (shutdown is not None and shutdown.is_set())):
+        await _finish(job, RUN_INTERRUPTED, job.stop_reason if job.lost_lease else interrupted_msg)
         return
     await _finish(job, RUN_CANCELLED if stopped_early else RUN_DONE, job.stop_reason if stopped_early else "")

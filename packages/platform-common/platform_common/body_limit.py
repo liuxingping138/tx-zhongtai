@@ -25,6 +25,7 @@ _UPLOAD_SUFFIXES = (
     "/upload",
     "/upload-tags",
     "/input-preview",
+    "/test-data",
 )
 
 

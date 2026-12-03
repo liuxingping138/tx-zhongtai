@@ -219,6 +219,50 @@ async def test_pipeline_run_idempotent_replay_and_invalid_body(
         _parse_pipeline_body(b"{bad-json")
 
 
+async def test_client_run_id_of_another_kind_of_run_is_refused_before_touching_its_folder(
+    online: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """撞上页面任务、样本试跑的 ID：直接 409，不把快照写进人家的目录、插入失败后再把目录删掉。"""
+
+    async def fake_get(_session: Any, run_id: str, **_kwargs: Any) -> Any:
+        return run(id=run_id, source="manual")
+
+    monkeypatch.setattr(run_repo, "get", fake_get)
+    manual_id = "c" * 32
+    with pytest.raises(ApiError) as refused:
+        await pipeline_runs.create(
+            FakeSession(),
+            ACTOR,
+            {"prompt_id": PROMPT_ID, "rows": [{"源ID": "p1"}], "client_run_id": manual_id},  # type: ignore[arg-type]
+        )
+    assert refused.value.http_status == 409 and not storage.run_dir(manual_id).exists()
+
+
+async def test_snapshot_folder_is_removed_when_create_fails_midway(
+    online: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """写完快照、插入任务前出错：库里没有这条任务，目录也不能留在盘上。"""
+
+    fresh_id = "d" * 32
+
+    def boom(*_args: Any) -> None:
+        storage.run_dir(fresh_id).mkdir(parents=True, exist_ok=True)
+        raise OSError("盘满了")
+
+    async def no_run(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(run_repo, "get", no_run)
+    monkeypatch.setattr(pipeline_runs, "_write_snapshot", boom)
+    with pytest.raises(OSError, match="盘满了"):
+        await pipeline_runs.create(
+            FakeSession(),
+            ACTOR,
+            {"prompt_id": PROMPT_ID, "rows": [{"源ID": "p1", "政策标题": "甲"}], "client_run_id": fresh_id},  # type: ignore[arg-type]
+        )
+    assert not storage.run_dir(fresh_id).exists()
+
+
 async def test_worker_lead_exits_when_lock_connection_drops(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
     from contextlib import asynccontextmanager

@@ -196,9 +196,10 @@ class Scheduler:
         if version != job.version:
             raise VersionConflictError("计划已被其他人修改，请刷新后重新设置")
         before = {"enabled": job.enabled, "daily_time": job.daily_time}
-        # 停用取消尚未开始和等待重试的请求；已在执行的批次跑完当前这次。
+        # 停用取消按计划排上、尚未开始和等待重试的请求；已在执行的批次跑完当前这次。
+        # 人点的「立即执行」不取消：AI 打标这类默认停用、靠手动执行的任务，保存一下计划就会把它误取消。
         active = await self.active_run(session, code)
-        if not enabled and active and active.status in {"queued", "retrying"}:
+        if not enabled and active and active.trigger == "scheduled" and active.status in {"queued", "retrying"}:
             active.status = "cancelled"
             active.finished_at = datetime.now(UTC)
             active.error_message = "每日计划停用，待执行请求已取消"

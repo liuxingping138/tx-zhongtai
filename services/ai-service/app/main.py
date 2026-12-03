@@ -73,13 +73,21 @@ def create_app() -> FastAPI:
         exact_limits={
             "/api/v1/ai/batch-runs": upload_limit,
             "/api/v1/ai/batch-runs/input-preview": upload_limit,
+            # 从政策库取的测试数据按 JSON 发：最多 ROWS_CHARS_MAX（500 万字，UTF-8 约 15MB），默认 2MB 会 413
+            "/api/v1/ai/batch-runs/from-rows": upload_limit,
+            "/api/v1/ai/batch-runs/from-rows/preview": upload_limit,
         },
         path_limits={"/internal/v1/pipeline-runs": PIPELINE_MAX_BYTES},
         suffix_limits={
             "/files/excel": upload_limit,
             "/files/code": upload_limit,
+            "/test-data": upload_limit,
         },
-        upload_paths=("/api/v1/ai/batch-runs",),
+        upload_paths=(
+            "/api/v1/ai/batch-runs",
+            "/api/v1/ai/batch-runs/from-rows",
+            "/api/v1/ai/batch-runs/from-rows/preview",
+        ),
     )
     app.add_middleware(RequestIdMiddleware)
     if settings.cors_allow_origins:

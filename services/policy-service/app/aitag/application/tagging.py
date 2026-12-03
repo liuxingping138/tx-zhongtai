@@ -193,6 +193,7 @@ async def _tag(
         rows=prompt_rows,
         caller="政策AI打标·类型判断",
         run_field="type_run_id",
+        reuse=not retag,
     )
     counts = await _save_types(run_id, rows, results, known, retag=retag, start=start)
     last = rows[counts["processed"] - 1] if counts["processed"] and not retag else None

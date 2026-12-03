@@ -123,7 +123,8 @@ def _rank_top_doc_keys(
 
     scored = []
     for k, vals in raw_stats.items():
-        score = fav_totals.get(k, vals[2]) if use_total_fav else vals[metric_idx]
+        # fav_totals 是当前全部收藏：不在里面就是现在 0 收藏，不能退回日志里历史点过的「收藏」次数
+        score = fav_totals.get(k, 0) if use_total_fav else vals[metric_idx]
         if score > 0:
             scored.append((score, vals[1], k))
     scored.sort(key=lambda x: (-x[0], -x[1], str(x[2][1])))
@@ -176,7 +177,7 @@ def _materialize_docs(
         m = meta_map.get(k)
         if m is None:
             continue
-        dl, pv, period_fav = raw_stats.get(k, (0, 0, 0))
+        dl, pv, _ = raw_stats.get(k, (0, 0, 0))
         items.append(
             RankedDocument(
                 id=str(k[1]),
@@ -192,7 +193,7 @@ def _materialize_docs(
                 is_defined=m[8],
                 downloads=dl,
                 previews=pv,
-                favorites=fav_totals.get(k, period_fav),
+                favorites=fav_totals.get(k, 0),
             )
         )
     return items

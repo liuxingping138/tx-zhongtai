@@ -199,14 +199,15 @@ async def stream_answer(
         if fields and not failed:
             yield _sse({"parsed": parse_fields("".join(parts), fields)})
         if on_done is not None:
-            if not tally.usage and tally.output_chars > 0:
+            # 已被接收却没给用量（含首字前超时）：和批量任务一样按字数估，不记成 0 元
+            if not tally.usage and tally.accepted:
                 tally.estimate(message)
             recorded = True
             await on_done(tally)
         yield _sse("[DONE]")
     finally:
-        # 没吐出任何字的报错（密钥错、限流）厂商不收钱，断开也不估；已吐出部分内容（超时/截断）照样按字数估。
-        if on_done is not None and not recorded and (not failed or tally.output_chars > 0):
+        # 厂商没接收的（密钥错、限流、回显提示词时就断开、还没连上）不收钱，不估；已接收的照样按字数估。
+        if on_done is not None and not recorded and tally.accepted:
             tally.estimate(message)
             _background(on_done(tally))
 

@@ -174,8 +174,8 @@ export function notifyUnauthorized(): void {
   signOutOnce()
 }
 
-export function notifyForbidden(): void {
-  forbiddenHandler?.()
+export function notifyForbidden(error?: ApiError): void {
+  forbiddenHandler?.(error)
 }
 
 export function setUnauthorizedHandler(handler: () => void): void {
