@@ -23,6 +23,7 @@ deploy/compose/.p6.env
 deploy/compose/.p6.runtime
 deploy/backups/
 frontend/test-results/
+frontend/coverage/
 frontend/playwright-report/
 frontend/e2e/.admin-password
 deploy/secrets/

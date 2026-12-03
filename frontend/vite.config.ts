@@ -57,12 +57,14 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     coverage: {
       provider: 'v8',
-      reporter: ['text-summary'],
-      // 单测管 TS 逻辑；.vue 页面由 e2e 覆盖，main.ts 只做挂载；*.testkit.ts 是单测共用的替身。
-      include: ['src/**/*.ts'],
+      // .ts 有下限，.vue 页面先只统计、不设下限（fix 最多的就是页面，盲区要先看得见）。两者混在一起的总数没有意义，
+      // 所以不出 text-summary，由 scripts/coverage-pages.mjs 读 coverage-summary.json 分开打印（pnpm test 末尾自动跑）。
+      reporter: ['json-summary'],
+      include: ['src/**/*.ts', 'src/**/*.vue'],
+      // main.ts 只做挂载；*.testkit.ts 是单测共用的替身。
       exclude: ['src/**/*.test.ts', 'src/**/*.testkit.ts', 'src/**/*.d.ts', 'src/main.ts'],
-      // 下限与后端一样只升不降，补了测试就调高（工程规范第 5 节）。
-      thresholds: { statements: 93, branches: 85, functions: 91, lines: 94 },
+      // 下限只管 .ts，与后端一样只升不降，补了测试就调高（工程规范第 5 节）。
+      thresholds: { 'src/**/*.ts': { statements: 93, branches: 85, functions: 91, lines: 94 } },
     },
   },
   resolve: {

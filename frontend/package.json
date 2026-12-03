@@ -12,7 +12,8 @@
     "preview": "vite preview",
     "type-check": "vue-tsc -b --noEmit",
     "lint": "eslint . --max-warnings=0",
-    "test": "vitest run --coverage",
+    "test": "vitest run --coverage && node scripts/coverage-pages.mjs 10",
+    "test:pages": "node scripts/coverage-pages.mjs 50",
     "test:e2e": "playwright test"
   },
   "dependencies": {

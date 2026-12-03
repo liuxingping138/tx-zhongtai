@@ -34,6 +34,7 @@ rsync -az --chmod=u+rwX,go+rX --delete -e "ssh -i $HOME/.ssh/tx-zhongtai-deploy 
   --exclude '.coverage' \
   --exclude 'htmlcov/' \
   --exclude 'frontend/dist/' \
+  --exclude 'frontend/coverage/' \
   --exclude 'frontend/.vite/' \
   --exclude '.DS_Store' \
   --exclude '.claude/' \

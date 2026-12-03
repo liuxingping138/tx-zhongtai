@@ -53,8 +53,8 @@ export default defineConfig(
     },
   },
   {
-    // 配置文件本身不在任何 tsconfig 里，不做类型感知检查。
-    files: ['*.config.js', '*.config.ts'],
+    // 配置文件和 Node 小脚本不在任何 tsconfig 里，不做类型感知检查。
+    files: ['*.config.js', '*.config.ts', 'scripts/*.mjs'],
     extends: [tseslint.configs.disableTypeChecked],
   },
 )
