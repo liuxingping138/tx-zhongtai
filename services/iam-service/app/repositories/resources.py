@@ -3,7 +3,7 @@ from __future__ import annotations
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import or_, select
+from sqlalchemy import ColumnElement, CompoundSelect, and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.domain.authorization import max_level
@@ -31,48 +31,72 @@ async def list_all_menus(session: AsyncSession) -> list[MenuItem]:
     return list(result.scalars().all())
 
 
-async def effective_level(session: AsyncSession, user_id: uuid.UUID, resource_id: uuid.UUID) -> str | None:
-    """这个人在一个模块上的最高授权：启用角色加单独授权，一条查询。
+# 已发布的叶子模块：菜单、「我的权限」、按人批量判断都只认它们。authorize 单查一个模块时由调用方按资源目录先判断。
+_LIVE_RESOURCE = and_(Resource.published.is_(True), Resource.node_type == NodeType.RESOURCE)
 
-    鉴权每次都调，只查这一个模块。模块是否已发布、是不是叶子由调用方按资源目录先判断，
-    口径与 list_effective_levels 一致。每次现查，撤销角色或授权下一次判定就生效。
+
+def grant_levels(
+    user_ids: Sequence[uuid.UUID], resources: ColumnElement[bool]
+) -> CompoundSelect[tuple[uuid.UUID, str, str]]:
+    """「有效权限 = 启用角色 + 单独授权」的唯一写法：两路 union all 成 (用户, 模块编码, 档位)，调用方按模块取最高。
+
+    下面几个查询只传「哪些人」「哪些模块」，口径都在这里：改了这里，鉴权、菜单、用户列表、数据范围一起变。
     """
 
     by_role = (
-        select(RoleGrant.level)
+        select(UserRole.user_id, Resource.code, RoleGrant.level)
+        .join(RoleGrant, RoleGrant.resource_id == Resource.id)
         .join(Role, Role.id == RoleGrant.role_id)
         .join(UserRole, UserRole.role_id == Role.id)
-        .where(UserRole.user_id == user_id, Role.status == RoleStatus.ACTIVE, RoleGrant.resource_id == resource_id)
+        .where(UserRole.user_id.in_(user_ids), Role.status == RoleStatus.ACTIVE, resources)
     )
-    direct = select(UserGrant.level).where(UserGrant.user_id == user_id, UserGrant.resource_id == resource_id)
-    result = await session.execute(by_role.union_all(direct))
-    return max_level(level for (level,) in result.all())
+    direct = (
+        select(UserGrant.user_id, Resource.code, UserGrant.level)
+        .join(UserGrant, UserGrant.resource_id == Resource.id)
+        .where(UserGrant.user_id.in_(user_ids), resources)
+    )
+    return by_role.union_all(direct)
+
+
+async def _levels_by_user(
+    session: AsyncSession, user_ids: Sequence[uuid.UUID], resources: ColumnElement[bool]
+) -> dict[uuid.UUID, dict[str, str]]:
+    grouped: dict[uuid.UUID, dict[str, list[str]]] = {}
+    for user_id, code, level in (await session.execute(grant_levels(user_ids, resources))).all():
+        grouped.setdefault(user_id, {}).setdefault(code, []).append(level)
+    return {
+        user_id: {code: chosen for code, levels in by_code.items() if (chosen := max_level(levels))}
+        for user_id, by_code in grouped.items()
+    }
+
+
+async def _max_over(session: AsyncSession, user_id: uuid.UUID, resources: ColumnElement[bool]) -> str | None:
+    result = await session.execute(grant_levels([user_id], resources))
+    return max_level(level for _user, _code, level in result.all())
+
+
+async def effective_level(session: AsyncSession, user_id: uuid.UUID, resource_id: uuid.UUID) -> str | None:
+    """这个人在一个模块上的最高授权，一条查询。
+
+    鉴权每次都调，只查这一个模块。模块是否已发布、是不是叶子由调用方按资源目录先判断。
+    每次现查，撤销角色或授权下一次判定就生效。
+    """
+
+    return await _max_over(session, user_id, Resource.id == resource_id)
 
 
 async def max_effective_level(
     session: AsyncSession, user_id: uuid.UUID, resource_ids: Sequence[uuid.UUID]
 ) -> str | None:
-    """这个人在一组模块上的最高授权：启用角色加单独授权，一条查询。"""
+    """这个人在一组模块上的最高授权，一条查询。"""
 
     if not resource_ids:
         return None
-    by_role = (
-        select(RoleGrant.level)
-        .join(Role, Role.id == RoleGrant.role_id)
-        .join(UserRole, UserRole.role_id == Role.id)
-        .where(
-            UserRole.user_id == user_id,
-            Role.status == RoleStatus.ACTIVE,
-            RoleGrant.resource_id.in_(resource_ids),
-        )
-    )
-    direct = select(UserGrant.level).where(UserGrant.user_id == user_id, UserGrant.resource_id.in_(resource_ids))
-    result = await session.execute(by_role.union_all(direct))
-    return max_level(level for (level,) in result.all())
+    return await _max_over(session, user_id, Resource.id.in_(resource_ids))
 
 
 async def list_effective_levels(session: AsyncSession, user_id: uuid.UUID) -> dict[str, str]:
-    """启用角色加单独授权，在已发布叶子资源上的最高授权。每次判定读取当前权威状态。"""
+    """这个人在已发布叶子模块上各自的最高授权（菜单、「我的权限」）。每次判定读取当前权威状态。"""
 
     return (await list_effective_levels_for_users(session, [user_id])).get(user_id, {})
 
@@ -80,40 +104,11 @@ async def list_effective_levels(session: AsyncSession, user_id: uuid.UUID) -> di
 async def list_effective_levels_for_users(
     session: AsyncSession, user_ids: list[uuid.UUID]
 ) -> dict[uuid.UUID, dict[str, str]]:
-    """一批人各自的生效授权（口径同 list_effective_levels，一次查询）：用户列表每行判断能不能管，不逐人查。"""
+    """一批人各自的生效授权，一次查询：用户列表每行判断能不能管，不逐人查。"""
 
     if not user_ids:
         return {}
-    stmt = (
-        select(UserRole.user_id, Resource.code, RoleGrant.level)
-        .join(RoleGrant, RoleGrant.resource_id == Resource.id)
-        .join(Role, Role.id == RoleGrant.role_id)
-        .join(UserRole, UserRole.role_id == Role.id)
-        .where(
-            UserRole.user_id.in_(user_ids),
-            Role.status == RoleStatus.ACTIVE,
-            Resource.published.is_(True),
-            Resource.node_type == NodeType.RESOURCE,
-        )
-    )
-    # 角色之外单独给这个人的授权，和角色一起按模块取最高一档。
-    direct = (
-        select(UserGrant.user_id, Resource.code, UserGrant.level)
-        .join(UserGrant, UserGrant.resource_id == Resource.id)
-        .where(
-            UserGrant.user_id.in_(user_ids),
-            Resource.published.is_(True),
-            Resource.node_type == NodeType.RESOURCE,
-        )
-    )
-    result = await session.execute(stmt.union_all(direct))
-    grouped: dict[uuid.UUID, dict[str, list[str]]] = {}
-    for user_id, code, level in result.all():
-        grouped.setdefault(user_id, {}).setdefault(code, []).append(level)
-    return {
-        user_id: {code: chosen for code, levels in by_code.items() if (chosen := max_level(levels))}
-        for user_id, by_code in grouped.items()
-    }
+    return await _levels_by_user(session, user_ids, _LIVE_RESOURCE)
 
 
 async def list_effective_levels_by_prefixes(
@@ -127,34 +122,7 @@ async def list_effective_levels_by_prefixes(
     if not cleaned:
         return {}
     prefix_filter = or_(*(Resource.code.startswith(p) for p in cleaned))
-    stmt = (
-        select(Resource.code, RoleGrant.level)
-        .join(RoleGrant, RoleGrant.resource_id == Resource.id)
-        .join(Role, Role.id == RoleGrant.role_id)
-        .join(UserRole, UserRole.role_id == Role.id)
-        .where(
-            UserRole.user_id == user_id,
-            Role.status == RoleStatus.ACTIVE,
-            Resource.published.is_(True),
-            Resource.node_type == NodeType.RESOURCE,
-            prefix_filter,
-        )
-    )
-    direct = (
-        select(Resource.code, UserGrant.level)
-        .join(UserGrant, UserGrant.resource_id == Resource.id)
-        .where(
-            UserGrant.user_id == user_id,
-            Resource.published.is_(True),
-            Resource.node_type == NodeType.RESOURCE,
-            prefix_filter,
-        )
-    )
-    result = await session.execute(stmt.union_all(direct))
-    grouped: dict[str, list[str]] = {}
-    for code, level in result.all():
-        grouped.setdefault(code, []).append(level)
-    return {code: chosen for code, levels in grouped.items() if (chosen := max_level(levels))}
+    return (await _levels_by_user(session, [user_id], and_(_LIVE_RESOURCE, prefix_filter))).get(user_id, {})
 
 
 async def list_resource_grant_sources(

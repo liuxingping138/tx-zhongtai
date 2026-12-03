@@ -22,7 +22,7 @@ RETIRED_THINKTANK_ACTIONS: tuple[tuple[str, str], ...] = tuple(
     (lib_code, "download") for lib_code in THINKTANK_LIBRARY_CODES
 )
 
-# 文件类型范围资源：编码后缀与 thinktank-service domain/knowledge_scopes.py 一一对应。
+# 文件类型范围资源：编码后缀与 thinktank-service app/knowledge/domain/scopes.py 一一对应（脚本检查）。
 FILE_TYPE_SCOPES: tuple[tuple[str, str], ...] = (
     ("product", "文件类型：产品"),
     ("jingfen", "文件类型：经分"),
@@ -42,7 +42,7 @@ FILE_TYPE_SCOPES: tuple[tuple[str, str], ...] = (
     ("undefined", "文件类型：未定义"),
 )
 
-# 行业类型范围资源：编码后缀与 thinktank-service domain/knowledge_scopes.py 一一对应。
+# 行业类型范围资源：编码后缀与 thinktank-service app/knowledge/domain/scopes.py 一一对应（脚本检查）。
 INDUSTRY_TYPE_SCOPES: tuple[tuple[str, str], ...] = (
     ("sme", "行业类型：中小"),
     ("gov", "行业类型：党政"),

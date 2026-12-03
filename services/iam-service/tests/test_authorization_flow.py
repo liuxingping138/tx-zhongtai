@@ -391,7 +391,7 @@ async def test_resource_repo_max_effective_level_handles_empty_and_results() -> 
 
     class _FakeSession:
         async def execute(self, _stmt: Any) -> Any:
-            return SimpleNamespace(all=lambda: [("READ",), ("EXPORT",)])
+            return SimpleNamespace(all=lambda: [(uuid.uuid4(), "a", "READ"), (uuid.uuid4(), "a", "EXPORT")])
 
     assert await res_repo.max_effective_level(_FakeSession(), uuid.uuid4(), []) is None  # type: ignore[arg-type]
     assert await res_repo.max_effective_level(_FakeSession(), uuid.uuid4(), [uuid.uuid4()]) == "EXPORT"  # type: ignore[arg-type]
