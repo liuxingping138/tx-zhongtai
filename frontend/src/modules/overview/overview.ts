@@ -26,12 +26,12 @@ export const MODULE_OPTIONS: { value: OverviewModuleKey; label: string }[] = [
 
 export const MODULE_COLOR_VAR: Record<string, string> = {
   thinktank: 'var(--zt-blue-600)',
-  policy: 'var(--zt-success)',
-  tender: 'var(--zt-warning)',
-  ai: 'var(--zt-ai-text)',
-  codebook: 'var(--zt-teal-text)',
-  system: 'var(--zt-ink-500)',
-  overview: 'var(--zt-blue-700)',
+  ai: 'var(--zt-blue-700)',
+  policy: 'var(--zt-teal-text)',
+  codebook: 'var(--zt-success)',
+  tender: 'var(--zt-ink-500)',
+  system: 'var(--zt-ink-400)',
+  overview: 'var(--zt-blue-800)',
 }
 
 const AVATAR_VARS = [

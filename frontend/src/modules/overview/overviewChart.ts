@@ -20,7 +20,7 @@ const METRIC_META: Record<TrendMetricKey, MetricMeta> = {
   pv: {
     label: '页面浏览量',
     unit: '次',
-    color: p => p.success,
+    color: p => p.primary,
     valueOf: pt => pt.pv,
   },
   duration: {
@@ -32,7 +32,7 @@ const METRIC_META: Record<TrendMetricKey, MetricMeta> = {
   actions: {
     label: '业务操作次数',
     unit: '次',
-    color: p => p.warning,
+    color: p => p.primary,
     valueOf: pt => pt.actions,
   },
 }
@@ -78,8 +78,8 @@ export function overviewTrendOption(
   const showAvg = avg > 0 && points.length > 1
 
   return {
-    animationDuration: 260,
-    grid: { top: 24, right: showAvg ? 84 : 24, bottom: 28, left: 46 },
+    animationDuration: 280,
+    grid: { top: 26, right: showAvg ? 92 : 24, bottom: 28, left: 44 },
     tooltip: {
       ...tooltipStyle(palette),
       trigger: 'axis',
@@ -110,7 +110,7 @@ export function overviewTrendOption(
       {
         name: meta.label,
         type: 'line',
-        smooth: 0.18,
+        smooth: 0.14,
         smoothMonotone: 'x',
         symbol: 'circle',
         symbolSize: 7,
@@ -138,9 +138,14 @@ export function overviewTrendOption(
               label: {
                 show: true,
                 position: 'end',
-                distance: 6,
+                distance: 8,
                 formatter: () => `均值 ${avgText}`,
                 color: palette.inkMuted,
+                backgroundColor: palette.gridLine,
+                borderColor: palette.border,
+                borderWidth: 1,
+                borderRadius: 10,
+                padding: [3, 8],
                 fontSize: 11,
               },
               data: [{ yAxis: avg }],

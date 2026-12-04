@@ -165,10 +165,13 @@ function barWidth(value: number, max: number): string {
                 :style="{ background: moduleColorVar(mod.key) }"
               />
               {{ mod.name }}
-              <span class="ov-rank-hint">查看页面 ›</span>
             </span>
             <span class="ov-rank-val">
               {{ rankMetric === 'duration' ? formatHoursShort(mod.duration_seconds) : `${mod.pv} 次浏览` }}
+              <span
+                class="ov-rank-chevron"
+                aria-hidden="true"
+              >›</span>
             </span>
           </div>
           <div class="ov-bar-track">
