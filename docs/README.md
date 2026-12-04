@@ -41,3 +41,4 @@
 
 - [全仓审查与优化建议报告](project-audit-and-optimization-report.md)：问题清单与整改台账
 - [整改复查](post-remediation-review.md)：对上面整改提交的复查结论
+- [Swarm 交叉核验 Bug 报告](swarm-bug-audit-report.md)：47 项问题及逐条复核后的最终定级、修复批次
