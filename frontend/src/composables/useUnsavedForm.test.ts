@@ -105,8 +105,27 @@ describe('useUnsavedForm', () => {
     expect(await guard.canLeave()).toBe(false)
   })
 
-  it('路由离开走同一套确认', () => {
-    setup()
+  it('路由离开走同一套确认，但跳往登录页时不受保存中或未保存拦截', async () => {
+    const { saving } = setupEdited()
     expect(routeLeave).toHaveBeenCalledTimes(1)
+    const leaveGuard = routeLeave.mock.calls[0]?.[0] as (to: { name?: string }) => boolean | Promise<boolean>
+
+    // 保存中跳往登录页（例如保存返回 401 强制跳登录）：直接放行，不弹窗
+    saving.value = true
+    expect(await leaveGuard({ name: 'login' })).toBe(true)
+    expect(confirm).not.toHaveBeenCalled()
+
+    // 保存中跳往其他页面：阻止离开
+    expect(await leaveGuard({ name: 'home' })).toBe(false)
+
+    // 有未保存修改跳往登录页：直接放行，不弹窗
+    saving.value = false
+    expect(await leaveGuard({ name: 'login' })).toBe(true)
+    expect(confirm).not.toHaveBeenCalled()
+
+    // 有未保存修改跳往其他页面：弹确认框
+    confirm.mockRejectedValueOnce('cancel')
+    expect(await leaveGuard({ name: 'home' })).toBe(false)
+    expect(confirm).toHaveBeenCalledTimes(1)
   })
 })

@@ -72,7 +72,11 @@ function fillForm(item: IpWhitelistItem | null): void {
   })
 }
 
+let searchSeq = 0
+
 watch(visible, (open) => {
+  searchSeq += 1
+  searching.value = false
   if (!open) return
   submitError.value = ''
   fillForm(props.item)
@@ -81,14 +85,17 @@ watch(visible, (open) => {
 })
 
 async function searchUsers(keyword: string): Promise<void> {
+  const seq = ++searchSeq
   searching.value = true
   try {
     const result = await searchWhitelistUsers(keyword)
+    if (seq !== searchSeq) return
     userOptions.value = result.items
   } catch (error) {
+    if (seq !== searchSeq) return
     submitError.value = errorMessage(error, '用户列表加载失败')
   } finally {
-    searching.value = false
+    if (seq === searchSeq) searching.value = false
   }
 }
 

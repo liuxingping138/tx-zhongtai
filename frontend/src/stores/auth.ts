@@ -21,6 +21,8 @@ function sessionRejected(error: unknown): boolean {
   return status === 401 || status === 403
 }
 
+let bootstrapInFlight: Promise<void> | null = null
+
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     user: null as MePayload | null,
@@ -85,36 +87,46 @@ export const useAuthStore = defineStore('auth', {
   },
   actions: {
     async bootstrap(): Promise<void> {
-      if (this.bootstrapped || this.restoring) {
+      if (this.bootstrapped) {
         return
+      }
+      if (this.restoring && bootstrapInFlight) {
+        return bootstrapInFlight
       }
       this.restoring = true
       this.unavailable = false
-      try {
-        await ensureCsrfToken()
-        if (!getAccessToken()) {
-          const token = await refreshSession()
-          this.signedIn = true
-          this.mustChangePassword = token.must_change_password
-        }
-        if (getAccessToken()) {
-          this.signedIn = true
-          await this.loadProfile()
-        }
-        this.bootstrapped = true
-      } catch (error) {
-        if (sessionRejected(error)) {
-          setAccessToken('')
-          this.signedIn = false
-          this.clearIdentity()
+      const run = (async () => {
+        try {
+          await ensureCsrfToken()
+          if (!getAccessToken()) {
+            const token = await refreshSession()
+            this.signedIn = true
+            this.mustChangePassword = token.must_change_password
+          }
+          if (getAccessToken()) {
+            this.signedIn = true
+            await this.loadProfile()
+          }
           this.bootstrapped = true
-        } else {
-          // 部署时刷新页面、新开标签页：原来不分原因一律清身份、跳登录页，会话其实还在。
-          this.unavailable = true
+        } catch (error) {
+          if (sessionRejected(error)) {
+            setAccessToken('')
+            this.signedIn = false
+            this.clearIdentity()
+            this.bootstrapped = true
+          } else {
+            // 部署时刷新页面、新开标签页：原来不分原因一律清身份、跳登录页，会话其实还在。
+            this.unavailable = true
+          }
         }
-      } finally {
+      })().finally(() => {
         this.restoring = false
-      }
+        if (bootstrapInFlight === run) {
+          bootstrapInFlight = null
+        }
+      })
+      bootstrapInFlight = run
+      return run
     },
     async loadProfile(): Promise<void> {
       this.user = await fetchMe()

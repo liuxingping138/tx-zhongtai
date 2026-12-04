@@ -66,7 +66,11 @@ function fillForm(): void {
   status.value = 'active'
 }
 
+let searchSeq = 0
+
 watch(visible, (open) => {
+  searchSeq += 1
+  searching.value = false
   if (!open) return
   submitError.value = ''
   fillForm()
@@ -75,13 +79,17 @@ watch(visible, (open) => {
 })
 
 async function searchLeaders(keyword: string): Promise<void> {
+  const seq = ++searchSeq
   searching.value = true
   try {
-    leaderOptions.value = (await searchDepartmentLeaders(keyword)).items
+    const result = await searchDepartmentLeaders(keyword)
+    if (seq !== searchSeq) return
+    leaderOptions.value = result.items
   } catch (error) {
+    if (seq !== searchSeq) return
     submitError.value = errorMessage(error, '用户列表加载失败')
   } finally {
-    searching.value = false
+    if (seq === searchSeq) searching.value = false
   }
 }
 

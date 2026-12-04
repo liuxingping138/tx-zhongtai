@@ -26,7 +26,7 @@ export function useListQuery<T extends Record<string, Value>>(query: T, reload: 
   const defaults = JSON.parse(JSON.stringify(query)) as T
   let committed = ''
   function restore() {
-    const next: Record<string, Value> = { ...defaults }
+    const next: Record<string, Value> = JSON.parse(JSON.stringify(defaults)) as Record<string, Value>
     for (const key of Object.keys(defaults)) {
       if (privateKeys.includes(key)) continue
       const raw = route.query[key]
@@ -34,7 +34,10 @@ export function useListQuery<T extends Record<string, Value>>(query: T, reload: 
       const value = parseQueryValue(key, defaults[key] as Value, raw)
       if (value !== undefined) next[key] = value
     }
-    for (const key of privateKeys) next[key] = query[key] ?? defaults[key] ?? ''
+    for (const key of privateKeys) {
+      const fallback = defaults[key]
+      next[key] = query[key] ?? (Array.isArray(fallback) ? [...fallback] : fallback) ?? ''
+    }
     Object.assign(query, next)
   }
   function signature(source: Record<string, unknown> = route.query) {

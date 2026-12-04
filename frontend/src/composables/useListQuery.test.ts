@@ -88,4 +88,13 @@ describe('committed list navigation', () => {
     expect(sync.applied.keyword).toBe('')
     expect(reload).toHaveBeenCalledOnce()
   })
+  it('restore 拷贝数组默认值，原地修改 query 数组不会污染初始默认值', async () => {
+    const { query, route, sync } = setup()
+    query.range.push('2026-01-01')
+    route.query = { page: '2' }
+    await nextTick()
+    expect(query.range).toEqual([])
+    sync.resetFilters()
+    expect(query.range).toEqual([])
+  })
 })

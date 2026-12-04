@@ -4,6 +4,13 @@ import { CircleCheck, Warning } from '@element-plus/icons-vue'
 import { downloadImportReport, importResultUi } from '@/api/excelImport'
 const result = computed(() => importResultUi.result)
 const hasReport = computed(() => Boolean(result.value?.report_blob || result.value?.skipped_file))
+
+function onClosed(): void {
+  if (!importResultUi.visible) {
+    importResultUi.result = null
+    importResultUi.filename = ''
+  }
+}
 </script>
 <template>
   <el-dialog
@@ -12,6 +19,7 @@ const hasReport = computed(() => Boolean(result.value?.report_blob || result.val
     width="560px"
     class="import-result"
     :close-on-click-modal="false"
+    @closed="onClosed"
   >
     <template v-if="result">
       <div class="import-result__heading">

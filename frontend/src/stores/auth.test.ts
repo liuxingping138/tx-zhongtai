@@ -145,6 +145,32 @@ describe('bootstrap', () => {
     await store.bootstrap()
     expect(api.fetchMe).toHaveBeenCalledOnce()
   })
+
+  it('并发调用 bootstrap 时复用并等待在途 Promise，不提前返回未完成状态', async () => {
+    let resolveRefresh!: (value: { must_change_password: boolean }) => void
+    session.refreshSession.mockImplementation(() => new Promise<{ must_change_password: boolean }>((resolve) => {
+      resolveRefresh = resolve
+    }))
+    const store = useAuthStore()
+    let secondDone = false
+    const first = store.bootstrap()
+    const second = store.bootstrap().then(() => { secondDone = true })
+
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(secondDone).toBe(false)
+    expect(store.bootstrapped).toBe(false)
+
+    session.token = 'fresh'
+    resolveRefresh({ must_change_password: false })
+    await Promise.all([first, second])
+
+    expect(secondDone).toBe(true)
+    expect(store.bootstrapped).toBe(true)
+    expect(store.signedIn).toBe(true)
+    expect(session.refreshSession).toHaveBeenCalledOnce()
+    expect(api.fetchMe).toHaveBeenCalledOnce()
+  })
 })
 
 describe('登录与改密', () => {

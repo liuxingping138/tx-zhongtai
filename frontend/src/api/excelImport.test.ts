@@ -5,6 +5,7 @@ const download = vi.hoisted(() => ({ downloadBlob: vi.fn() }))
 vi.mock('./http', () => ({ http: httpMock }))
 vi.mock('./download', () => download)
 
+import { setAccessToken } from './session'
 import {
   downloadImportReport,
   importResultUi,
@@ -134,5 +135,17 @@ describe('结果与报告下载', () => {
     importResultUi.filename = '报告.xlsx'
     downloadImportReport()
     expect(download.downloadBlob).toHaveBeenCalledWith(blob, '报告.xlsx')
+  })
+
+  it('令牌清空（登出或会话失效）时立即清空导入结果与报告文件，非空令牌不清', () => {
+    const blob = new Blob(['secret-passwords'])
+    importResultUi.sourceName = 'users.xlsx'
+    reportImportResult({ inserted: 2, updated: 0, skipped: 0, total: 2, report_blob: blob, report_filename: '初始密码.xlsx' }, '跳过.xlsx')
+    setAccessToken('valid-token')
+    expect(importResultUi.visible).toBe(true)
+    expect(importResultUi.result?.report_blob).toBe(blob)
+
+    setAccessToken('')
+    expect(importResultUi).toMatchObject({ visible: false, result: null, filename: '', sourceName: '' })
   })
 })

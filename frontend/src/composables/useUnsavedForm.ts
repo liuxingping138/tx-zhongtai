@@ -51,6 +51,6 @@ export function useUnsavedForm(visible: Ref<boolean>, value: () => unknown, savi
   }
   onMounted(() => window.addEventListener('beforeunload', beforeUnload))
   onBeforeUnmount(() => window.removeEventListener('beforeunload', beforeUnload))
-  onBeforeRouteLeave(canLeave)
+  onBeforeRouteLeave((to) => to.name === 'login' || canLeave())
   return { dirty, markSaved, close, beforeClose, canLeave }
 }

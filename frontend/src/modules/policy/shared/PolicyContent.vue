@@ -5,7 +5,7 @@ import { errorMessage, isApiError } from '@/api/errors'
 import type { PolicyContent } from '@/api/policy'
 import ParagraphSkeleton from '@/components/ParagraphSkeleton.vue'
 
-import { PREVIEW_PARAGRAPHS, paragraphs, shownParagraphs } from './policyContent'
+import { PREVIEW_PARAGRAPHS, paragraphs, safeSourceUrl, shownParagraphs } from './policyContent'
 
 /**
  * 「政策正文」：打开时才按源政策 ID 去源库取，不进平台库。父组件按记录 ID 加 key，换一条就重新取。
@@ -24,6 +24,7 @@ let ticket = 0
 
 const shown = computed(() => shownParagraphs(parts.value, expanded.value))
 const hidden = computed(() => parts.value.length - PREVIEW_PARAGRAPHS)
+const sourceUrl = computed(() => safeSourceUrl(content.value?.source_url))
 
 async function fetchContent(): Promise<void> {
   const current = ++ticket
@@ -62,8 +63,8 @@ onMounted(fetchContent)
         class="policy-content__meta"
       >{{ content.chars }} 字<template v-if="content.issued_at"> · {{ content.issued_at }}</template></span>
       <a
-        v-if="content?.source_url"
-        :href="content.source_url"
+        v-if="sourceUrl"
+        :href="sourceUrl"
         target="_blank"
         rel="noopener noreferrer"
         class="policy-content__link"

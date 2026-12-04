@@ -3,6 +3,7 @@ import { reactive } from 'vue'
 
 import { downloadBlob } from './download'
 import { http } from './http'
+import { onAccessTokenChange } from './session'
 import type { ApiResponse } from './types'
 
 export { downloadBlob }
@@ -27,6 +28,17 @@ export const importResultUi = reactive({
   result: null as ImportResult | null,
   filename: '',
   sourceName: '',
+})
+
+export function clearImportResult(): void {
+  importResultUi.visible = false
+  importResultUi.result = null
+  importResultUi.filename = ''
+  importResultUi.sourceName = ''
+}
+
+onAccessTokenChange((token) => {
+  if (!token) clearImportResult()
 })
 
 export const importUi = reactive({
