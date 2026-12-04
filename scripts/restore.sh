@@ -76,7 +76,7 @@ for svc in $SERVICES; do
   $COMPOSE exec -T postgres pg_restore -U "$POSTGRES_SUPERUSER" -d "$db" --clean --if-exists --no-owner --no-acl --exit-on-error --single-transaction < "$BACKUP_PATH/$svc.dump"
   $COMPOSE exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d "$db" -v ON_ERROR_STOP=1 -v app_owner="$app_user" \
     < "$ROOT/scripts/assign_app_owner.sql"
-  $COMPOSE exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d "$db" \
+  $COMPOSE exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d "$db" -v ON_ERROR_STOP=1 \
     -c "GRANT ALL PRIVILEGES ON SCHEMA public TO \"${app_user}\";" \
     -c "GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO \"${app_user}\";" \
     -c "GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO \"${app_user}\";"

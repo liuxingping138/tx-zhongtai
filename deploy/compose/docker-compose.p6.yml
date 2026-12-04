@@ -61,16 +61,19 @@ services:
       CODEBOOK_ENVIRONMENT: test
       CODEBOOK_IAM_SERVICE_SECRET: p6-only-change-me-internal
       CODEBOOK_AUDIT_INGEST_SECRET: p6-only-change-me-ingest
+      CODEBOOK_INTERNAL_CALLER_SECRETS: '{"ai-service":"p6-only-change-me-internal","policy-service":"p6-only-change-me-internal","thinktank-service":"p6-only-change-me-internal"}'
   policy-service:
     environment:
       POLICY_ENVIRONMENT: test
       POLICY_IAM_SERVICE_SECRET: p6-only-change-me-internal
       POLICY_AUDIT_INGEST_SECRET: p6-only-change-me-ingest
+      POLICY_CODEBOOK_SERVICE_SECRET: p6-only-change-me-internal
   policy-worker:
     environment:
       POLICY_ENVIRONMENT: test
       POLICY_IAM_SERVICE_SECRET: p6-only-change-me-internal
       POLICY_AUDIT_INGEST_SECRET: p6-only-change-me-ingest
+      POLICY_CODEBOOK_SERVICE_SECRET: p6-only-change-me-internal
       POLICY_CRAWLER_MYSQL_HOST: ""
       POLICY_CRAWLER_MYSQL_USER: ""
       POLICY_CRAWLER_MYSQL_PASSWORD: ""
@@ -80,6 +83,7 @@ services:
       AI_ENVIRONMENT: test
       AI_IAM_SERVICE_SECRET: p6-only-change-me-internal
       AI_AUDIT_INGEST_SECRET: p6-only-change-me-ingest
+      AI_CODEBOOK_SERVICE_SECRET: p6-only-change-me-internal
       AI_ARK_API_KEY: p6-mock
       AI_BAIDU_API_KEY: p6-mock
       AI_LLM_BASE_URL: http://llm-mock:8099
@@ -91,6 +95,7 @@ services:
       AI_ENVIRONMENT: test
       AI_IAM_SERVICE_SECRET: p6-only-change-me-internal
       AI_AUDIT_INGEST_SECRET: p6-only-change-me-ingest
+      AI_CODEBOOK_SERVICE_SECRET: p6-only-change-me-internal
       AI_ARK_API_KEY: p6-mock
       AI_BAIDU_API_KEY: p6-mock
       AI_LLM_BASE_URL: http://llm-mock:8099

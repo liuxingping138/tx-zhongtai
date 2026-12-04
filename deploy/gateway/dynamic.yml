@@ -11,71 +11,74 @@ http:
       rule: "PathPrefix(`/api/v1/auth`)"
       entryPoints: ["web"]
       service: iam-service
-      middlewares: ["compress", "request-limit"]
+      middlewares: ["secure-headers", "compress", "request-limit"]
       priority: 100
     iam-system:
       rule: "PathPrefix(`/api/v1/system`)"
       entryPoints: ["web"]
       service: iam-service
-      middlewares: ["compress", "request-limit"]
+      middlewares: ["secure-headers", "compress", "request-limit"]
       priority: 100
     audit:
       rule: "PathPrefix(`/api/v1/audit`)"
       entryPoints: ["web"]
       service: audit-service
-      middlewares: ["compress", "request-limit"]
+      middlewares: ["secure-headers", "compress", "request-limit"]
       priority: 100
     codebook:
       rule: "PathPrefix(`/api/v1/codebook`)"
       entryPoints: ["web"]
       service: codebook-service
-      middlewares: ["compress", "request-limit"]
+      middlewares: ["secure-headers", "compress", "request-limit"]
       priority: 100
     policy:
       rule: "PathPrefix(`/api/v1/policy`)"
       entryPoints: ["web"]
       service: policy-service
-      middlewares: ["compress", "request-limit"]
+      middlewares: ["secure-headers", "compress", "request-limit"]
       priority: 100
     tender:
       rule: "PathPrefix(`/api/v1/tender`)"
       entryPoints: ["web"]
       service: tender-service
-      middlewares: ["compress", "request-limit"]
+      middlewares: ["secure-headers", "compress", "request-limit"]
       priority: 100
     ai:
       rule: "PathPrefix(`/api/v1/ai`)"
       entryPoints: ["web"]
       service: ai-service
-      middlewares: ["compress", "request-limit"]
+      middlewares: ["secure-headers", "compress", "request-limit"]
       priority: 100
     thinktank:
       rule: "PathPrefix(`/api/v1/thinktank`)"
       entryPoints: ["web"]
       service: thinktank-service
-      middlewares: ["compress", "thinktank-limit"]
+      middlewares: ["secure-headers", "compress", "thinktank-limit"]
       priority: 100
     # 流式回答：不挂压缩和请求缓冲（buffering 会把整个响应攒满才下发），请求体上限由服务自己限制。
     ai-stream:
       rule: "PathPrefix(`/api/v1/ai/stream`)"
       entryPoints: ["web"]
       service: ai-service
+      middlewares: ["secure-headers"]
       priority: 110
     ai-download:
       rule: "PathRegexp(`^/api/v1/ai/batch-runs/[^/]+/files/[^/]+$`) || PathRegexp(`^/api/v1/ai/prompts/[^/]+/sample-run/[^/]+/files/[^/]+$`)"
       entryPoints: ["web"]
       service: ai-service
+      middlewares: ["secure-headers"]
       priority: 110
     thinktank-download:
       rule: "PathRegexp(`^/api/v1/thinktank/(knowledge|reports|proposals)/[^/]+/(content|download)$`)"
       entryPoints: ["web"]
       service: thinktank-service
+      middlewares: ["secure-headers"]
       priority: 110
     api-fallback:
       rule: "PathPrefix(`/api/v1`)"
       entryPoints: ["web"]
       service: api-fallback
-      middlewares: ["compress", "request-limit"]
+      middlewares: ["secure-headers", "compress", "request-limit"]
       priority: 50
     frontend:
       rule: "PathPrefix(`/`)"

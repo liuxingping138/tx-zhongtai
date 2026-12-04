@@ -11,11 +11,17 @@ if [ -f "$dir/current.json" ]; then
 fi
 
 kid="k1"
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$dir/$kid.pem" 2>/dev/null
+(
+  umask 077
+  openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out "$dir/$kid.pem" 2>/dev/null
+)
 chmod 600 "$dir/$kid.pem"
 openssl pkey -in "$dir/$kid.pem" -pubout -out "$dir/$kid.pub"
 printf '{"current_kid": "%s", "previous_kid": null}' "$kid" > "$dir/current.json"
-if [ "$(id -u)" = 0 ]; then
+uid="$(id -u)"
+if [ "$uid" = 0 ]; then
   chown -R 1000:1000 "$dir"
+elif [ "$uid" != 1000 ]; then
+  echo "提示：当前用户 UID=${uid}（非 root 且非 1000），$dir/$kid.pem 权限为 600；容器部署时需将其属主改为 1000:1000（chown -R 1000:1000 \"$dir\"），否则容器内 appuser 无法读取。" >&2
 fi
 echo "已生成 JWT 密钥: $dir"

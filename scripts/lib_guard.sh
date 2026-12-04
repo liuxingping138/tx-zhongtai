@@ -12,8 +12,8 @@ guard_db_name() {
     *_p6_db|*_itest|*_test)
       return 0
       ;;
-    iam_db|audit_db|policy_db|codebook_db|ai_db)
-      echo "拒绝操作开发库 $name。隔离验收请使用 *_p6_db。" >&2
+    iam_db|audit_db|policy_db|codebook_db|ai_db|thinktank_db)
+      echo "拒绝操作开发库 ${name}。隔离验收请使用 *_p6_db。" >&2
       exit 2
       ;;
     *prod*|*production*)

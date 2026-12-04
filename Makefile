@@ -350,7 +350,8 @@ test-e2e: p6-fixtures
 smoke:
 	@echo "== 经网关冒烟验证（需要 make dev-up 已启动） =="
 	@set -e; \
-	GW=http://localhost:$$(grep -E '^GATEWAY_HTTP_PORT=' .env | cut -d= -f2 || echo 8080); \
+	PORT=$$({ grep -E '^GATEWAY_HTTP_PORT=' .env 2>/dev/null || true; } | head -n1 | cut -d= -f2); \
+	GW="http://localhost:$${PORT:-8080}"; \
 	echo "网关地址: $$GW"; \
 	check() { \
 		expected="$$1"; shift; \

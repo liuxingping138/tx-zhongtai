@@ -451,6 +451,15 @@ def run() -> None:
     expect(code == 200 and fav_body["data"]["is_favorited"] is True, f"A17 thinktank favorite failed: {code} {fav_body}")
     code, opts_body = admin_gw.call("GET", "/api/v1/thinktank/knowledge/options")
     expect(code == 200 and "集团" in opts_body["data"]["options"]["prov_name"]["items"], f"A17 thinktank options failed: {code}")
+    thinktank_logs = subprocess.check_output(
+        [*compose, "logs", "--no-color", "thinktank-service"],
+        stderr=subprocess.STDOUT,
+        text=True,
+    )
+    expect(
+        "codebook_thinktank_dicts_fallback" not in thinktank_logs,
+        "A17 thinktank-service fell back to builtin dicts (codebook internal auth/call failed)",
+    )
     results.append("A17 cross-service gateway ok")
 
     # isolation
