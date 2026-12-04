@@ -67,6 +67,8 @@ async def authenticate(
 ) -> JSONResponse:
     require_internal_caller(request, settings)
     principal = await principal_from_access_token(body.access_token, session, settings)
+    if principal.user.must_change_password:
+        raise PermissionDeniedError("请先修改初始密码后再使用系统")
     return success_json(
         {
             "user_id": str(principal.user.id),

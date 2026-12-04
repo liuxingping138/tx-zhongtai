@@ -80,7 +80,7 @@ def test_internal_authenticate_and_directory_http(monkeypatch: pytest.MonkeyPatc
         "principal_from_access_token",
         AsyncMock(
             return_value=SimpleNamespace(
-                user=SimpleNamespace(id=uid, username="mali", display_name="马丽"),
+                user=SimpleNamespace(id=uid, username="mali", display_name="马丽", must_change_password=False),
                 session=SimpleNamespace(id=sid),
             )
         ),
@@ -135,5 +135,35 @@ def test_internal_authenticate_and_directory_http(monkeypatch: pytest.MonkeyPatc
         assert resp_members.json()["data"]["user_ids"] == [str(uid)]
         assert members.await_args.kwargs == {"include_none": True}
         assert client.post("/internal/v1/departments/members", json=pick, headers=other).status_code == 403
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_internal_authenticate_rejects_must_change_password(monkeypatch: pytest.MonkeyPatch) -> None:
+    uid = uuid.uuid4()
+    sid = uuid.uuid4()
+    fake_settings = SimpleNamespace(internal_caller_secrets={"audit-service": "test-secret"})
+
+    async def fake_session():
+        yield AsyncMock()
+
+    monkeypatch.setattr(
+        internal_api,
+        "principal_from_access_token",
+        AsyncMock(
+            return_value=SimpleNamespace(
+                user=SimpleNamespace(id=uid, username="mali", display_name="马丽", must_change_password=True),
+                session=SimpleNamespace(id=sid),
+            )
+        ),
+    )
+    app.dependency_overrides[get_settings] = lambda: fake_settings
+    app.dependency_overrides[get_db_session] = fake_session
+    try:
+        client = TestClient(app)
+        headers = {"X-Internal-Service": "audit-service", "X-Internal-Token": "test-secret"}
+        resp = client.post("/internal/v1/authenticate", json={"access_token": "tok"}, headers=headers)
+        assert resp.status_code == 403
+        assert resp.json()["code"] == "AUTH_PERMISSION_DENIED"
     finally:
         app.dependency_overrides.clear()

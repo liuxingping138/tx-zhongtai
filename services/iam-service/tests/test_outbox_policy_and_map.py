@@ -95,6 +95,17 @@ def test_user_export_is_filed_under_user_management() -> None:
     assert (body["module_code"], body["action_code"], body["target_type"]) == ("system.users", "export", "user")
 
 
+def test_role_protect_denied_is_filed_under_system_roles() -> None:
+    event = _admin_event(
+        "iam.role.protect_denied",
+        {"actor_id": "u1", "actor_name": "角色管理员", "role_id": "r1", "outcome": "denied"},
+    )
+    body = map_outbox_to_ingest(event)
+    assert (body["module_code"], body["action_code"], body["target_type"]) == ("system.roles", "protect", "role")
+    assert body["target_id"] == "r1"
+    assert body["outcome"] == "denied"
+
+
 def _admin_event(event_type: str, payload: dict[str, str]) -> OutboxEvent:
     return OutboxEvent(
         event_id=uuid.uuid4(),

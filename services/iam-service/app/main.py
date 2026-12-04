@@ -19,7 +19,7 @@ from app.api.internal import router as internal_router
 from app.api.scheduled_jobs import router as scheduled_jobs_router
 from app.api.system import router as system_router
 from app.core.config import get_settings
-from app.core.database import check_database_ready, engine
+from app.core.database import check_database_ready, engine, side_engine
 from app.core.jwt_keys import ensure_jwt_keys
 from app.core.redis_client import check_redis_ready, close_redis
 
@@ -36,6 +36,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         yield
     finally:
         await close_redis()
+        await side_engine.dispose()
         await engine.dispose()
 
 

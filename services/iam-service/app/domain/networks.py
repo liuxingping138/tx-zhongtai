@@ -75,7 +75,7 @@ def split_items(raw: str) -> list[str]:
 
 @lru_cache(maxsize=8)
 def _office_networks(items: tuple[str, ...]) -> tuple[Network, ...]:
-    return tuple(ipaddress.ip_network(item, strict=False) for item in items)
+    return tuple(_unmapped(ipaddress.ip_network(item, strict=False)) for item in items)
 
 
 def office_networks(items: Iterable[str]) -> tuple[Network, ...]:

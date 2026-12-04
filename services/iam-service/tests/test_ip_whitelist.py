@@ -79,7 +79,7 @@ def test_normalize_network() -> None:
 def test_ipv4_mapped_entries_are_stored_and_matched_as_ipv4() -> None:
     """::ffff: 写法按 IPv4 算：来源 IP 会被解包成 IPv4，留着 IPv6 写法永远对不上；/24 下限同样要管住它。"""
 
-    from app.domain.networks import range_contains
+    from app.domain.networks import contains, office_networks, range_contains
 
     assert normalize_network("::ffff:1.2.3.4") == "1.2.3.4"
     assert normalize_network("::ffff:1.2.3.0/120") == "1.2.3.0/24"
@@ -87,6 +87,10 @@ def test_ipv4_mapped_entries_are_stored_and_matched_as_ipv4() -> None:
         normalize_network("::ffff:0.0.0.0/96")
     addr = parse_address("::ffff:1.2.3.9")
     assert addr is not None and range_contains("::ffff:1.2.3.0/120", addr)
+    nets = office_networks(["::ffff:1.119.196.74", "::ffff:1.2.3.0/120"])
+    office_ip = parse_address("1.119.196.74")
+    assert office_ip is not None and contains(nets, office_ip)
+    assert contains(nets, addr)
 
 
 def test_settings_reject_bad_office_network() -> None:

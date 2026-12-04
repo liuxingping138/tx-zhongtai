@@ -9,6 +9,7 @@ from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, Query
 from fastapi.responses import JSONResponse, Response
+from platform_common.errors import ApiError, ErrorCode
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,8 +25,21 @@ from app.core.database import get_db_session
 from app.core.http_utils import success_json
 from app.core.iam_directory import AuthenticatedActor, IamDirectoryClient
 from app.domain.enums import SecurityClass
+from app.domain.overview import MODULE_NAME_BY_KEY, validate_overview_dates
 
 router = APIRouter(prefix="/api/v1/audit", tags=["overview"])
+
+_ALLOWED_MODULE_KEYS = frozenset({"all", *MODULE_NAME_BY_KEY})
+
+
+def _validate_overview_params(
+    module_key: str,
+    date_from: date | None = None,
+    date_to: date | None = None,
+) -> None:
+    if module_key not in _ALLOWED_MODULE_KEYS:
+        raise ApiError("不支持的模块筛选标识", code=ErrorCode.VALIDATION_ERROR, http_status=422)
+    validate_overview_dates(date_from, date_to)
 
 
 class PageVisitReportRequest(BaseModel):
@@ -73,6 +87,7 @@ async def get_platform_overview(
     session: AsyncSession = Depends(get_db_session, scope="function"),
     iam_client: IamDirectoryClient = Depends(get_iam_directory_client),
 ) -> JSONResponse:
+    _validate_overview_params(module_key, date_from, date_to)
     directory = await iam_client.list_directory_users()
     query = overview_app.OverviewQuery(
         preset=preset,
@@ -94,6 +109,7 @@ async def get_online_users(
     session: AsyncSession = Depends(get_db_session, scope="function"),
     iam_client: IamDirectoryClient = Depends(get_iam_directory_client),
 ) -> JSONResponse:
+    _validate_overview_params(module_key)
     directory = await iam_client.list_directory_users()
     data = await overview_app.build_online_users(
         session,
@@ -116,6 +132,7 @@ async def get_employee_footprint(
     session: AsyncSession = Depends(get_db_session, scope="function"),
     iam_client: IamDirectoryClient = Depends(get_iam_directory_client),
 ) -> JSONResponse:
+    _validate_overview_params(module_key, date_from, date_to)
     directory = await iam_client.list_directory_users()
     query = overview_app.OverviewQuery(
         preset=preset,
@@ -139,6 +156,7 @@ async def export_platform_overview(
     session: AsyncSession = Depends(get_db_session, scope="function"),
     iam_client: IamDirectoryClient = Depends(get_iam_directory_client),
 ) -> Response:
+    _validate_overview_params(module_key, date_from, date_to)
     directory = await iam_client.list_directory_users()
     query = overview_app.OverviewQuery(
         preset=preset,

@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone
 from typing import Literal
 
+from platform_common.errors import ApiError, ErrorCode
+
 _UUID_SEGMENT_RE = re.compile(
     r"\s*/\s*(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}|[0-9a-fA-F]{32})\b"
 )
@@ -15,6 +17,8 @@ BEIJING_TZ = timezone(timedelta(hours=8))
 ONLINE_WINDOW_SECONDS = 300
 MAX_VISIT_DURATION_SECONDS = 86_400
 MAX_CUSTOM_WINDOW_DAYS = 366
+MIN_OVERVIEW_DATE = date(2000, 1, 1)
+MAX_OVERVIEW_DATE = date(2100, 12, 31)
 SECONDS_PER_MINUTE = 60
 SECONDS_PER_HOUR = 3600
 
@@ -38,6 +42,8 @@ NON_BUSINESS_ACTIONS: frozenset[str] = frozenset(
     {
         "login",
         "logout",
+        "logout_all",
+        "password_change",
         "refresh",
         "login_failed",
         "authz_denied",
@@ -131,6 +137,13 @@ def _build_buckets(start_day: date, end_day: date, granularity: GranularityKey, 
     return tuple(days)
 
 
+def validate_overview_dates(date_from: date | None = None, date_to: date | None = None) -> None:
+    if date_from is not None and not (MIN_OVERVIEW_DATE <= date_from <= MAX_OVERVIEW_DATE):
+        raise ApiError("开始日期须在 2000-01-01 至 2100-12-31 之间", code=ErrorCode.VALIDATION_ERROR, http_status=422)
+    if date_to is not None and not (MIN_OVERVIEW_DATE <= date_to <= MAX_OVERVIEW_DATE):
+        raise ApiError("结束日期须在 2000-01-01 至 2100-12-31 之间", code=ErrorCode.VALIDATION_ERROR, http_status=422)
+
+
 def resolve_overview_window(
     *,
     preset: str = "7d",
@@ -141,6 +154,8 @@ def resolve_overview_window(
     now = (now_utc or datetime.now(UTC)).astimezone(UTC)
     now_bj = now.astimezone(BEIJING_TZ)
     today = now_bj.date()
+
+    validate_overview_dates(date_from, date_to)
 
     if date_from is not None and date_to is not None:
         start_day, end_day = (date_from, date_to) if date_from <= date_to else (date_to, date_from)

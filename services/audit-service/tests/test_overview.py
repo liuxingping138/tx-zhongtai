@@ -6,13 +6,19 @@ import uuid
 from datetime import UTC, date, datetime, timedelta
 from io import BytesIO
 from typing import Any
-from unittest.mock import AsyncMock
+from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
-from platform_common.errors import DependencyUnavailableError, NotFoundError, UnauthenticatedError
+from platform_common.errors import (
+    ApiError,
+    DependencyUnavailableError,
+    NotFoundError,
+    PermissionDeniedError,
+    UnauthenticatedError,
+)
 from platform_common.route_audit import iter_api_routes
 from sqlalchemy.exc import IntegrityError
 
@@ -23,6 +29,7 @@ from app.core.database import get_db_session
 from app.core.iam_directory import AuthenticatedActor, DirectoryUser, IamDirectoryClient
 from app.domain.models import AuditEvent, UserPageVisit
 from app.domain.overview import (
+    NON_BUSINESS_ACTIONS,
     VisitRecordInput,
     bucket_label_for_utc,
     compute_delta_pct,
@@ -158,12 +165,18 @@ def test_overview_domain_helpers() -> None:
 
 
 @pytest.mark.asyncio
-async def test_iam_directory_client_handles_success_and_errors() -> None:
+async def test_iam_directory_client_handles_success_and_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    from app.core import iam_directory as iam_dir_mod
+
     def handler(request: httpx.Request) -> httpx.Response:
         if request.url.path == "/internal/v1/authenticate":
             token = request.read().decode()
             if "bad" in token:
                 return httpx.Response(401, json={"code": "UNAUTHENTICATED"})
+            if "forbidden" in token:
+                return httpx.Response(
+                    403, json={"code": "AUTH_PERMISSION_DENIED", "message": "请先修改初始密码后再使用系统"}
+                )
             if "boom" in token:
                 return httpx.Response(500, json={"code": "INTERNAL_ERROR"})
             return httpx.Response(
@@ -199,13 +212,21 @@ async def test_iam_directory_client_handles_success_and_errors() -> None:
         service_secret="sec",
         transport=httpx.MockTransport(handler),
     )
+    error_log = MagicMock()
+    monkeypatch.setattr(iam_dir_mod.logger, "error", error_log)
     try:
         actor = await client.authenticate("good-token")
         assert actor.user_id == "u1" and actor.display_name == "马丽"
         with pytest.raises(UnauthenticatedError):
             await client.authenticate("bad-token")
+        with pytest.raises(PermissionDeniedError) as forbidden_exc:
+            await client.authenticate("forbidden-token")
+        assert forbidden_exc.value.http_status == 403
+        assert "修改初始密码" in forbidden_exc.value.message
+        error_log.assert_not_called()
         with pytest.raises(DependencyUnavailableError):
             await client.authenticate("boom-token")
+        error_log.assert_called_once_with("iam_authenticate_failed", status=500)
         users = await client.list_directory_users()
         assert len(users) == 1 and users[0].roles == ("智库编辑",) and users[0].last_seen_at is None
     finally:
@@ -518,6 +539,34 @@ def test_overview_http_endpoints(monkeypatch: pytest.MonkeyPatch) -> None:
         r_exp = client.get("/api/v1/audit/overview/export?preset=7d")
         assert r_exp.status_code == 200
         assert "spreadsheetml" in r_exp.headers["content-type"]
+
+        # M2: 非法/通配符 module_key 返回 422
+        assert client.get("/api/v1/audit/overview?module_key=%25").status_code == 422
+        assert client.get("/api/v1/audit/overview/online?module_key=unknown").status_code == 422
+        assert client.get("/api/v1/audit/overview/users/u-biz-1?module_key=policy%25").status_code == 422
+        assert client.get("/api/v1/audit/overview/export?module_key=invalid").status_code == 422
+
+        # M3: 越界日期返回 422（不触发 OverflowError 500）
+        assert (
+            client.get("/api/v1/audit/overview?preset=custom&date_from=0001-01-01&date_to=2026-01-01").status_code
+            == 422
+        )
+        assert (
+            client.get("/api/v1/audit/overview?preset=custom&date_from=2026-01-01&date_to=9999-12-31").status_code
+            == 422
+        )
+        assert (
+            client.get(
+                "/api/v1/audit/overview/users/u-biz-1?preset=custom&date_from=1999-12-31&date_to=2026-01-01"
+            ).status_code
+            == 422
+        )
+        assert (
+            client.get(
+                "/api/v1/audit/overview/export?preset=custom&date_from=2026-01-01&date_to=2101-01-01"
+            ).status_code
+            == 422
+        )
     finally:
         app.dependency_overrides.clear()
 
@@ -571,3 +620,33 @@ async def test_period_totals_aggregates_per_user_and_restricts() -> None:
         {"u-1", "u-2"}
     )
     assert (totals.pv, totals.duration_seconds, totals.actions, totals.users) == (3, 240, 3, {"u-1", "u-2"})
+
+
+def test_overview_boundary_dates_and_non_business_actions_and_like_escape() -> None:
+    # M3: 领域层同样拦截 2000-2100 范围外日期，边界值 2000-01-01 和 2100-12-31 正常通过
+    now = datetime(2026, 11, 30, tzinfo=UTC)
+    w_min = resolve_overview_window(preset="custom", date_from=date(2000, 1, 1), date_to=date(2000, 1, 2), now_utc=now)
+    assert w_min.date_from == "2000-01-01"
+    w_max = resolve_overview_window(
+        preset="custom", date_from=date(2100, 12, 30), date_to=date(2100, 12, 31), now_utc=now
+    )
+    assert w_max.date_to == "2100-12-31"
+    for bad_from, bad_to in (
+        (date(1, 1, 1), date(2026, 1, 1)),
+        (date(2026, 1, 1), date(9999, 12, 31)),
+        (date(1999, 12, 31), date(2000, 1, 1)),
+        (date(2100, 12, 31), date(2101, 1, 1)),
+    ):
+        with pytest.raises(ApiError) as exc_info:
+            resolve_overview_window(preset="custom", date_from=bad_from, date_to=bad_to, now_utc=now)
+        assert exc_info.value.http_status == 422
+
+    # L4: logout_all 和 password_change 不计入业务操作次数
+    assert "logout_all" in NON_BUSINESS_ACTIONS
+    assert "password_change" in NON_BUSINESS_ACTIONS
+
+    # M2: _module_condition 正确转义 LIKE 通配符
+    compiled = visits_repo._module_condition("a%b_c\\d").compile(compile_kwargs={"literal_binds": True})
+    sql_text = str(compiled)
+    assert r"a\%b\_c\\d.%" in sql_text
+    assert "ESCAPE" in sql_text.upper()

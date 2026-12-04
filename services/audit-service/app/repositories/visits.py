@@ -119,10 +119,17 @@ async def list_latest_visit_time_by_user(session: AsyncSession) -> dict[str, dat
     return {str(uid): ts for uid, ts in rows if uid and ts is not None}
 
 
+def _escape_like(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 def _module_condition(module_key: str) -> ColumnElement[bool]:
     """模块编码第一段等于 module_key（与 normalize_module_key 的口径一致），下推到 SQL，不在内存里筛。"""
 
-    return or_(AuditEvent.module_code == module_key, AuditEvent.module_code.like(f"{module_key}.%"))
+    return or_(
+        AuditEvent.module_code == module_key,
+        AuditEvent.module_code.like(f"{_escape_like(module_key)}.%", escape="\\"),
+    )
 
 
 def _business_event_conditions(
