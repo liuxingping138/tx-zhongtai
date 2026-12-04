@@ -380,6 +380,8 @@ test('users: excel import shows initial-password note; export carries the applie
   await result.getByRole('button', { name: '完成', exact: true }).click()
   await expect(result).toHaveCount(0)
 
+  // 筛选条件一行放不下时「状态」收在「展开」里（新增了部门筛选）。
+  await page.getByRole('button', { name: /^展开筛选条件/ }).click()
   await page.locator('.filter-bar .el-form-item').filter({ hasText: '状态' }).locator('.el-select').click()
   await page.getByRole('option', { name: '停用' }).click()
   await page.getByRole('button', { name: '查询', exact: true }).click()

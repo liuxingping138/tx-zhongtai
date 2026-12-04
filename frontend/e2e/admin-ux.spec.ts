@@ -1,6 +1,6 @@
 import { expect, test, type Route } from '@playwright/test'
 
-const resources = ['ai.models', 'policy.sources', 'policy.base_tags', 'policy.interpretations', 'codebook.policy_types', 'codebook.scenarios', 'codebook.area_codes', 'system.users', 'system.roles', 'system.permissions', 'system.audit']
+const resources = ['ai.models', 'policy.sources', 'policy.base_tags', 'policy.interpretations', 'policy.ai_tagging', 'codebook.policy_types', 'codebook.scenarios', 'codebook.area_codes', 'system.users', 'system.roles', 'system.permissions', 'system.audit']
 const respond = (route: Route, data: unknown) => route.fulfill({ json: { code: 'OK', data } })
 
 test.beforeEach(async ({ page }) => {
@@ -19,21 +19,21 @@ test.beforeEach(async ({ page }) => {
 test('column picker defaults to all fields and can restore the full set', async ({ page }) => {
   await page.goto('/codebook/scenarios')
   const picker = page.getByRole('button', { name: /列设置/ })
-  await expect(picker).toContainText('34/34')
+  await expect(picker).toContainText('38/38')
   await picker.click()
   await expect(page.getByRole('button', { name: '显示全部列', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '恢复默认列', exact: true })).toBeVisible()
   // Element Plus 的原生 checkbox 被隐藏（opacity:0、0x0），可见的是样式化替身，
   // 直接对原生元素 uncheck() 会一直等它可见。点可见的标签。
   await page.locator('.el-checkbox').filter({ hasText: /^场景标签$/ }).click()
-  await expect(picker).toContainText('33/34')
+  await expect(picker).toContainText('37/38')
   await page.getByRole('button', { name: '恢复默认列', exact: true }).click()
-  await expect(picker).toContainText('34/34')
+  await expect(picker).toContainText('38/38')
 })
 
 for (const [path, count] of [
-  ['policy/sources', 15], ['policy/base-tags', 16], ['policy/interpretations', 24],
-  ['codebook/policy-types', 4], ['codebook/scenarios', 31], ['codebook/area-codes', 11], ['ai/models', 19],
+  ['policy/sources', 15],
+  ['codebook/policy-types', 4], ['codebook/scenarios', 31], ['codebook/area-codes', 11], ['ai/models', 21],
 ] as const) {
   test(`${path}: all database business fields remain editable in grouped forms`, async ({ page }) => {
     await page.goto(`/${path}`)
@@ -42,6 +42,24 @@ for (const [path, count] of [
     await expect(page.locator('.editor-overlay fieldset').first()).toBeVisible()
     await page.getByRole('button', { name: '取消', exact: true }).click()
     await expect(page.getByRole('dialog')).toHaveCount(0)
+  })
+}
+
+// 基础标签、政策解读都是 AI 从源库打标读来的，c8a337ad 去掉了手工新增：列表没有「新增」，
+// 全部业务字段在核对页（点「编辑」进去就是编辑状态）里分组编辑。
+for (const [path, id, count] of [['policy/base-tags', 't1', 18], ['policy/interpretations', 'i1', 24]] as const) {
+  test(`${path}: no manual create; all business fields are editable in grouped review form`, async ({ page }) => {
+    const row = { id, policy_name: '已有政策', policy_title: '已有政策', version: 1, data_status: '待验证' }
+    await page.route(`**/api/v1/${path}?**`, route => respond(route, { items: [row], total: 1 }))
+    await page.route(`**/api/v1/${path}/${id}`, route => respond(route, row))
+    await page.route(`**/api/v1/${path}/${id}/content`, route =>
+      route.fulfill({ status: 404, json: { code: 'RESOURCE_NOT_FOUND', message: '没有正文' } }))
+    await page.goto(`/${path}`)
+    await expect(page.getByRole('row').filter({ hasText: '已有政策' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '新增', exact: true })).toHaveCount(0)
+    await page.getByRole('row').filter({ hasText: '已有政策' }).getByRole('link', { name: '编辑', exact: true }).click()
+    await expect(page.locator('[data-field]')).toHaveCount(count)
+    await expect(page.locator('fieldset').first()).toBeVisible()
   })
 }
 
@@ -58,6 +76,8 @@ test('unsaved form: cancel, Escape and navigation preserve input until discard i
   await page.goto('/codebook/policy-types')
   await page.getByRole('navigation', { name: '一级模块' }).getByRole('link', { name: '政策', exact: true }).click()
   await expect(page).toHaveURL(/\/policy\/sources$/)
+  // 路由地址先变、页面后换：等信源管理的标题出来再点「新增」，免得点在正在离开的码表页上。
+  await expect(page.getByRole('heading', { name: '信源管理', level: 1 })).toBeVisible()
   await page.getByRole('button', { name: '新增', exact: true }).click()
   await page.getByRole('dialog').getByLabel('网站名称', { exact: true }).fill('未保存的网站')
   await expect(page.getByText('有未保存的修改')).toBeVisible()
@@ -245,7 +265,7 @@ test('基础标签：按打标状态筛出来，勾选后重新打标，跳过�
   await retag.click()
   const dialog = page.getByRole('dialog', { name: '重新打标' })
   await dialog.getByText('重新解读', { exact: true }).click()
-  await expect(dialog).toContainText('人工验证过的解读行保留')
+  await expect(dialog).toContainText('已标为「人工验证」的解读行保留不覆盖')
   await dialog.getByRole('button', { name: '确定' }).click()
   const alert = page.locator('.el-message-box')
   await expect(alert).toContainText('已把 1 条放回「政策解读」的待办')

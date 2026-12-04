@@ -16,6 +16,13 @@ async function choose(page: Page, wrapper: ReturnType<Page['locator']>, option: 
   await page.getByRole('option', { name: option }).first().click()
 }
 
+/** 删除模板在顶栏「更多模板操作」菜单里，要先确认。 */
+async function deleteTemplate(page: Page): Promise<void> {
+  await page.getByRole('button', { name: '更多模板操作' }).click()
+  await page.getByRole('menuitem', { name: /^删除此模板/ }).click()
+  await page.getByRole('dialog', { name: '删除模板？' }).getByRole('button', { name: '删除' }).click()
+}
+
 test('AI提问主流程：写模板 → 试发 → 样本试跑 → 上线 → 批量任务 → 看结果 → 重跑失败', async ({ page }) => {
   test.skip(!currentAdminPassword(), '缺少 ADMIN_PASSWORD')
   test.setTimeout(180_000)
@@ -26,8 +33,9 @@ test('AI提问主流程：写模板 → 试发 → 样本试跑 → 上线 → �
   // 1. 写提示词：列表 → 新建 → 名称、提示词、输出字段、模型，保存后地址换成模板 ID。
   await page.getByRole('button', { name: '新建模板' }).click()
   await expect(page).toHaveURL(/\/ai\/prompts\/new/)
-  const flow = page.getByRole('list', { name: '模板进度' })
-  await expect(flow.getByRole('listitem').filter({ hasText: '写提示词' })).toHaveAttribute('aria-current', 'step')
+  // 编辑页改成「顶栏 + 左边写模板 + 右边测试」的工作台：进度条没了，新模板顶栏标「新草稿」，上线状态在顶栏。
+  const head = page.locator('.prompt-head')
+  await expect(head.getByText('新草稿', { exact: true })).toBeVisible()
   await page.getByRole('textbox', { name: '模板名称' }).fill(title)
   const content = page.getByRole('textbox', { name: '提示词内容' })
   // 提示词带上本次的标题：模拟模型按提示词记「已经失败过一次」，同一个 P6 里重跑也能再触发失败。
@@ -38,7 +46,7 @@ test('AI提问主流程：写模板 → 试发 → 样本试跑 → 上线 → �
   await fields.press('Enter')
   await page.getByRole('button', { name: '把格式要求追加到提示词' }).click()
   await expect(content).toHaveValue(/2、返回字段：行业、规模/)
-  await choose(page, page.locator('.config .model-picker'), /DeepSeek/)
+  await choose(page, page.locator('.studio-ribbon__model'), /DeepSeek/)
   await expect(page.getByText('未保存')).toBeVisible()
   const created = page.waitForResponse(r => r.url().endsWith('/api/v1/ai/prompts') && r.request().method() === 'POST')
   await page.getByRole('button', { name: '保存', exact: true }).click()
@@ -49,7 +57,8 @@ test('AI提问主流程：写模板 → 试发 → 样本试跑 → 上线 → �
   const uploaded = page.waitForResponse(r => r.url().includes('/files/excel') && r.request().method() === 'POST')
   await page.locator('input[type=file][accept=".xlsx"]').setInputFiles(sampleBook)
   expect((await uploaded).status()).toBe(200)
-  await expect(page.locator('.prompt-files__name').filter({ hasText: 'ai-template.xlsx' })).toContainText('2 行数据')
+  // 配置栏上的「样本」按钮写着文件名和行数
+  await expect(page.getByRole('button', { name: '样本：ai-template (2)' })).toBeVisible()
   await content.click()
   await content.press('ControlOrMeta+Home')
   await content.press('End')
@@ -58,7 +67,7 @@ test('AI提问主流程：写模板 → 试发 → 样本试跑 → 上线 → �
   await expect(content).toHaveValue(/企业：@【企业名称】/)
   await page.getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.getByText('未保存')).toHaveCount(0)
-  await expect(flow.getByRole('listitem').filter({ hasText: '样本试跑' })).toHaveAttribute('aria-current', 'step')
+  await expect(page.getByRole('button', { name: '已保存' })).toBeDisabled()
 
   // 2. 试发一条：先看第 1 行要发出去的数据，模拟模型按输出字段回 JSON，页面按字段列出解析结果。
   const trialPane = page.getByRole('tabpanel', { name: '试发一条' })
@@ -69,7 +78,7 @@ test('AI提问主流程：写模板 → 试发 → 样本试跑 → 上线 → �
   await expect(trialResult).toContainText('行业-')
 
   // 样本试跑：从流程条进去，样本 2 行全部跑完，逐行看到解析出的字段。
-  await flow.getByRole('button', { name: '去试跑' }).click()
+  await page.getByRole('tab', { name: '样本试跑' }).click()
   const sample = page.getByRole('tabpanel', { name: '样本试跑' })
   await sample.getByRole('button', { name: '开始试跑' }).click()
   await expect(sample.getByText('已完成')).toBeVisible({ timeout: 60_000 })
@@ -77,9 +86,9 @@ test('AI提问主流程：写模板 → 试发 → 样本试跑 → 上线 → �
   await expect(sample.getByRole('button', { name: '第 1 行 成功' })).toBeVisible()
   await expect(sample.getByRole('button', { name: '第 2 行 成功' })).toBeVisible()
   await expect(sample).toContainText('第 1 次试跑')
-  await expect(flow.getByRole('listitem').filter({ hasText: '样本试跑' })).toContainText('2 条全部解析成功')
+  await expect(sample).toContainText('全部 2 行均按输出字段解析成功')
   // 逐行看结果：每个输出字段一列。
-  await sample.getByRole('button', { name: '逐行看结果' }).click()
+  await sample.getByRole('button', { name: /^逐行对比/ }).click()
   const results = page.getByRole('dialog', { name: '样本试跑结果' })
   await expect(results.getByRole('row').filter({ hasText: '乙公司' })).toContainText('成功')
   await expect(results.getByRole('columnheader', { name: '规模' })).toBeVisible()
@@ -105,20 +114,22 @@ test('AI提问主流程：写模板 → 试发 → 样本试跑 → 上线 → �
   await expect(trialPane).toContainText('和这一行在第 2 次样本试跑里的结果一样')
 
   // 3. 上线：管理员在上线抽屉里看检查项，上线第 1 版。
-  await flow.getByRole('button', { name: '上线', exact: true }).click()
+  await head.getByRole('button', { name: '发布上线', exact: true }).click()
   const review = page.getByRole('dialog', { name: `上线「${title}」` })
   await expect(review).toContainText('样本试跑：2 条全部解析成功')
   // 上线影响谁要写准：新模板没有定时任务在用。
   await expect(review).toContainText('目前没有定时任务用这个模板')
   await review.getByRole('button', { name: '上线第 1 版' }).click()
   await expect(page.getByText('第 1 版已上线').first()).toBeVisible()
-  await expect(flow.getByRole('listitem').filter({ hasText: '上线' }).last()).toContainText('第 1 版已上线')
+  await expect(head.locator('.prompt-head__state-group')).toContainText('已上线')
+  await expect(head.locator('.prompt-head__state-group')).toContainText('v1')
 
   // 列表里能看到上线状态和试跑结果。
-  await page.getByRole('link', { name: '返回模板列表' }).click()
+  await page.getByRole('navigation', { name: '面包屑导航' }).getByRole('link', { name: '提示词模板' }).click()
   const row = page.getByRole('row').filter({ hasText: title })
-  await expect(row).toContainText('第 1 版已上线')
-  await expect(row).toContainText('2 条全部解析成功')
+  await expect(row).toContainText('已上线')
+  await expect(row).toContainText('v1')
+  await expect(row).toContainText('2/2 解析通过')
 
   // 4. 批量任务：选上线的模板，上传这次的数据（3 行，其中一行模拟调用失败），跑全部。
   await page.goto('/ai/batch-runs')
@@ -165,15 +176,14 @@ test('AI提问主流程：写模板 → 试发 → 样本试跑 → 上线 → �
   // 清理：先下线再删模板。
   await page.goto('/ai/prompts')
   await page.getByRole('link', { name: title }).click()
-  await flow.getByRole('button', { name: '上线管理' }).click()
+  await head.getByRole('button', { name: '线上版本', exact: true }).click()
   const online = page.getByRole('dialog', { name: `「${title}」线上版本` })
   await expect(online).toContainText('没有要上线的改动')
   await expect(online.getByRole('button', { name: /^上线第/ })).toHaveCount(0)
   await online.getByRole('button', { name: '下线' }).click()
   await page.getByRole('dialog', { name: '下线模板？' }).getByRole('button', { name: '下线' }).click()
-  await expect(flow).toContainText('未上线')
-  await page.getByRole('button', { name: '删除模板' }).click()
-  await page.getByRole('dialog', { name: '删除模板？' }).getByRole('button', { name: '删除' }).click()
+  await expect(head.locator('.prompt-head__state-group')).toContainText('未上线')
+  await deleteTemplate(page)
   await expect(page).toHaveURL(/\/ai\/prompts$/)
   await expect(page.getByRole('link', { name: title })).toHaveCount(0)
 })
@@ -230,7 +240,7 @@ test('新模板先传样本再写提示词：上传时顺便保存，码表三�
   expect((await created).status()).toBe(201)
   await expect(page.getByText('模板已保存，测试样本已上传')).toBeVisible()
   await expect(page).toHaveURL(/\/ai\/prompts\/[0-9a-f]{32}$/)
-  await expect(page.getByRole('list', { name: '模板进度' })).toContainText('还没写提示词')
+  await expect(page.getByRole('button', { name: '样本：ai-template (2)' })).toBeVisible()
   // 列名出现在变量栏，点一下插进提示词。
   await vars.getByRole('button', { name: '+ 企业名称' }).click()
   const content = page.getByRole('textbox', { name: '提示词内容' })
@@ -241,19 +251,20 @@ test('新模板先传样本再写提示词：上传时顺便保存，码表三�
   await fields.fill('行业')
   await fields.press('Enter')
   await page.getByRole('button', { name: '把格式要求追加到提示词' }).click()
-  await expect(page.getByText('提示词里的格式要求已对上')).toBeVisible()
+  await expect(page.getByText('格式要求已对上')).toBeVisible()
   await fields.fill('规模')
   await fields.press('Enter')
   await expect(page.getByText('提示词里写的返回字段还是「行业」')).toBeVisible()
   await page.getByRole('button', { name: '更新提示词里的格式要求' }).click()
   await expect(content).toHaveValue(/2、返回字段：行业、规模/)
-  await expect(page.getByText('提示词里的格式要求已对上')).toBeVisible()
+  await expect(page.getByText('格式要求已对上')).toBeVisible()
   await content.fill('@【企业名称】')
 
   // 码表三选一：系统码表每次取最新的，能先看一眼内容和大小；@ 弹框写明 @【上传码表】换成哪份码表。
+  await page.getByRole('button', { name: /^码表：/ }).click()
   const codeSource = page.getByRole('radiogroup', { name: '码表来源' })
   await codeSource.getByText('系统码表').click()
-  await expect(page.getByText('每次运行都从「码表管理」取最新的')).toBeVisible()
+  await expect(page.getByText('每次运行实时从「码表管理」拉取最新内容')).toBeVisible()
   await page.getByRole('button', { name: '预览码表' }).click()
   const preview = page.getByRole('dialog', { name: /码表预览/ })
   await expect(preview).toBeVisible()
@@ -277,8 +288,7 @@ test('新模板先传样本再写提示词：上传时顺便保存，码表三�
   await expect(vars).toContainText('没选码表')
   await expect(vars).toContainText('用了码表变量，但还没选码表')
 
-  await page.getByRole('button', { name: '删除模板' }).click()
-  await page.getByRole('dialog', { name: '删除模板？' }).getByRole('button', { name: '删除' }).click()
+  await deleteTemplate(page)
   await expect(page).toHaveURL(/\/ai\/prompts$/)
 })
 
@@ -289,15 +299,16 @@ test('政策类模板：按草稿提示能不能用于三个打标任务，从�
   await expect(page.getByRole('navigation', { name: '一级模块' }).getByText('AI提问')).toBeVisible({ timeout: 20_000 })
   await page.getByRole('button', { name: '新建模板' }).click()
   await page.getByRole('textbox', { name: '模板名称' }).fill(title)
-  await choose(page, page.locator('.config__item').filter({ hasText: '类型' }), '政策类')
+  await choose(page, page.locator('.studio-ribbon__cat'), '政策类')
   const content = page.getByRole('textbox', { name: '提示词内容' })
   await content.fill('判断政策类型：@【政策标题】@【政策正文】')
   const fields = page.getByRole('textbox', { name: '输出字段' })
   await fields.fill('政策类型名称')
   await fields.press('Enter')
 
+  await page.getByRole('button', { name: /适配/ }).click()
   const fit = page.getByRole('list', { name: '定时任务适配' })
-  await expect(fit.getByRole('listitem').filter({ hasText: '政策类型判断' })).toContainText('可以用')
+  await expect(fit.getByRole('listitem').filter({ hasText: '政策类型判断' })).toContainText('可用')
   // 类型判断模板本来不是给解读用的：显示灰色「不适用」，不标红。
   await expect(fit.getByRole('listitem').filter({ hasText: '政策解读' })).toContainText('不适用')
   // 改草稿立刻重新检查：用了打标任务不提供的列。
@@ -310,7 +321,9 @@ test('政策类模板：按草稿提示能不能用于三个打标任务，从�
   expect((await created).status()).toBe(201)
 
   // P6 不连源库、也没有打标数据：取不到时要说清楚怎么办，而不是笼统报错。
-  await page.getByRole('button', { name: '从数据库取' }).click()
+  // 取数入口在配置栏「样本」展开的详情里。
+  await page.getByRole('button', { name: /^样本：/ }).click()
+  await page.getByRole('button', { name: '从政策库取数' }).click()
   const dialog = page.getByRole('dialog', { name: '从数据库取测试数据' })
   await expect(dialog).toContainText('取这一天采集的源政策')
   await expect(dialog).toContainText('@【政策正文】')
@@ -322,7 +335,6 @@ test('政策类模板：按草稿提示能不能用于三个打标任务，从�
   await expect(page.getByText('源库暂时连不上，取不了测试数据')).toBeVisible()
   await dialog.getByRole('button', { name: '取消' }).click()
 
-  await page.getByRole('button', { name: '删除模板' }).click()
-  await page.getByRole('dialog', { name: '删除模板？' }).getByRole('button', { name: '删除' }).click()
+  await deleteTemplate(page)
   await expect(page).toHaveURL(/\/ai\/prompts$/)
 })

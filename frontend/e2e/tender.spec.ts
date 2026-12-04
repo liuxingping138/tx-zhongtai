@@ -35,21 +35,21 @@ async function mockSource(page: Page) {
   return calls
 }
 
-test('招中标：查询才切换数据视图，正文直接加载并隔离脚本', async ({ page }) => {
+test('招中标：状态切换即时查询，正文直接加载并隔离脚本', async ({ page }) => {
   const calls = await mockSource(page)
   await page.goto('/tender/purchaser')
   await expect(page.getByRole('link', { name: record.project_name, exact: true })).toBeVisible()
   await page.getByRole('button', { name: /展开筛选条件/ }).click()
   await page.getByRole('region', { name: '筛选条件' }).getByText('通过', { exact: true }).click()
   await page.getByRole('option', { name: '未通过' }).click()
-  expect(calls.filter(url => url.includes('/tender/purchaser?')).every(url => !url.includes('project_status=0'))).toBe(true)
-  await page.getByRole('button', { name: '查询', exact: true }).click()
+  // 状态下拉切换即时触发查询（c9f462c6），并自动带上近 7 天发布时间，不必再点「查询」。
+  await expect.poll(() => calls.some(url => url.includes('/tender/purchaser?') && url.includes('project_status=0'))).toBe(true)
   await expect(page.getByRole('link', { name: '未通过的原始智慧园区项目', exact: true })).toBeVisible()
   await page.getByRole('link', { name: '未通过的原始智慧园区项目', exact: true }).click()
   await expect(page.frameLocator('iframe').getByRole('heading', { name: '项目原始正文' })).toBeVisible()
   await expect(page.locator('iframe')).toHaveAttribute('sandbox', '')
   expect(await page.locator('body').getAttribute('data-unsafe')).toBeNull()
-  await page.getByRole('link', { name: '返回列表', exact: true }).click()
+  await page.getByRole('button', { name: '返回列表', exact: true }).click()
   await expect(page.getByRole('link', { name: '未通过的原始智慧园区项目', exact: true })).toBeVisible()
 })
 
@@ -57,7 +57,7 @@ test('招中标：从招标切到中标时重新加载对应列表', async ({ pa
   const calls = await mockSource(page)
   await page.goto('/tender/purchaser')
   await page.getByRole('link', { name: '中标基础数据', exact: true }).click()
-  await expect(page.getByRole('columnheader', { name: '中标金额', exact: true })).toBeAttached()
+  await expect(page.getByRole('columnheader', { name: '中标金额（万元）', exact: true })).toBeAttached()
   expect(calls.some(url => url.includes('/tender/winbid?'))).toBe(true)
 })
 
@@ -66,12 +66,14 @@ for (const width of [1024, 1280, 1440, 1920, 2560]) {
     await mockSource(page)
     await page.setViewportSize({ width, height: 1000 })
     await page.goto('/tender/statistics')
-    await expect(page.getByText('48,000,000', { exact: true })).toBeVisible()
-    await expect(page.getByRole('heading', { name: '每天数据接入情况' })).toBeVisible()
+    // 全库总量用「4800.0万」紧凑显示，完整数值写在下方「48,000,000 条原始记录」
+    await expect(page.locator('.kpi-value--primary')).toHaveText('4800.0万')
+    await expect(page.getByText('48,000,000 条原始记录', { exact: true })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '每日数据接入趋势' })).toBeVisible()
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     if (width === 1440) {
       await page.screenshot({ path: test.info().outputPath('tender-statistics.png'), fullPage: true })
-      await page.getByRole('heading', { name: '每日统计明细' }).scrollIntoViewIfNeeded()
+      await page.getByRole('heading', { name: '每日接入统计明细' }).scrollIntoViewIfNeeded()
       await page.screenshot({ path: test.info().outputPath('tender-statistics-bottom.png'), fullPage: true })
     }
     await page.getByRole('link', { name: '中标基础数据', exact: true }).click()

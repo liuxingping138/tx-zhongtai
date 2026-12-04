@@ -116,7 +116,7 @@ test('在列表行上审核：展开看依据，合并到这一行写着的场�
   await page.getByRole('button', { name: '看全部 37 条政策' }).click()
   const drawer = page.locator('.el-drawer')
   await expect(drawer.getByText('蓝图变实景三晋崛起空港新地标')).toBeVisible()
-  await drawer.getByRole('button', { name: '改场景' }).click()
+  await drawer.getByRole('row').filter({ hasText: '蓝图变实景三晋崛起空港新地标' }).getByRole('button', { name: /^修改《.+》的场景$/ }).click()
   // Element Plus 的下拉框把占位文字画在一个 span 里，不是输入框的 placeholder
   await expect(drawer.getByText('在「交通行业」下搜码表里的场景')).toBeVisible()
   await page.keyboard.press('Escape')
@@ -172,7 +172,7 @@ test('解读核对页：场景还在待审时，「行业与场景」里只占�
   // 停在别的分组也知道：「行业与场景」页签旁有个提醒点
   await expect(page.getByRole('navigation', { name: '详情分组' }).getByRole('button', { name: /行业与场景.*这一行的场景还在新增场景审核里待审/ })).toBeVisible()
 
-  await line.getByRole('button', { name: '合并到它' }).click()
+  await line.getByRole('button', { name: '合并', exact: true }).click()
   const dialog = page.getByRole('dialog', { name: '合并到已有场景' })
   await expect(dialog.getByText('智慧交通工程建设 › 交通工程建设信息化', { exact: true })).toBeVisible()
   await dialog.getByRole('button', { name: '确定合并' }).click()
