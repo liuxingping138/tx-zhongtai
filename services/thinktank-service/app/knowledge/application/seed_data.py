@@ -79,7 +79,7 @@ def _build_file_row(item: dict[str, Any]) -> KnowledgeFile:
     ts_created = _dt(str(item.get("created_at") or item["uploaded_at"]))
     ts_uploaded = _dt(str(item["uploaded_at"]))
     ts_updated = _dt(str(item.get("updated_at") or item["uploaded_at"]))
-    file_type = str(item.get("file_type") or "")
+    file_type = str(item.get("file_type") or "").strip()
     name = str(item["file_name"])
     return KnowledgeFile(
         id=uuid.UUID(str(item["id"])),
@@ -100,7 +100,7 @@ def _build_file_row(item: dict[str, Any]) -> KnowledgeFile:
         storage_path=str(item.get("storage_path") or ""),
         content_text="",
         remark=str(item.get("remark") or ""),
-        is_defined=bool(item.get("is_defined", bool(file_type))),
+        is_defined=bool(file_type),
         version=1,
         created_at=ts_created,
         created_by_id=str(item.get("created_by_id") or "legacy")[:64],

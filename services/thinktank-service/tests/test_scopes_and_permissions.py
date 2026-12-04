@@ -213,6 +213,9 @@ async def test_seed_data_idempotent(tmp_path: Path) -> None:
     inserted = await seed_data.ensure_seed_data(session, user_map={"superAdmin": "admin-uuid"})  # type: ignore[arg-type]
     assert inserted == {"files": 1448, "logs": 7648, "favorites": 22}
     assert any(getattr(row, "user_id", None) == "admin-uuid" for row in added)
+    file_rows = [row for row in added if hasattr(row, "file_type") and hasattr(row, "is_defined")]
+    assert len(file_rows) == 1448
+    assert all(row.is_defined == bool(row.file_type.strip()) for row in file_rows)
 
     # 非 force 且库中已有数据时跳过
     skipped = await seed_data.ensure_seed_data(session)  # type: ignore[arg-type]

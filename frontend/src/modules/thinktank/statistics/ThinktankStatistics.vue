@@ -162,7 +162,7 @@ function onDrill(payload: { library: ThinktankStatsLibrary; field: string; value
     ElMessage.info('列表暂不支持按空值筛选这一项')
     return
   }
-  const query = empty ? { tag_status: '未定义' } : { [payload.field]: payload.value }
+  const query = empty ? (targetLib === 'knowledge' && payload.field === 'file_type' ? { file_type: '未定义' } : { tag_status: '未定义' }) : { [payload.field]: payload.value }
   void router.push({ name: LIBRARY_ROUTES[targetLib], query })
 }
 
