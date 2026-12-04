@@ -53,10 +53,8 @@ def _copy_inputs(source: BatchRun, run_id: str) -> int:
 
 
 async def _ensure_prompt_idle(session: AsyncSession, prompt_id: str) -> None:
-    """若原模板仍在，先加行锁与发起/重跑串行互斥；模板已删或改过类型也不阻断已冻结的任务跑全部。"""
+    """确认同模板没有正在运行的批量任务；调用前已按「先模板后任务」顺序加锁。"""
 
-    if storage.ID_PATTERN.fullmatch(prompt_id):
-        await prompt_repo.get(session, prompt_id, lock=True)
     running = await repo.active_for_prompt(session, prompt_id)
     if running is not None:
         raise ApiError(
@@ -68,6 +66,10 @@ async def _ensure_prompt_idle(session: AsyncSession, prompt_id: str) -> None:
 
 async def run_all(session: AsyncSession, actor: Actor, access: CategoryAccess, run_id: str) -> dict[str, Any]:
     await reconcile_stale(session)
+    source = await require_editable(session, access, run_id)
+    # 先模板后任务加锁，与 retry_run / delete_prompt 同序，避免并发死锁；模板已删也不阻断。
+    if storage.ID_PATTERN.fullmatch(source.prompt_id):
+        await prompt_repo.get(session, source.prompt_id, lock=True)
     source = await require_editable(session, access, run_id, lock=True)
     if source.source != RUN_SOURCE_MANUAL or source.row_limit <= 0:
         raise invalid("只有页面发起、只跑了前几行的任务能用同一份数据跑全部")

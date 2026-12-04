@@ -288,7 +288,7 @@ async def test_retry_only_takes_this_templates_sample_runs(monkeypatch: pytest.M
     monkeypatch.setattr(batch_runs, "retry_run", retry_run)
     monkeypatch.setattr(sample_runs, "view", view)
     data = await sample_runs.retry(FakeSession(), ACTOR, FULL_ACCESS, PROMPT_ID, RUN_ID)  # type: ignore[arg-type]
-    assert data == {"run_id": RUN_ID}
+    assert data == {"run_id": RUN_ID, "reconcile": False}
     assert calls == [(RUN_ID, {"event_type": "ai.prompt.sample_retried", "sample": True})]
     with pytest.raises(NotFoundError):
         await sample_runs.retry(FakeSession(), ACTOR, FULL_ACCESS, PROMPT_ID, "formal")  # type: ignore[arg-type]
@@ -308,3 +308,69 @@ def test_a_sample_is_current_only_while_the_draft_is_unchanged_since_it_ran() ->
     assert not sample_current(sample, item)
     legacy = run(source="sample", prompt_content="问", output_fields="行业", draft_saved_at=None)
     assert sample_current(legacy, item)  # 早期试跑没记保存时间，退回按内容比
+
+
+async def test_sample_write_ops_reconcile_only_before_locking(
+    created: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """start/stop 只在加锁前纠正一次过期心跳，末尾 view() 不再二次纠正；直接 view() 默认仍纠正。"""
+
+    reconciles: list[str] = []
+
+    async def track_reconcile(_session: Any) -> None:
+        reconciles.append("reconcile")
+
+    monkeypatch.setattr(batch_runs, "reconcile_stale", track_reconcile)
+    await sample_runs.start(FakeSession(), ACTOR, FULL_ACCESS, PROMPT_ID, {"limit": 5})  # type: ignore[arg-type]
+    assert reconciles == ["reconcile"]
+
+    reconciles.clear()
+    active_run = run(id=RUN_ID, source=RUN_SOURCE_SAMPLE, status="running")
+    events: list[str] = []
+
+    async def active(*_: Any, **__: Any) -> Any:
+        return active_run
+
+    async def stop_run(*_: Any, **__: Any) -> dict[str, Any]:
+        events.append("stop_run")
+        return {}
+
+    async def track_reconcile_stop(_session: Any) -> None:
+        events.append("reconcile")
+
+    monkeypatch.setattr(repo, "active_for_prompt", active)
+    monkeypatch.setattr(batch_runs, "stop_run", stop_run)
+    monkeypatch.setattr(batch_runs, "reconcile_stale", track_reconcile_stop)
+    await sample_runs.stop(FakeSession(), ACTOR, FULL_ACCESS, PROMPT_ID)  # type: ignore[arg-type]
+    assert events == ["reconcile", "stop_run"]
+
+    events.clear()
+    await sample_runs.view(FakeSession(), FULL_ACCESS, PROMPT_ID)  # type: ignore[arg-type]
+    assert events == ["reconcile"]
+    events.clear()
+    await sample_runs.view(FakeSession(), FULL_ACCESS, PROMPT_ID, reconcile=False)  # type: ignore[arg-type]
+    assert events == []
+
+
+async def test_start_fetches_system_code_table_before_locking_template(
+    created: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """系统码表在获取模板 FOR UPDATE 行锁之前拉取，不持锁等待外部 HTTP。"""
+
+    order: list[str] = []
+
+    async def get(_session: Any, _prompt_id: str, *, lock: bool = False) -> Any:
+        order.append(f"get:lock={lock}")
+        return template(
+            excel_name="样本.xlsx", excel_rows=60, content="草稿：@【名称】@【上传码表】", code_table="policy_types"
+        )
+
+    async def fetch(key: str) -> str:
+        order.append(f"fetch:{key}")
+        return "码表内容"
+
+    monkeypatch.setattr(prompt_repo, "get", get)
+    monkeypatch.setattr(prompts, "fetch_code_table", fetch)
+    await sample_runs.start(FakeSession(), ACTOR, FULL_ACCESS, PROMPT_ID, {"limit": 5})  # type: ignore[arg-type]
+    assert order[:3] == ["get:lock=False", "fetch:policy_types", "get:lock=True"]
+    assert order.count("fetch:policy_types") == 1

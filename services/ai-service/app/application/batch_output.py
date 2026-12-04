@@ -9,7 +9,9 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import sys
+import uuid
 from collections.abc import Callable, Generator, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -286,16 +288,23 @@ def append_log(path: Path, line: str) -> None:
 
 
 def write_failed(path: Path, rows: Iterable[RowResult], prompt_of: Callable[[str], str]) -> None:
-    """失败清单。提问原文逐行现拼现写（prompt_of），不在内存里攒着。"""
+    """失败清单。提问原文逐行现拼现写（prompt_of），不在内存里攒着；写临时文件再原子替换，避免并发下载读到截断文件。"""
 
-    with path.open("w", newline="", encoding="utf-8-sig") as handle:
-        writer = csv.writer(handle)
-        writer.writerow(FAILED_COLUMNS)
-        for row in rows:
-            safe_failed_row = sanitize_csv_row(
-                [row.myid, prompt_of(row.myid), row.failure_kind, row.error, f"{row.elapsed:.2f}"]
-            )
-            writer.writerow(safe_failed_row)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary = path.with_name(f"{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        with temporary.open("w", newline="", encoding="utf-8-sig") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(FAILED_COLUMNS)
+            for row in rows:
+                safe_failed_row = sanitize_csv_row(
+                    [row.myid, prompt_of(row.myid), row.failure_kind, row.error, f"{row.elapsed:.2f}"]
+                )
+                writer.writerow(safe_failed_row)
+        os.replace(temporary, path)
+    except BaseException:
+        temporary.unlink(missing_ok=True)
+        raise
 
 
 def copy_answers(source: Path, target: Path, mapping: dict[str, list[str]], fields: list[str]) -> int:

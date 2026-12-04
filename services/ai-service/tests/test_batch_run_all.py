@@ -118,7 +118,7 @@ async def test_run_all_works_after_prompt_deleted_or_reclassified_and_checks_per
         readable=frozenset({item.prompt_category}), editable=frozenset({item.prompt_category})
     )
     data = await batch_run_all.run_all(FakeSession(), ACTOR, policy_editor, RUN_ID)  # type: ignore[arg-type]
-    assert tested["state"]["locks"] == [True]
+    assert tested["state"]["locks"] == [False, True]
     assert data["reused_rows"] == 1 and tested["added"][0].total_count == 4
     storage.remove_tree(storage.run_dir(tested["added"][0].id))
 
@@ -137,4 +137,27 @@ async def test_run_all_reconciles_stale_source_run_before_status_check(
     monkeypatch.setattr(batch_run_all, "reconcile_stale", mark_interrupted)
     data = await batch_run_all.run_all(FakeSession(), ACTOR, FULL_ACCESS, RUN_ID)  # type: ignore[arg-type]
     assert data["status"] == "queued" and tested["added"][0].total_count == 4
+    storage.remove_tree(storage.run_dir(tested["added"][0].id))
+
+
+async def test_run_all_locks_prompt_before_run_to_avoid_deadlock(
+    tested: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """加锁顺序与 retry_run 一致：先不加锁读任务，再锁模板，最后锁任务。"""
+
+    order: list[tuple[str, bool]] = []
+    item = tested["run"]
+
+    async def get_run(_session: Any, run_id: str, *, lock: bool = False, **_: Any) -> Any:
+        order.append(("run", lock))
+        return item if run_id == item.id else None
+
+    async def get_prompt(_session: Any, _prompt_id: str, *, lock: bool = False, **_: Any) -> Any:
+        order.append(("prompt", lock))
+        return template()
+
+    monkeypatch.setattr(repo, "get", get_run)
+    monkeypatch.setattr(prompt_repo, "get", get_prompt)
+    await batch_run_all.run_all(FakeSession(), ACTOR, FULL_ACCESS, RUN_ID)  # type: ignore[arg-type]
+    assert order == [("run", False), ("prompt", True), ("run", True)]
     storage.remove_tree(storage.run_dir(tested["added"][0].id))

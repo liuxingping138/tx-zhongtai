@@ -210,3 +210,64 @@ def test_truncated_or_filtered_answers_still_report_usage() -> None:
     out = _StreamState().handle(event)
     assert out[0]["error"].startswith("模型未正常完成")
     assert out[1]["usage"]["input_tokens"] == 5 and out[1]["usage"]["output_tokens"] == 7
+
+
+async def test_cancel_after_accepted_books_estimated_tokens_and_cost(monkeypatch: pytest.MonkeyPatch) -> None:
+    """worker 停机取消在途任务时，已接收的请求按字数估算记账，不丢失费用。"""
+
+    import asyncio
+    import math
+
+    from app.application.billing import TOKENS_PER_CHAR
+    from app.core.config import get_settings
+
+    recorder = _Recorder()
+    _prepare_execution(monkeypatch, recorder, run(row_limit=1, total_count=1))
+    monkeypatch.setattr(get_settings(), "batch_concurrency", 1)
+    started = asyncio.Event()
+
+    async def slow_stream(_request: Any, _client: Any = None) -> Any:
+        yield {"text": "半截回答" * 5}
+        started.set()
+        await asyncio.sleep(60)
+
+    monkeypatch.setattr(row_asking, "stream_responses", slow_stream)
+    task = asyncio.create_task(batch_execute.execute(RUN_ID))
+    await started.wait()
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+
+    final = recorder.updates[-1]
+    assert final["status"] == "interrupted"
+    assert final["input_tokens"] == math.ceil(len("企业：甲") * TOKENS_PER_CHAR)
+    assert final["output_tokens"] == math.ceil(len("半截回答" * 5) * TOKENS_PER_CHAR)
+    assert final["inference_cost"] > 0
+
+
+async def test_ask_row_skips_format_retry_when_stop_is_set(monkeypatch: pytest.MonkeyPatch) -> None:
+    """收到停止信号后，格式不对的行不再发起格式重试 LLM 调用。"""
+
+    import asyncio
+
+    import httpx
+
+    from app.application.model_configs import to_model
+    from tests.helpers import sample_models
+
+    model = to_model(sample_models()[0])
+    stop = asyncio.Event()
+    calls = 0
+
+    async def bad_format_then_stop(_request: Any, _client: Any = None) -> Any:
+        nonlocal calls
+        calls += 1
+        stop.set()
+        yield {"text": "格式不对的回答"}
+        yield {"usage": {"input_tokens": 10, "output_tokens": 5}}
+
+    monkeypatch.setattr(row_asking, "stream_responses", bad_format_then_stop)
+    async with httpx.AsyncClient() as client:
+        result = await row_asking.ask_row(model, "企业：甲", False, ["行业"], client, format_retries=2, stop=stop)
+    assert calls == 1
+    assert result.format_error

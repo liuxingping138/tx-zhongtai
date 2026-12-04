@@ -25,6 +25,8 @@ from app.repositories import billing as repo
 
 logger = logging.getLogger("ai.billing")
 MAX_DAYS = 366
+MIN_YEAR = 2000
+MAX_YEAR = 2100
 
 
 # 中途断开时模型还没给用量，按字数估：中文为主的提示词和回答，DeepSeek 一类模型约每个字 0.6 个 token。
@@ -109,6 +111,8 @@ async def record_call(
 
 
 def _bounds(date_from: date, date_to: date) -> tuple[datetime, datetime]:
+    if not (MIN_YEAR <= date_from.year <= MAX_YEAR and MIN_YEAR <= date_to.year <= MAX_YEAR):
+        raise ApiError(f"日期年份需在 {MIN_YEAR}–{MAX_YEAR} 之间", code=ErrorCode.VALIDATION_ERROR, http_status=422)
     if date_from > date_to:
         raise ApiError("开始日期不能晚于结束日期", code=ErrorCode.VALIDATION_ERROR, http_status=422)
     if (date_to - date_from).days + 1 > MAX_DAYS:

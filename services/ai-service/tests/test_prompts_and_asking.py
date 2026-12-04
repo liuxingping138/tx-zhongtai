@@ -279,6 +279,49 @@ async def test_trial_fills_variables_from_first_row_and_code_table(monkeypatch: 
     assert (model.id, prompt) == ("baidu-deepseek-v3.2", "甲公司/A\tB")
 
 
+async def test_unsaved_trial_rejects_sample_vars_and_fills_system_code_table(monkeypatch: pytest.MonkeyPatch) -> None:
+    """未保存的新模板含样本列或未选系统码表的 @【上传码表】回 422；只引用系统码表时正常替换。"""
+
+    _with_keys(monkeypatch, baidu="k")
+
+    async def fetch(key: str) -> str:
+        assert key == "policy_types"
+        return "政策类型名称\n信息化建设类"
+
+    monkeypatch.setattr(asking, "fetch_code_table", fetch)
+
+    with pytest.raises(ApiError, match="先保存并上传测试样本") as err_col:
+        await asking.prepare_trial(
+            FakeSession(),  # type: ignore[arg-type]
+            FULL_ACCESS,
+            content="企业：@【名称】",
+            model_id="baidu-deepseek-v3.2",
+            prompt_id=None,
+        )
+    assert err_col.value.http_status == 422
+
+    with pytest.raises(ApiError, match="先保存并上传测试样本") as err_code:
+        await asking.prepare_trial(
+            FakeSession(),  # type: ignore[arg-type]
+            FULL_ACCESS,
+            content="码表：@【上传码表】",
+            model_id="baidu-deepseek-v3.2",
+            prompt_id=None,
+            code_table=None,
+        )
+    assert err_code.value.http_status == 422
+
+    model, prompt = await asking.prepare_trial(
+        FakeSession(),  # type: ignore[arg-type]
+        FULL_ACCESS,
+        content="码表：@【上传码表】",
+        model_id="baidu-deepseek-v3.2",
+        prompt_id=None,
+        code_table="policy_types",
+    )
+    assert (model.id, prompt) == ("baidu-deepseek-v3.2", "码表：政策类型名称\n信息化建设类")
+
+
 async def test_models_require_configured_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     _with_keys(monkeypatch, ark="k")
     available = {item["id"]: item["available"] for item in await asking.available_models(FakeSession())}  # type: ignore[arg-type]

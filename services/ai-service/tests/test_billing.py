@@ -97,6 +97,10 @@ async def test_daily_checks_the_range_and_formats_rows(monkeypatch: pytest.Monke
         await billing.daily(None, date(2026, 10, 22), date(2026, 10, 21))  # type: ignore[arg-type]
     with pytest.raises(ApiError, match="最多查 366 天"):
         await billing.daily(None, date(2025, 1, 1), date(2026, 10, 21))  # type: ignore[arg-type]
+    for start, end in ((date(9999, 12, 31), date(9999, 12, 31)), (date(1, 1, 1), date(1, 1, 2))):
+        with pytest.raises(ApiError, match="日期年份") as out_of_range:
+            await billing.daily(None, start, end)  # type: ignore[arg-type]
+        assert out_of_range.value.http_status == 422
 
 
 async def test_trial_category_follows_the_template_or_the_chosen_type(monkeypatch: pytest.MonkeyPatch) -> None:

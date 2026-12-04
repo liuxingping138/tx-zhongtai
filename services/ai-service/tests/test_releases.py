@@ -199,3 +199,28 @@ async def test_publish_and_take_offline_require_category_edit_permission(monkeyp
     with pytest.raises(PermissionDeniedError):
         await releases.take_offline(FakeSession(), ACTOR, read_only, PROMPT_ID)  # type: ignore[arg-type]
     assert saved == [] and item.release_id == "c" * 32
+
+
+async def test_publish_fetches_system_code_table_before_locking_template(monkeypatch: pytest.MonkeyPatch) -> None:
+    """上线前拉取系统码表发生在获取 FOR UPDATE 行锁之前，且不重复拉取。"""
+
+    order: list[str] = []
+    item = template(code_table="policy_types", **READY)
+    saved: list[TemplateRelease] = []
+    _tables(monkeypatch, item, saved)
+
+    async def get(_session: Any, _prompt_id: str, *, lock: bool = False) -> Any:
+        order.append(f"get:lock={lock}")
+        return item
+
+    async def fetch(key: str) -> str:
+        order.append(f"fetch:{key}")
+        return "政策类型名称\n信息化建设类"
+
+    monkeypatch.setattr(prompt_repo, "get", get)
+    for module in (prompts, releases):
+        monkeypatch.setattr(module, "fetch_code_table", fetch)
+
+    await releases.publish(FakeSession(), ACTOR, FULL_ACCESS, PROMPT_ID)  # type: ignore[arg-type]
+    assert order[:3] == ["get:lock=False", "fetch:policy_types", "get:lock=True"]
+    assert order.count("fetch:policy_types") == 1

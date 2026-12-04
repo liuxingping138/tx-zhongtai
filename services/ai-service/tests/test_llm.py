@@ -182,3 +182,14 @@ async def test_a_huge_error_page_is_only_read_in_part(monkeypatch: pytest.Monkey
 
     events = await _collect(handler)
     assert events == [{"error": "模型接口返回 HTTP 502：<html>xxxx", "retryable": True}]
+
+
+def test_extract_usage_handles_non_numeric_fields_with_warning(caplog: pytest.LogCaptureFixture) -> None:
+    """usage 字段含非数字值时降级为 0 并记告警，不抛 ValueError/TypeError 拖垮整批。"""
+
+    with caplog.at_level("WARNING", logger="ai.llm"):
+        parsed = extract_usage(
+            {"usage": {"input_tokens": "not-a-number", "output_tokens": {"bad": 1}, "total_tokens": "oops"}}
+        )
+    assert parsed == {"input_tokens": 0, "output_tokens": 0, "cached_tokens": 0, "total_tokens": 0}
+    assert "llm_usage_invalid_int" in caplog.text

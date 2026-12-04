@@ -11,12 +11,14 @@
 from __future__ import annotations
 
 import json
+import logging
 from collections.abc import AsyncGenerator, AsyncIterator
 from dataclasses import dataclass
 from typing import Any
 
 import httpx
 
+logger = logging.getLogger("ai.llm")
 _CONNECT_TIMEOUT = 10.0
 _ERROR_BODY_LIMIT = 300
 # 非 2xx 时最多读这么多字节的响应体找错误说明：网关偶尔回一整页 HTML 甚至更大，整份读进内存没有意义。
@@ -117,6 +119,16 @@ def _cached_tokens(usage: dict[str, Any], input_tokens: int) -> int:
     return min(max(cached, 0), input_tokens)
 
 
+def _safe_int(value: Any, field: str) -> int:
+    if value is None or value == "":
+        return 0
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        logger.warning("llm_usage_invalid_int field=%s value=%r", field, value)
+        return 0
+
+
 def extract_usage(response: Any) -> dict[str, int] | None:
     """统一成 input/output/total/cached_tokens；方舟在 usage.tool_usage.web_search 给权威的联网次数。"""
 
@@ -127,9 +139,14 @@ def extract_usage(response: Any) -> dict[str, int] | None:
     output_tokens = _pick(usage, "output_tokens", "completion_tokens")
     if input_tokens is None and output_tokens is None:
         return None
-    result = {"input_tokens": int(input_tokens or 0), "output_tokens": int(output_tokens or 0)}
-    result["cached_tokens"] = _cached_tokens(usage, result["input_tokens"])
-    result["total_tokens"] = int(_pick(usage, "total_tokens") or result["input_tokens"] + result["output_tokens"])
+    in_tokens = _safe_int(input_tokens, "input_tokens")
+    out_tokens = _safe_int(output_tokens, "output_tokens")
+    result = {"input_tokens": in_tokens, "output_tokens": out_tokens}
+    result["cached_tokens"] = _cached_tokens(usage, in_tokens)
+    total_raw = _pick(usage, "total_tokens")
+    result["total_tokens"] = (_safe_int(total_raw, "total_tokens") if total_raw is not None else 0) or (
+        in_tokens + out_tokens
+    )
     searches = _pick(_pick(usage, "tool_usage"), "web_search")
     if isinstance(searches, int | str) and str(searches).isdigit():
         result["web_search"] = int(searches)

@@ -51,8 +51,19 @@ async def start(
 ) -> dict[str, Any]:
     """跑的是已保存的草稿；页面上有没保存的修改时先保存再试跑。"""
 
-    # 在锁模板行之前纠正心跳超时的任务（见 batch_runs.reconcile_stale）。
+    # 在锁模板行之前纠正心跳超时的任务（见 batch_runs.reconcile_stale），并先取系统码表避免持锁等待外部 HTTP。
     await batch_runs.reconcile_stale(session)
+    preview_template = await require_editable(session, access, prompt_id)
+    prefetched_key = preview_template.code_table
+    prefetched_code: str | None = None
+    if (
+        prefetched_key
+        and preview_template.excel_name
+        and preview_template.content.strip()
+        and preview_template.model_id
+    ):
+        await session.commit()
+        prefetched_code = await code_text(preview_template)
     template = await require_editable(session, access, prompt_id, lock=True)
     if not template.excel_name or not await anyio.Path(storage.prompt_file(template.id, "excel")).is_file():
         raise ApiError("先上传测试样本，再试跑", code=ErrorCode.VALIDATION_ERROR, http_status=422)
@@ -69,7 +80,10 @@ async def start(
             code=ErrorCode.VERSION_CONFLICT,
             http_status=409,
         )
-    code = await code_text(template)
+    if template.code_table and template.code_table == prefetched_key and prefetched_code is not None:
+        code: str | None = prefetched_code
+    else:
+        code = await code_text(template)
     require_code(template.content, code)
     rows = min(max(int(values.get("limit") or ROWS_DEFAULT), 1), ROWS_MAX, template.excel_rows)
     run = BatchRun(
@@ -111,7 +125,7 @@ async def start(
         target_id=template.id,
         changes={"run_id": run.id, "rows": rows, "model_id": model.id},
     )
-    return await view(session, access, template.id)
+    return await view(session, access, template.id, reconcile=False)
 
 
 def _brief(run: BatchRun, no: int) -> dict[str, Any]:
@@ -152,6 +166,7 @@ async def view(
     *,
     run_id: str | None = None,
     compare_id: str | None = None,
+    reconcile: bool = True,
 ) -> dict[str, Any]:
     """一次样本试跑和它已经跑出来的行（默认最近一次，运行中也给，页面边跑边看），默认和它前一次对比。
 
@@ -160,7 +175,8 @@ async def view(
 
     template = await require(session, prompt_id)
     access.require_read(template.category)
-    await batch_runs.reconcile_stale(session)
+    if reconcile:
+        await batch_runs.reconcile_stale(session)
     history, total = await repo.sample_history(session, template.id, limit=HISTORY_MAX)
     numbers = {item.id: total - index for index, item in enumerate(history)}
     if not history:
@@ -200,7 +216,7 @@ async def retry(
 
     run = await _own_run(session, prompt_id, run_id)
     await batch_runs.retry_run(session, actor, access, run.id, event_type="ai.prompt.sample_retried", sample=True)
-    return await view(session, access, prompt_id, run_id=run.id)
+    return await view(session, access, prompt_id, run_id=run.id, reconcile=False)
 
 
 async def _own_run(session: AsyncSession, prompt_id: str, run_id: str) -> BatchRun:
@@ -230,9 +246,10 @@ async def download(
 
 
 async def stop(session: AsyncSession, actor: Actor, access: CategoryAccess, prompt_id: str) -> dict[str, Any]:
+    await batch_runs.reconcile_stale(session)
     template = await require_editable(session, access, prompt_id)
     running = await repo.active_for_prompt(session, template.id, sources=(RUN_SOURCE_SAMPLE,))
     if running is None:
         raise ApiError("没有正在进行的样本试跑", code=ErrorCode.VALIDATION_ERROR, http_status=422)
     await batch_runs.stop_run(session, actor, access, running.id, event_type="ai.prompt.sample_stopped", sample=True)
-    return await view(session, access, prompt_id)
+    return await view(session, access, prompt_id, reconcile=False)

@@ -27,7 +27,9 @@ def _invalid(message: str) -> ApiError:
     return ApiError(message, code=ErrorCode.VALIDATION_ERROR, http_status=422)
 
 
-async def _check_publishable(session: AsyncSession, template: PromptTemplate) -> None:
+async def _check_publishable(
+    session: AsyncSession, template: PromptTemplate, *, prefetched: tuple[str, str] | None = None
+) -> None:
     """定时任务没人盯着：上线前把会让它整批跑废的情况挡住。"""
 
     if not template.content.strip():
@@ -37,7 +39,11 @@ async def _check_publishable(session: AsyncSession, template: PromptTemplate) ->
     if not template.model_id:
         raise _invalid("上线前要在模板上选定模型，定时任务不会替你挑")
     await resolve_model(session, template.model_id)
-    prompts.require_code(template.content, await prompts.code_text(template))
+    if prefetched is not None and template.code_table == prefetched[0]:
+        code: str | None = prefetched[1]
+    else:
+        code = await prompts.code_text(template)
+    prompts.require_code(template.content, code)
 
 
 async def current(session: AsyncSession, template: PromptTemplate, purpose: str) -> TemplateRelease:
@@ -71,6 +77,19 @@ def _copy_code_file(prompt_id: str, release_id: str) -> None:
 async def publish(
     session: AsyncSession, actor: Actor, access: CategoryAccess, prompt_id: str, *, version: int | None = None
 ) -> dict[str, Any]:
+    preview = await prompts.require(session, prompt_id)
+    access.require_edit(preview.category)
+    if version is not None and version != preview.version:
+        raise ApiError(
+            "草稿在你核对之后又被修改过（提示词、字段或文件），请刷新看清改动再上线",
+            code=ErrorCode.VERSION_CONFLICT,
+            http_status=409,
+        )
+    prefetched: tuple[str, str] | None = None
+    if preview.code_table:
+        # 在加 FOR UPDATE 锁前先取系统码表，避免持行锁等待外部 HTTP。
+        await session.commit()
+        prefetched = (preview.code_table, await fetch_code_table(preview.code_table))
     template = await prompts.require(session, prompt_id, lock=True)
     access.require_edit(template.category)
     if version is not None and version != template.version:
@@ -79,7 +98,7 @@ async def publish(
             code=ErrorCode.VERSION_CONFLICT,
             http_status=409,
         )
-    await _check_publishable(session, template)
+    await _check_publishable(session, template, prefetched=prefetched)
     release = TemplateRelease(
         id=new_id(),
         prompt_id=template.id,

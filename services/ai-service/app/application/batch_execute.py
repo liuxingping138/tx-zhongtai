@@ -105,21 +105,22 @@ async def _save(job: Job, values: dict[str, Any]) -> None:
         await session.commit()
 
 
+def _book_spend(job: Job, in_tok: int, out_tok: int, searches: int = 0, cached: int = 0) -> None:
+    if not (in_tok or out_tok or searches or cached):
+        return
+    job.input_tokens, job.output_tokens = job.input_tokens + in_tok, job.output_tokens + out_tok
+    job.cached_tokens, job.search_calls = job.cached_tokens + cached, job.search_calls + searches
+    now = utcnow()
+    inference, search = calc_costs(job.model, in_tok, out_tok, searches, now, cached)
+    job.inference_cost, job.search_cost = job.inference_cost + inference, job.search_cost + search
+    spend = Spend(in_tok, out_tok, searches, inference, search)
+    spend.cached_tokens = cached
+    job.ledger.add(now, spend)
+
+
 async def _record(job: Job, result: RowResult) -> None:
     job.results[result.myid] = result
-    job.input_tokens += result.input_tokens
-    job.output_tokens += result.output_tokens
-    job.cached_tokens += result.cached_tokens
-    job.search_calls += result.search_calls
-    now = utcnow()
-    inference, search = calc_costs(
-        job.model, result.input_tokens, result.output_tokens, result.search_calls, now, result.cached_tokens
-    )
-    job.inference_cost += inference
-    job.search_cost += search
-    spend = Spend(result.input_tokens, result.output_tokens, result.search_calls, inference, search)
-    spend.cached_tokens = result.cached_tokens
-    job.ledger.add(now, spend)
+    _book_spend(job, result.input_tokens, result.output_tokens, result.search_calls, result.cached_tokens)
     limit = job.run.cost_limit
     if limit is not None and job.inference_cost + job.search_cost >= limit and not job.stop.is_set():
         # 在途的几行仍会返回并计费，所以实际花费会略超上限，超出部分不超过并发数那几行。
@@ -150,6 +151,7 @@ async def _consume(job: Job, client: httpx.AsyncClient) -> None:
             client,
             format_retries=job.format_retries,
             stop=job.stop,
+            on_cancel=lambda i, o, s, c: _book_spend(job, i, o, s, c),
         )
         result.myid = myid
         await _record(job, result)

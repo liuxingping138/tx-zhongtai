@@ -20,9 +20,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.application import model_configs, test_rows
 from app.application.billing import CallTally
 from app.application.prompts import code_text, require, require_code, require_editable
+from app.core.codebook import fetch_code_table
 from app.core.config import get_settings
 from app.core.llm import LlmRequest, stream_responses
 from app.domain.categories import CATEGORIES, DEFAULT_CATEGORY, CategoryAccess
+from app.domain.code_tables import checked_code_table
 from app.domain.llm_models import LlmModel, build_body
 from app.domain.templating import CODE_TABLE_FIELD, fill_template, parse_fields, template_variables
 
@@ -127,6 +129,26 @@ async def _trial_values(session: AsyncSession, prompt_id: str, text: str, row: i
     return fill_template(text, values, values.get(CODE_TABLE_FIELD, ""))
 
 
+async def _unsaved_trial_values(session: AsyncSession, text: str, variables: list[str], code_table: str | None) -> str:
+    """未保存的新模板没有测试样本和上传码表；仅引用系统码表时照常拉取填充，否则回 422 提示先保存并上传。"""
+
+    if any(name != CODE_TABLE_FIELD for name in variables):
+        raise ApiError(
+            "提示词包含样本列占位符，请先保存并上传测试样本", code=ErrorCode.VALIDATION_ERROR, http_status=422
+        )
+    key = checked_code_table(code_table)
+    if not key:
+        raise ApiError(
+            f"提示词引用了 @【{CODE_TABLE_FIELD}】，请先保存并上传测试样本与码表，或先选一张系统码表",
+            code=ErrorCode.VALIDATION_ERROR,
+            http_status=422,
+        )
+    await session.commit()
+    code = await fetch_code_table(key)
+    require_code(text, code)
+    return fill_template(text, {}, code)
+
+
 async def prepare_trial(  # noqa: PLR0913  试发请求体里平铺的几个字段，拆成对象反而要在入口再拼一遍
     session: AsyncSession,
     access: CategoryAccess,
@@ -148,8 +170,11 @@ async def prepare_trial(  # noqa: PLR0913  试发请求体里平铺的几个字�
         raise PermissionDeniedError("没有编辑任何类型模板的权限，不能试发")
     model = await resolve_model(session, model_id)
     text = _check_message(content)
-    if prompt_id and template_variables(text):
+    variables = template_variables(text)
+    if prompt_id and variables:
         text = await _trial_values(session, prompt_id, text, row, code_table)
+    elif variables:
+        text = await _unsaved_trial_values(session, text, variables, code_table)
     return model, text
 
 

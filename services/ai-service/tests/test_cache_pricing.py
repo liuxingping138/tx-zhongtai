@@ -187,7 +187,7 @@ async def test_retries_add_up_cached_tokens(monkeypatch: pytest.MonkeyPatch) -> 
         ]
     )
 
-    async def once(*_args: Any) -> RowResult:
+    async def once(*_args: Any, **_kwargs: Any) -> RowResult:
         return next(answers)
 
     async def no_wait(_seconds: float) -> None:

@@ -108,6 +108,27 @@ def test_raw_log_and_failed_files(tmp_path: Path) -> None:
         ]
 
 
+def test_write_failed_replaces_atomically_and_preserves_existing_on_error(tmp_path: Path) -> None:
+    """write_failed 写临时文件再原子替换：写到一半报错时不破坏已有文件，也不残留 .tmp。"""
+
+    failed = tmp_path / "failed.csv"
+    write_failed(failed, [_result("a1", "", "旧错")], lambda myid: f"问 {myid}")
+    original = failed.read_bytes()
+
+    def failing_prompt(myid: str) -> str:
+        raise RuntimeError(f"boom {myid}")
+
+    with pytest.raises(RuntimeError, match="boom a2"):
+        write_failed(failed, [_result("a2", "", "新错")], failing_prompt)
+    assert failed.read_bytes() == original
+    assert list(tmp_path.glob("*.tmp")) == []
+
+    write_failed(failed, [_result("a2", "", "新错")], lambda myid: f"问 {myid}")
+    assert list(tmp_path.glob("*.tmp")) == []
+    with failed.open(encoding="utf-8-sig") as handle:
+        assert list(csv.reader(handle))[1][0] == "a2"
+
+
 def test_raw_file_is_resumed_and_read_back_with_last_attempt_winning(tmp_path: Path) -> None:
     raw = tmp_path / "temp.csv"
     start_raw(raw)
