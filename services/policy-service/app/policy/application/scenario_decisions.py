@@ -112,6 +112,9 @@ async def adopt(
         wanted = name
     previous = candidate.adopted_name
     if previous != wanted:
+        if session.in_nested_transaction():
+            message = f"上次单独采纳用过「{previous}」，请单个采纳" if previous else "改名采纳需要单独提交，请单个采纳"
+            raise ApiError(message, code=ErrorCode.BAD_REQUEST, http_status=409)
         if previous and await _written_before(session, candidate, previous):
             raise ApiError(
                 f"上次采纳时已用「{previous}」写进行业场景码表（本地没保存成功），请沿用这个名称再采纳一次",

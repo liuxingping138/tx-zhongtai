@@ -122,6 +122,37 @@ async def test_sync_writes_only_new_scenarios_and_reports_each_item(monkeypatch:
     assert [item["scenario_code"] for item in lookups] == ["234569261000", ""]
 
 
+async def test_sync_rejects_overlong_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    from platform_common.errors import ApiError
+
+    async def rows(_session: Any) -> list[Any]:
+        return ROWS
+
+    async def nothing(_session: Any) -> None:
+        return None
+
+    async def no_event(_session: Any, **_kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(scenario_sync.repo, "scenario_codes", rows)
+    monkeypatch.setattr(scenario_sync.repo, "lock_scenario_codes", nothing)
+    monkeypatch.setattr(scenario_sync, "enqueue_event", no_event)
+    names = ("industry_l1", "industry_l2", "industry_l3", "scenario_l1_name", "scenario_l2_name", "scenario_l3_name")
+    overlong_item = {
+        "key": "k_long",
+        **dict(zip(names, (*TRAFFIC, "车路云", "车路协同", "长" * 260), strict=True)),
+    }
+
+    session = _Session()
+    results = await scenario_sync.sync(session, Actor(id="policy-service", name="张三"), [overlong_item])  # type: ignore[arg-type]
+    assert len(results) == 1 and results[0]["created"] is False and "超过 255" in results[0]["error"]
+    assert session.added == []
+
+    with pytest.raises(ApiError, match="超过 255") as err:
+        await scenario_sync.sync(_Session(), Actor(id="policy-service", name="张三"), [overlong_item], atomic=True)  # type: ignore[arg-type]
+    assert err.value.http_status == 422
+
+
 async def test_an_existing_scenario_linked_to_a_new_industry_keeps_its_descriptions(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

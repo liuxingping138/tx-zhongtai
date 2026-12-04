@@ -22,10 +22,9 @@ from app.aitag.domain.models import PolicyAiTask
 from app.aitag.domain.rules import INTERPRET_FAILED, NOTE_SEP, OPPORTUNITY_FAILED, clean_content
 from app.aitag.repositories import source
 from app.aitag.repositories import tagging as repo
-from app.common import internal_clients
 from app.common.audit_emit import enqueue_event
 from app.core.database import SessionLocal
-from app.policy.application import scenario_engine
+from app.policy.application import scenario_engine, scenario_rows
 from app.policy.domain.fields import DATA_STATUS_PENDING, POLICY_TITLE_MAX
 from app.policy.domain.models import YES, BaseTag, Interpretation
 from app.policy.domain.models import untouched_ai_row as untouched
@@ -65,17 +64,21 @@ async def _prompt_rows(tags: list[BaseTag], max_chars: int) -> list[dict[str, st
 async def _codes(results: list[dict[str, Any]]) -> dict[str, dict[str, str]]:
     """模型说「不是新增」的场景去码表查编码：六级名称对上，或按一级行业对上通用场景。"""
 
-    items = []
+    key_to_pair: dict[str, scenario_rows.Pair] = {}
     for index, result in enumerate(results):
         for position, item in enumerate(result.get("items") or []):
             values = rules.interpretation_values(item)
             if values["is_new_scenario"] == "否":
-                names = dict(zip(rules.LEVEL_FIELDS, rules.scenario_names(values), strict=True))
-                items.append({"key": f"{index}:{position}", **names})
-    if not items:
+                six = rules.scenario_names(values)
+                key_to_pair[f"{index}:{position}"] = ((six[0], six[1], six[2]), (six[3], six[4], six[5]))
+    if not key_to_pair:
         return {}
-    found = await internal_clients.codebook("POST", "/internal/v1/scenarios/lookup", json={"items": items})
-    return {str(item["key"]): item for item in found if item.get("industry_scenario_code")}
+    found = await scenario_rows.lookup(list(key_to_pair.values()))
+    return {
+        key: item
+        for key, pair in key_to_pair.items()
+        if (item := found.get(pair)) and item.get("industry_scenario_code")
+    }
 
 
 def _new_row(

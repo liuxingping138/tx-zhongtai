@@ -6,6 +6,7 @@ from datetime import date, datetime
 from decimal import Decimal
 
 from platform_common.filters import contains_ilike
+from platform_common.queries import IN_CHUNK_SIZE, scalars_in_chunks
 from sqlalchemy import ColumnElement, ScalarSelect, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -212,10 +213,17 @@ async def interpretations_by_source_ids(
     return grouped
 
 
-async def taken_relation_keys(session: AsyncSession, keys: list[str]) -> set[str]:
+async def taken_relation_keys(session: AsyncSession, keys: list[str], *, chunk_size: int = IN_CHUNK_SIZE) -> set[str]:
     if not keys:
         return set()
-    return set(await session.scalars(select(Interpretation.relation_key).where(Interpretation.relation_key.in_(keys))))
+    return set(
+        await scalars_in_chunks(
+            session,
+            set(keys),
+            lambda chunk: select(Interpretation.relation_key).where(Interpretation.relation_key.in_(chunk)),
+            chunk_size=chunk_size,
+        )
+    )
 
 
 async def delete_rows(session: AsyncSession, rows: list[Interpretation]) -> None:

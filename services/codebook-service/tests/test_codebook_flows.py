@@ -40,14 +40,24 @@ def _events(monkeypatch: pytest.MonkeyPatch, module: Any) -> list[str]:
     return events
 
 
-def _parsed(monkeypatch: pytest.MonkeyPatch, module: Any, rows: list[dict[str, str]]) -> dict[str, Any]:
+def _parsed(
+    monkeypatch: pytest.MonkeyPatch,
+    module: Any,
+    rows: list[dict[str, str]],
+    *,
+    fields: set[str] | None = None,
+) -> dict[str, Any]:
     captured: dict[str, Any] = {}
 
     async def encode(_columns: object, skipped: list[dict[str, str]]) -> bytes:
         captured["skipped"] = skipped
         return b"skipped"
 
-    monkeypatch.setattr(module, "parse_sheet_async", AsyncMock(return_value=rows))
+    if hasattr(module, "parse_sheet_with_fields_async"):
+        present = fields if fields is not None else {key for row in rows for key in row}
+        monkeypatch.setattr(module, "parse_sheet_with_fields_async", AsyncMock(return_value=(rows, present)))
+    else:
+        monkeypatch.setattr(module, "parse_sheet_async", AsyncMock(return_value=rows))
     monkeypatch.setattr(module, "encode_skipped_file_async", encode)
     return captured
 
@@ -123,6 +133,37 @@ class TestPolicyTypes:
         assert existing.version == 2 and same.version == 1 and len(session.added) == 1
         # 旧版 Excel 没有优先级列（读成空串）不清掉已填的；填了值就照常更新。
         assert (existing.priority, same.priority, reprioritized.priority) == ("P1", "P2", "P0")
+
+    async def test_import_partial_columns_preserves_omitted_columns(
+        self, env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """仅含「政策类型 + 优先级」两列导入时，不清空已有记录的 seq_no 和 definition；空单元格不覆盖原值。"""
+
+        target = _stamp(PolicyType, seq_no="01", type_name="信息化建设类", definition="已有定义", priority="P2")
+        keep_empty = _stamp(PolicyType, seq_no="02", type_name="工业制造类", definition="工业定义", priority="P1")
+        by_name = {"信息化建设类": target, "工业制造类": keep_empty}
+        monkeypatch.setattr(
+            policy_types.repo, "get_by_name", AsyncMock(side_effect=lambda _s, name, **_: by_name.get(name))
+        )
+        captured = _parsed(
+            monkeypatch,
+            policy_types,
+            [
+                {"seq_no": "", "type_name": "信息化建设类", "definition": "", "priority": "P0"},
+                {"seq_no": "", "type_name": "工业制造类", "definition": "", "priority": ""},
+            ],
+            fields={"type_name", "priority"},
+        )
+        result = await policy_types.import_policy_types(_Session(), ACTOR, b"")  # type: ignore[arg-type]
+        assert (result["inserted"], result["updated"], result["skipped"]) == (0, 1, 1)
+        assert (target.seq_no, target.definition, target.priority, target.version) == ("01", "已有定义", "P0", 2)
+        assert (keep_empty.seq_no, keep_empty.definition, keep_empty.priority, keep_empty.version) == (
+            "02",
+            "工业定义",
+            "P1",
+            1,
+        )
+        assert captured["skipped"][0]["skip_reason"] == "内容无变化"
 
     async def test_export_is_capped_before_any_query(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(policy_types.repo, "count_filtered", AsyncMock(return_value=10**7))

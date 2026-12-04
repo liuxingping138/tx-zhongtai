@@ -70,6 +70,16 @@ class _Session:
         self.executed.append(stmt)
         return self._scalar_val
 
+    async def scalars(self, stmt: Any) -> Any:
+        self.executed.append(stmt)
+        scalars_val = self._scalars_val
+
+        class _Scalars:
+            def all(self) -> list[Any]:
+                return list(scalars_val)
+
+        return _Scalars()
+
     async def execute(self, stmt: Any) -> Any:
         self.executed.append(stmt)
         scalars_val = self._scalars_val
@@ -327,6 +337,30 @@ async def test_repository_queries_and_options() -> None:
     assert opts == {"options": {"name": {"items": ["集团", "北京市"], "truncated": False}}}
     found = await options_repo.search_thinktank_dict_options(opt_session, "provinces", field="name", keyword="北")  # type: ignore[arg-type]
     assert found == ["集团", "北京市"]
+
+
+async def test_existing_names_chunks_large_input(monkeypatch: pytest.MonkeyPatch) -> None:
+    from platform_common import queries
+
+    orig_iter = queries.iter_chunks
+    monkeypatch.setattr(queries, "iter_chunks", lambda values, *, chunk_size=3: orig_iter(values, chunk_size=3))
+
+    chunk_sizes: list[int] = []
+
+    class _ChunkSession:
+        async def scalars(self, stmt: Any) -> Any:
+            vals = next(v for v in stmt.compile().params.values() if isinstance(v, list))
+            chunk_sizes.append(len(vals))
+
+            class _Scalars:
+                def all(self) -> list[str]:
+                    return [v for v in vals if v in {"n1", "n6"}]
+
+            return _Scalars()
+
+    got = await repo.existing_names(_ChunkSession(), "provinces", [f"n{i}" for i in range(8)])  # type: ignore[arg-type]
+    assert len(chunk_sizes) == 3 and max(chunk_sizes) <= 3
+    assert got == {"n1", "n6"}
 
 
 def _override_all_routes_for_test() -> None:

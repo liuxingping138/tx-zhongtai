@@ -105,3 +105,30 @@ async def test_abnormal_site_expansion_keeps_abnormal_status(rows: list[Source])
     assert result.added == 1
     assert abn.crawler_status == "异常"
     assert added[0].crawler_status == "异常" and added[0].online_date == ""
+
+
+async def test_promoted_convert_uses_own_internal_id_without_false_conflict(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """原 CONVERT 冲突被丢弃后，后续 CREATE 升级为 CONVERT 时若内部 ID 正是原行自己的 ID，不应误判冲突。"""
+
+    from app.crawlconfig.domain.expand import CONVERT, CREATE, Step
+    from app.policy.application.region import make_internal_id
+
+    own_id = make_internal_id("某局", "北京市", "", "通知公告")
+    conflict_id = make_internal_id("某局", "北京市", "", "政策法规")
+    row = _row("11010100010", "通知公告")
+    row.internal_id = own_id
+    r1 = ColumnRule("r1", "11010100010", "政策法规", "https://a.gov.cn/1", date(2026, 10, 28))
+    r2 = ColumnRule("r2", "11010100010", "通知公告", "https://a.gov.cn/2", date(2026, 10, 29))
+
+    async def fake_taken(_session: Any, _ids: Any) -> set[str]:
+        return {conflict_id, own_id}
+
+    monkeypatch.setattr(repo, "taken_internal_ids", fake_taken)
+    kept, conflicts = await expand_app._without_conflicts(
+        None,  # type: ignore[arg-type]
+        [Step(CONVERT, r1, row), Step(CREATE, r2, row)],
+    )
+    assert len(conflicts) == 1 and conflicts[0][0].rule.rule_id == "r1"
+    assert len(kept) == 1 and kept[0].kind == CONVERT and kept[0].rule.rule_id == "r2"

@@ -519,3 +519,38 @@ async def test_interpret_batches_pass_the_latest_answer_retag_time(
     await interpreting.interpret_step(uuid.uuid4(), CONFIG, pipeline.Spend(limit=Decimal(10), before=Decimal(0)))  # type: ignore[arg-type]
     assert seen == [later]
     assert interpreting._fresh_after([plain]) is None
+
+
+async def test_codes_chunks_over_5000_rows_and_returns_all_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    """超过 5000 条非新增场景行应复用 scenario_rows.lookup 去重分片查询，并按 index:position 完整回填。"""
+
+    chunk_sizes: list[int] = []
+
+    async def chunked_codebook(_method: str, path: str, **kwargs: Any) -> list[dict[str, str]]:
+        assert path == "/internal/v1/scenarios/lookup"
+        items = kwargs["json"]["items"]
+        chunk_sizes.append(len(items))
+        return [
+            {
+                "key": item["key"],
+                "industry_code": "01",
+                "scenario_code": item["scenario_l2_name"],
+                "industry_scenario_code": f"01-{item['scenario_l2_name']}",
+            }
+            for item in items
+        ]
+
+    monkeypatch.setattr(internal_clients, "codebook", chunked_codebook)
+    # 5005 个唯一场景 + 10 个重复场景 + 1 个新增场景 = 5016 行
+    items = [_answer("数字政府", f"S{i}", "否") for i in range(5005)]
+    items.extend(_answer("数字政府", f"S{i}", "否") for i in range(10))
+    items.append(_answer("城市大脑", "", "是"))
+    results = [{"items": items}]
+
+    codes = await interpreting._codes(results)
+    assert chunk_sizes == [5000, 5]
+    assert len(codes) == 5015
+    assert codes["0:0"]["industry_scenario_code"] == "01-S0"
+    assert codes["0:5004"]["industry_scenario_code"] == "01-S5004"
+    assert codes["0:5005"]["industry_scenario_code"] == "01-S0"
+    assert "0:5015" not in codes

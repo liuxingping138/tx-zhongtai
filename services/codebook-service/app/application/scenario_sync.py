@@ -6,12 +6,13 @@ from typing import Any
 
 from platform_common.actors import Actor
 from platform_common.clock import utcnow
+from platform_common.columns import overlong_reasons, string_lengths
 from platform_common.errors import ApiError, ErrorCode
 from platform_common.similarity import similarity_level
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.application.audit_emit import enqueue_event
-from app.domain.fields import ENRICH_PENDING
+from app.domain.fields import ENRICH_PENDING, SCENARIO_COLUMNS
 from app.domain.models import SCENARIO_FIELDS, Scenario, content_hash
 from app.domain.scenario_codes import NEW_MARK, CodeBook, Codes, ScenarioItem
 from app.domain.scenario_similarity import ScenarioNodes
@@ -142,6 +143,21 @@ def _new_row(
     )
 
 
+SCENARIO_LENGTHS = string_lengths(Scenario)
+
+
+def _overlong_item(item: ScenarioItem) -> list[str]:
+    values = {
+        "industry_l1": item.industry[0],
+        "industry_l2": item.industry[1],
+        "industry_l3": item.industry[2],
+        "scenario_l1_name": item.scenario[0],
+        "scenario_l2_name": item.scenario[1],
+        "scenario_l3_name": item.scenario[2],
+    }
+    return overlong_reasons(values, SCENARIO_COLUMNS, SCENARIO_LENGTHS)
+
+
 async def sync(
     session: AsyncSession, caller: Actor, items: list[dict[str, Any]], *, atomic: bool = False
 ) -> list[dict[str, Any]]:
@@ -155,6 +171,11 @@ async def sync(
     for raw in items:
         key = str(raw.get("key") or "")
         item = _item(raw)
+        if too_long := _overlong_item(item):
+            msg = "、".join(too_long)
+            errors.append(msg)
+            results.append(_codes_out(key, None, created=False, error=msg))
+            continue
         try:
             codes, is_new = book.assign(item)
         except ValueError as exc:

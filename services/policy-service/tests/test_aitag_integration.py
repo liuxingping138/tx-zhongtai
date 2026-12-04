@@ -158,9 +158,10 @@ async def test_rows_not_run_before_the_cost_limit_are_read_again_next_time(monke
     _serve(monkeypatch, ROWS, FakeAi({"c1": "资金扶持类", "c2": None, "c3": "资金扶持类"}))
     await tagging.run_batch(uuid.uuid4(), "type")
     config, tags, runs = await _state()
-    # c3 虽然答了，但排在没执行的 c2 后面：进度只到 c1，下批从 c2 重读，c3 再打一次也只是更新。
-    assert set(tags) == {"c1"} and (config.cursor_date, config.cursor_content_id) == (DAY, "c1")
-    assert "剩余 2 条下批接着打" in runs[0].note
+    # c3 已经答好（钱花了）照样落库，但排在没执行的 c2 后面：进度只到 c1，下批从 c2 重读并按已打标跳过 c3。
+    assert set(tags) == {"c1", "c3"} and (config.cursor_date, config.cursor_content_id) == (DAY, "c1")
+    assert runs[0].tagged_rows == 2 and runs[0].source_to == f"{DAY.isoformat()} c1"
+    assert "剩余 1 条下批接着打" in runs[0].note
 
 
 async def test_nothing_is_read_once_today_s_budget_is_spent(monkeypatch: pytest.MonkeyPatch) -> None:

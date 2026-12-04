@@ -7,7 +7,7 @@ from platform_common.actors import Actor
 from platform_common.clock import format_beijing, utcnow
 from platform_common.columns import overlong_reasons, string_lengths
 from platform_common.errors import ApiError, ErrorCode, NotFoundError, VersionConflictError
-from platform_common.excel import build_workbook_async, encode_skipped_file_async, parse_sheet_async
+from platform_common.excel import build_workbook_async, encode_skipped_file_async, parse_sheet_with_fields_async
 from platform_common.filters import Filters, FilterValue
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -149,7 +149,7 @@ async def update_policy_type(
 
 
 async def import_policy_types(session: AsyncSession, actor: Actor, content: bytes) -> dict[str, Any]:
-    parsed = await parse_sheet_async(content, POLICY_TYPE_COLUMNS, subject="码表")
+    parsed, present_fields = await parse_sheet_with_fields_async(content, POLICY_TYPE_COLUMNS, subject="码表")
     inserted = 0
     updated = 0
     skipped_rows: list[dict[str, str]] = []
@@ -181,11 +181,9 @@ async def import_policy_types(session: AsyncSession, actor: Actor, content: byte
             )
             inserted += 1
             continue
-        # 旧版 Excel 没有「优先级」列，读出来是空串；不能因此把已填的优先级清掉。
-        keep_priority = not item.get("priority", "").strip()
-        changed = _apply_fields(
-            row, {key: value for key, value in item.items() if not (keep_priority and key == "priority")}
-        )
+        # 只更新表头里出现且单元格非空的列：缺失列保留原值，空单元格沿用不改口径。
+        updates = {key: value for key, value in item.items() if key in present_fields and (value or "").strip()}
+        changed = _apply_fields(row, updates)
         if not changed:
             skipped_rows.append({**item, "skip_reason": "内容无变化"})
             continue

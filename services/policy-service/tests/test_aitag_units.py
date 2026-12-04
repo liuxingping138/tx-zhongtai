@@ -1403,6 +1403,51 @@ async def test_rows_answered_after_an_unfinished_one_are_written_but_the_cursor_
     assert (config.cursor_date, config.cursor_content_id) == (DAY, "c0")
 
 
+async def test_tag_reports_resume_cursor_and_remaining_count_for_unfinished_middle_row(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    updates: list[dict[str, Any]] = []
+
+    async def fake_types() -> list[str]:
+        return ["资金扶持类"]
+
+    async def fake_update(_run_id: uuid.UUID, **values: Any) -> None:
+        updates.append(values)
+
+    async def fake_ask(*_: Any, **__: Any) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        return {"status": "done", "error_message": ""}, [
+            {"source_id": "c1", "items": [{"政策类型名称": "资金扶持类"}], "error": ""},
+            {"source_id": "c2", "items": [], "error": "未执行（任务停止或中断）"},
+            {"source_id": "c3", "items": [{"政策类型名称": "资金扶持类"}], "error": ""},
+        ]
+
+    async def fake_save(*_: Any, **__: Any) -> dict[str, int]:
+        return {"processed": 2, "resume": 1, "tagged": 2, "failed": 0, "duplicate": 0}
+
+    monkeypatch.setattr(tagging.source, "read_contents", lambda ids: dict.fromkeys(ids, ""))
+    monkeypatch.setattr(tagging, "policy_type_names", fake_types)
+    monkeypatch.setattr(tagging, "update_run", fake_update)
+    monkeypatch.setattr(tagging, "ask", fake_ask)
+    monkeypatch.setattr(tagging, "_save_types", fake_save)
+
+    rows = [
+        {"content_id": "c1", "name": "政策1", "collect_date": DAY},
+        {"content_id": "c2", "name": "政策2", "collect_date": DAY},
+        {"content_id": "c3", "name": "政策3", "collect_date": DAY + timedelta(days=1)},
+    ]
+    config = SimpleNamespace(prompt_id="p" * 32, content_max_chars=0)
+    note = await tagging._tag(
+        uuid.uuid4(),
+        config,  # type: ignore[arg-type]
+        pipeline.Spend(limit=Decimal(10), before=Decimal(0)),
+        rows,
+        retag=False,
+        start=(DAY, ""),
+    )
+    assert updates[-1] == {"tagged_rows": 2, "type_failed": 0, "source_to": f"{DAY.isoformat()} c1"}
+    assert "写入基础标签 2 条" in note and "剩余 1 条下批接着打" in note
+
+
 def test_retag_needs_the_ai_tagging_permission_too() -> None:
     """重打会让下一批强制重问、要花钱：除了基础标签编辑权，还要「政策AI打标」可管理（和改设置、立即执行同一道授权）。"""
 

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import uuid
 from collections.abc import Collection
 from datetime import date, datetime
 
 from platform_common.actors import Actor
-from sqlalchemy import func, or_, select
+from platform_common.queries import IN_CHUNK_SIZE, iter_chunks, scalars_in_chunks
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.policy.domain.fields import CRAWLER_STATUS_ONLINE, CRAWLER_STATUS_PENDING
@@ -14,7 +16,13 @@ from app.policy.domain.models import Source
 
 
 async def apply_rule_dates(
-    session: AsyncSession, first_dates: dict[str, date], *, now: datetime, actor: Actor, placeholder: str = ""
+    session: AsyncSession,
+    first_dates: dict[str, date],
+    *,
+    now: datetime,
+    actor: Actor,
+    placeholder: str = "",
+    chunk_size: int = IN_CHUNK_SIZE,
 ) -> tuple[list[str], list[str]]:
     """规则表里有的网站：未爬、没填状态的改成已爬；已爬的上线时间对齐成规则创建日期。异常和其他人工状态不动。
 
@@ -30,18 +38,37 @@ async def apply_rule_dates(
         return [], []
     statuses = (*CRAWLER_STATUS_PENDING, CRAWLER_STATUS_ONLINE)
     # 只管按网站一行的：按栏目展开的行有自己那条规则的日期（见 crawlconfig.domain.expand）。
-    rows = (
-        await session.scalars(
+    # 先按网站编码分片取回主键并排序，再按主键分片加锁，避开 asyncpg 32,767 参数上限且保持全局主键锁序。
+    candidate_ids: list[uuid.UUID] = sorted(
+        set(
+            await scalars_in_chunks(
+                session,
+                first_dates.keys(),
+                lambda chunk: select(Source.id).where(
+                    Source.site_code.in_(chunk), Source.crawler_status.in_(statuses), Source.rule_id == ""
+                ),
+                chunk_size=chunk_size,
+            )
+        )
+    )
+    rows: list[Source] = await scalars_in_chunks(
+        session,
+        candidate_ids,
+        lambda chunk: (
             select(Source)
-            .where(Source.site_code.in_(first_dates), Source.crawler_status.in_(statuses), Source.rule_id == "")
+            .where(Source.id.in_(chunk), Source.crawler_status.in_(statuses), Source.rule_id == "")
             .order_by(Source.id)
             .with_for_update()
-        )
-    ).all()
+        ),
+        chunk_size=chunk_size,
+    )
     marked: list[str] = []
     redated: list[str] = []
     for row in rows:
-        target = first_dates[row.site_code].isoformat()
+        rule_day = first_dates.get(row.site_code)
+        if rule_day is None:
+            continue
+        target = rule_day.isoformat()
         seen = row.rule_date
         # 记下见过的最早规则日期：只记不改版本号，页面上的编辑不会因为它撞版本。
         row.rule_date = min(seen, target) if seen else target
@@ -61,16 +88,25 @@ async def apply_rule_dates(
     return sorted(marked), sorted(redated)
 
 
-async def count_known(session: AsyncSession, codes: set[str]) -> int:
+async def count_known(session: AsyncSession, codes: set[str], *, chunk_size: int = IN_CHUNK_SIZE) -> int:
     """规则表里的网站编码有几个在信源表里。按栏目展开后一个编码有几行，按编码数。"""
 
     if not codes:
         return 0
-    statement = select(func.count(func.distinct(Source.site_code))).where(Source.site_code.in_(codes))
-    return int(await session.scalar(statement) or 0)
+    total = 0
+    for chunk in iter_chunks(set(codes), chunk_size=chunk_size):
+        statement = select(func.count(func.distinct(Source.site_code))).where(Source.site_code.in_(chunk))
+        total += int(await session.scalar(statement) or 0)
+    return total
 
 
-async def site_rows(session: AsyncSession, codes: Collection[str], rule_ids: Collection[str] = ()) -> list[Source]:
+async def site_rows(
+    session: AsyncSession,
+    codes: Collection[str],
+    rule_ids: Collection[str] = (),
+    *,
+    chunk_size: int = IN_CHUNK_SIZE,
+) -> list[Source]:
     """这些网站编码在信源表里的全部行，加上已经对上这些规则的行，加锁：展开要改原来那行、照抄它新增，和人工编辑互斥。
 
     按规则 ID 也取一遍：规则展开以后爬虫同事改了它的网站编码，只按现在的编码取就看不到已展开的那行，
@@ -79,25 +115,62 @@ async def site_rows(session: AsyncSession, codes: Collection[str], rule_ids: Col
 
     if not codes and not rule_ids:
         return []
-    statement = (
-        select(Source)
-        .where(or_(Source.site_code.in_(set(codes)), Source.rule_id.in_(set(rule_ids))))
-        .order_by(Source.id)
-        .with_for_update()
+    ids: set[uuid.UUID] = set()
+    if codes:
+        ids.update(
+            await scalars_in_chunks(
+                session,
+                set(codes),
+                lambda chunk: select(Source.id).where(Source.site_code.in_(chunk)),
+                chunk_size=chunk_size,
+            )
+        )
+    if rule_ids:
+        ids.update(
+            await scalars_in_chunks(
+                session,
+                set(rule_ids),
+                lambda chunk: select(Source.id).where(Source.rule_id.in_(chunk)),
+                chunk_size=chunk_size,
+            )
+        )
+    return list(
+        await scalars_in_chunks(
+            session,
+            sorted(ids),
+            lambda chunk: select(Source).where(Source.id.in_(chunk)).order_by(Source.id).with_for_update(),
+            chunk_size=chunk_size,
+        )
     )
-    return list((await session.scalars(statement)).all())
 
 
-async def taken_internal_ids(session: AsyncSession, internal_ids: Collection[str]) -> set[str]:
+async def taken_internal_ids(
+    session: AsyncSession, internal_ids: Collection[str], *, chunk_size: int = IN_CHUNK_SIZE
+) -> set[str]:
     if not internal_ids:
         return set()
-    statement = select(Source.internal_id).where(Source.internal_id.in_(set(internal_ids)))
-    return set((await session.scalars(statement)).all())
+    return set(
+        await scalars_in_chunks(
+            session,
+            set(internal_ids),
+            lambda chunk: select(Source.internal_id).where(Source.internal_id.in_(chunk)),
+            chunk_size=chunk_size,
+        )
+    )
 
 
-async def rows_of_sites(session: AsyncSession, site_names: Collection[str]) -> list[Source]:
+async def rows_of_sites(
+    session: AsyncSession, site_names: Collection[str], *, chunk_size: int = IN_CHUNK_SIZE
+) -> list[Source]:
     """这些网站名称下的全部信源（不加锁）：预览时找同一网站里链接相同的另一条信源，提示可能重复。"""
 
     if not site_names:
         return []
-    return list((await session.scalars(select(Source).where(Source.site_name.in_(set(site_names))))).all())
+    return list(
+        await scalars_in_chunks(
+            session,
+            set(site_names),
+            lambda chunk: select(Source).where(Source.site_name.in_(chunk)),
+            chunk_size=chunk_size,
+        )
+    )

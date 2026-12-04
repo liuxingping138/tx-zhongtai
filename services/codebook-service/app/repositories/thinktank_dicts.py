@@ -7,6 +7,7 @@ from collections.abc import Iterable
 from typing import Any
 
 from platform_common.filters import Filters, contains_ilike, filter_values
+from platform_common.queries import scalars_in_chunks
 from sqlalchemy import ColumnElement, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -52,8 +53,15 @@ async def existing_names(session: AsyncSession, dict_type: str, names: Iterable[
     candidates = {item for item in names if item}
     if not candidates:
         return set()
-    stmt = select(ThinktankDict.name).where(ThinktankDict.dict_type == dict_type, ThinktankDict.name.in_(candidates))
-    return set((await session.execute(stmt)).scalars())
+    return set(
+        await scalars_in_chunks(
+            session,
+            candidates,
+            lambda chunk: select(ThinktankDict.name).where(
+                ThinktankDict.dict_type == dict_type, ThinktankDict.name.in_(chunk)
+            ),
+        )
+    )
 
 
 async def list_items(

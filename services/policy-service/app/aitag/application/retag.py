@@ -98,8 +98,13 @@ async def _resolve_tags(
             skipped["手工录入或导入的政策没有源政策，不能重新打标"] += 1
         else:
             source_ids.append(str(interp.source_content_id))
-    for tag in await repo.base_tags_by_source_ids(session, list(dict.fromkeys(source_ids))):
+    found_tags = await repo.base_tags_by_source_ids(session, list(dict.fromkeys(source_ids)))
+    found_source_ids = {str(tag.source_content_id) for tag in found_tags if tag.source_content_id}
+    for tag in found_tags:
         tags[tag.id] = tag
+    for sid in source_ids:
+        if sid not in found_source_ids:
+            skipped["基础标签已删除"] += 1
     return tags, missing
 
 

@@ -57,18 +57,19 @@ async def _without_conflicts(session: AsyncSession, steps: list[Step]) -> tuple[
     conflicts: list[tuple[Step, str]] = []
     dropped_converts: set[uuid.UUID] = set()
     for step in steps:
+        candidate = (
+            Step(CONVERT, step.rule, step.row) if step.kind == CREATE and step.row.id in dropped_converts else step
+        )
         internal_id = wanted.get(step)
-        own = step.kind == CONVERT and step.row.internal_id == internal_id
+        own = candidate.kind == CONVERT and candidate.row.internal_id == internal_id
         if internal_id is not None and not own and (internal_id in taken or repeated[internal_id] > 1):
             conflicts.append((step, INTERNAL_ID_TAKEN))
             if step.kind == CONVERT:
                 dropped_converts.add(step.row.id)
         else:
-            next_step = step
-            if step.kind == CREATE and step.row.id in dropped_converts:
+            if candidate is not step:
                 dropped_converts.remove(step.row.id)
-                next_step = Step(CONVERT, step.rule, step.row)
-            kept.append(next_step)
+            kept.append(candidate)
     return kept, conflicts
 
 

@@ -292,3 +292,23 @@ async def test_answer_retags_record_when_old_answers_stop_being_reusable(tags: d
     tags[typed.id] = typed
     await retag.request(None, ACTOR, [typed.id], "type")  # type: ignore[arg-type]
     assert typed.answer_retag_at is None  # 类型重判整批不沿用（reuse=False），不靠它
+
+
+async def test_retag_records_orphaned_interpretation_with_deleted_base_tag_in_skipped(
+    tags: dict[uuid.UUID, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """解读行有 source_content_id 但对应基础标签已被删除时，不能静默丢弃，应计入 skipped。"""
+
+    orphan = SimpleNamespace(id=uuid.uuid4(), source_content_id="src_deleted")
+
+    async def interps_by_ids(_session: Any, ids: list[uuid.UUID]) -> dict[uuid.UUID, Any]:
+        return {orphan.id: orphan} if orphan.id in ids else {}
+
+    async def by_source_ids(_session: Any, _source_ids: list[str]) -> list[Any]:
+        return []
+
+    monkeypatch.setattr(retag.repo, "interpretations_by_ids", interps_by_ids)
+    monkeypatch.setattr(retag.repo, "base_tags_by_source_ids", by_source_ids)
+    out = await retag.request(SimpleNamespace(), ACTOR, [orphan.id], "interpret")  # type: ignore[arg-type]
+    assert out["queued"] == 0
+    assert out["skipped"] == [{"reason": "基础标签已删除", "count": 1}]

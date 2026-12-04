@@ -12,7 +12,7 @@ from platform_common.actors import Actor
 from platform_common.errors import ApiError, DependencyUnavailableError
 
 from app.common import internal_clients
-from app.policy.application import scenario_decisions, scenario_engine
+from app.policy.application import scenario_batch, scenario_decisions, scenario_engine
 from app.policy.application.region import make_relation_key
 from app.policy.domain import candidates as domain
 from app.policy.domain.candidates import ScenarioCandidate
@@ -79,11 +79,30 @@ class Codebook:
 
 
 class Session:
+    def __init__(self) -> None:
+        self._nested = 0
+
+    def in_nested_transaction(self) -> bool:
+        return self._nested > 0
+
+    def begin_nested(self) -> Any:
+        session = self
+
+        class _Nested:
+            async def __aenter__(self) -> None:
+                session._nested += 1
+
+            async def __aexit__(self, *_: object) -> None:
+                session._nested -= 1
+
+        return _Nested()
+
     async def flush(self) -> None:
         return None
 
     async def commit(self) -> None:
-        return None
+        if self._nested > 0:
+            raise AssertionError("nested transaction must not call session.commit()")
 
     def expire(self, _item: Any) -> None:
         return None
@@ -874,3 +893,40 @@ async def test_sweep_stops_and_rolls_back_while_the_codebook_is_down(
     monkeypatch.setattr(internal_clients, "codebook", down)
     assert await scenario_engine.reapply_decisions() == 0
     assert factory.rolled_back == 1 and row.scenario_state == "待审"
+
+
+async def test_batch_adopt_skips_candidate_with_previous_adopted_name_and_continues(
+    world: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """批量采纳遇到上次单独采纳改过名（adopted_name 非空且未写进码表）的候选时，在保存点内不 commit，
+    返回 409 记入 skipped，其余候选照常采纳完成。"""
+
+    rows = [
+        _row(AIR, ("智慧航空", "智慧机场工程建设管理", "")),
+        _row(HEALTH, ("中医药数智化", "", ""), policy_uid="p2"),
+    ]
+    world.rows = rows
+    await scenario_engine.classify_rows(Session(), rows, NOW)  # type: ignore[arg-type]
+    renamed = world.candidates["新|智慧航空>智慧机场工程建设管理"]
+    normal = world.candidates["新|中医药数智化"]
+    renamed.adopted_name = "上次改过的名"
+
+    async def fake_get(_session: Any, cid: uuid.UUID) -> ScenarioCandidate | None:
+        return next((c for c in world.candidates.values() if c.id == cid), None)
+
+    async def forbid_written_before(*_args: Any, **_kwargs: Any) -> bool:
+        raise AssertionError("batch_adopt should check in_nested_transaction() before _written_before()")
+
+    monkeypatch.setattr(repo, "get", fake_get)
+    monkeypatch.setattr(scenario_decisions, "_written_before", forbid_written_before)
+
+    out = await scenario_batch.batch_adopt(
+        Session(),  # type: ignore[arg-type]
+        ACTOR,
+        [(renamed.id, renamed.version), (normal.id, normal.version)],
+    )
+    assert out["done"] == 1
+    assert len(out["skipped"]) == 1
+    assert "上次单独采纳用过「上次改过的名」，请单个采纳" in out["skipped"][0]["reason"]
+    assert renamed.status == domain.STATUS_PENDING
+    assert normal.status == domain.STATUS_ADOPTED

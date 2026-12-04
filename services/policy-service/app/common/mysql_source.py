@@ -13,6 +13,7 @@ from collections.abc import Callable
 from functools import wraps
 
 import pymysql
+from platform_common.errors import DependencyUnavailableError
 
 from app.core.config import get_settings
 
@@ -51,7 +52,7 @@ def mysql_connect(
 ) -> pymysql.connections.Connection:
     settings = get_settings()
     if not settings.crawler_mysql_host:
-        raise RuntimeError("未配置 POLICY_CRAWLER_MYSQL_HOST，无法读取爬虫库")
+        raise DependencyUnavailableError("未配置 POLICY_CRAWLER_MYSQL_HOST，无法读取爬虫库")
     return pymysql.connect(
         host=settings.crawler_mysql_host,
         port=settings.crawler_mysql_port,

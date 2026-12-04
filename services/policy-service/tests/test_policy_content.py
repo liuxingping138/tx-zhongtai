@@ -173,6 +173,25 @@ async def test_policy_contents_by_source_ids_raises_503_on_source_error(monkeypa
         await policy_content.policy_contents_by_source_ids(["c1"])
 
 
+async def test_policy_contents_by_source_ids_raises_503_when_mysql_unconfigured(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from app.common import mysql_source
+
+    monkeypatch.setattr(mysql_source, "get_settings", lambda: SimpleNamespace(crawler_mysql_host=""))
+    with pytest.raises(DependencyUnavailableError, match="POLICY_CRAWLER_MYSQL_HOST") as exc_info:
+        await policy_content.policy_contents_by_source_ids(["c1"])
+    assert exc_info.value.http_status == 503
+
+    # 非配置类的 RuntimeError 不应被伪装成 503
+    def unexpected_bug(_content_ids: list[str]) -> dict[str, str]:
+        raise RuntimeError("unexpected internal bug")
+
+    monkeypatch.setattr(source, "read_contents_for_page", unexpected_bug)
+    with pytest.raises(RuntimeError, match="unexpected internal bug"):
+        await policy_content.policy_contents_by_source_ids(["c1"])
+
+
 async def test_attach_policy_contents(monkeypatch: pytest.MonkeyPatch) -> None:
     events: list[str] = []
 
