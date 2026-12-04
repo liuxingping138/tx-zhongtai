@@ -107,6 +107,7 @@ policy 和 codebook 的基础设施代码高度重复，已统一下沉。**新�
 | 鉴权依赖 | `service_authz.py` | 绑定服务名与 Settings |
 | 审计入队与投递 | `audit_emit.py` 的 `AuditEmitter` | 本服务的 `_EVENT_META` |
 | 筛选项预览与搜索 | `options.py` | 字段映射表 |
+| 大集合 `IN` 查询分片 | `queries.py` | 无 |
 | 每日定时任务（队列、leader、重试、页面接口） | `scheduler/` | 三张表的 model、登记的 `Job` |
 
 ### 分层
