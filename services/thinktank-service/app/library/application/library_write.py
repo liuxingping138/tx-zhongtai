@@ -131,7 +131,7 @@ async def upload_file(
     cleaned = normalize_library_values(spec, payload.metadata)
     content = payload.content
     raw_title = cleaned.get(spec.title_field, "")
-    title = sanitize_title(raw_title) if raw_title else clean_name
+    title = sanitize_title(raw_title) or clean_name
     cleaned[spec.title_field] = title
     _raise_if_invalid(spec, cleaned)
 

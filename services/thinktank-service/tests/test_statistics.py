@@ -422,3 +422,32 @@ def test_every_literal_audit_event_is_registered() -> None:
         for name in re.findall(r'event_type="(thinktank\.[a-z_.]+)"', path.read_text(encoding="utf-8"))
     }
     assert used and used <= set(_EVENT_META), sorted(used - set(_EVENT_META))
+
+
+async def test_export_filenames_include_custom_date_range(monkeypatch: pytest.MonkeyPatch) -> None:
+    from urllib.parse import unquote
+
+    from app.statistics.api import routes
+
+    monkeypatch.setattr(routes, "export_statistics_excel", AsyncMock(return_value=b"xlsx"))
+    monkeypatch.setattr(routes, "export_statistics_ppt", AsyncMock(return_value=b"pptx"))
+    session = AsyncMock()
+    custom_q = StatisticsQuery(
+        library="reports",
+        granularity="week",
+        preset="30d",
+        date_from=date(2026, 3, 1),
+        date_to=date(2026, 1, 15),
+    )
+    xlsx_res = await routes.statistics_export(actor=_actor(), session=session, query=custom_q, visible=lambda *_: True)
+    pptx_res = await routes.statistics_export_ppt(
+        actor=_actor(), session=session, query=custom_q, visible=lambda *_: True
+    )
+    assert "智库统计简报_reports_2026-01-15_2026-03-01.xlsx" in unquote(xlsx_res.headers["Content-Disposition"])
+    assert "智库统计汇报_2026-01-15_2026-03-01.pptx" in unquote(pptx_res.headers["Content-Disposition"])
+
+    preset_q = StatisticsQuery(library="all", granularity="week", preset="7d")
+    xlsx_preset = await routes.statistics_export(
+        actor=_actor(), session=session, query=preset_q, visible=lambda *_: True
+    )
+    assert "智库统计简报_all_7d.xlsx" in unquote(xlsx_preset.headers["Content-Disposition"])

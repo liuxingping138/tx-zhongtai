@@ -344,3 +344,28 @@ async def test_stream_office_preview_cache_and_fallback(monkeypatch: pytest.Monk
         session, actor=ACTOR, access=FULL_ACCESS, file_id=row2.id, for_download=False
     )
     assert res3.media_type.startswith("text/plain")
+
+
+async def test_convert_once_catches_oserror_marks_failed_and_returns_none(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """_run_soffice 拉起进程或写临时目录遇 OSError 时应记失败标记并返回 None，不抛 500。"""
+
+    marked: list[tuple[str, str]] = []
+
+    async def fake_mark_failed(cache_dir: str, cache_key: str) -> None:
+        marked.append((cache_dir, cache_key))
+
+    async def write_ok(dest: Path) -> bool:
+        await asyncio.to_thread(dest.write_bytes, b"pptx")
+        return True
+
+    async def boom(*_args: Any, **_kwargs: Any) -> Path | None:
+        raise OSError("No space left on device")
+
+    monkeypatch.setattr(office_preview, "_run_soffice", boom)
+    monkeypatch.setattr(office_preview.preview_cache, "mark_failed", fake_mark_failed)
+    slot = office_preview._CacheSlot(str(tmp_path), "k-oserr", 1024 * 1024)
+    result = await office_preview._convert_once("/usr/bin/soffice", write_ok, "PPTX", slot, 10.0)
+    assert result is None
+    assert marked == [(str(tmp_path), "k-oserr")]

@@ -710,3 +710,23 @@ async def test_library_tag_import_version_check_and_duplicate_titles(
     monkeypatch.setattr(export_import.repo, "ids_by_title", AsyncMock(return_value=[uuid.uuid4(), uuid.uuid4()]))
     status, reason = await _import({spec.title_field: "同名", "remark": "x"})
     assert status == "skipped" and reason is not None and "文件ID" in reason
+
+
+@pytest.mark.parametrize("spec", [REPORT_SPEC, PROPOSAL_SPEC])
+async def test_upload_falls_back_to_filename_when_sanitized_title_is_empty(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, spec: LibrarySpec
+) -> None:
+    """标题仅含 '..' 或控制字符、清洗后为空时，回退使用清洗后的文件名，不持久化空标题。"""
+
+    monkeypatch.setattr(library_write, "get_settings", lambda: preview_settings(tmp_path))
+    _hook_events(monkeypatch, library_write)
+    monkeypatch.setattr(library_write.repo, "add_op_log", AsyncMock())
+    session = _Session()
+    created = await library_write.upload_file(
+        session,  # type: ignore[arg-type]
+        spec,
+        actor=ACTOR,
+        access=FULL_LIB_ACCESS,
+        payload=UploadPayload(filename="年度报告.pdf", content=b"%PDF-1.7", metadata={spec.title_field: ".."}),
+    )
+    assert created[spec.title_field] == "年度报告.pdf"

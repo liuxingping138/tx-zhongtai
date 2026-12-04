@@ -93,6 +93,15 @@ async def document_peek(
     return success_json(data)
 
 
+def _export_range_tag(query: StatisticsQuery) -> str:
+    if query.date_from is not None and query.date_to is not None:
+        start_day, end_day = (
+            (query.date_from, query.date_to) if query.date_from <= query.date_to else (query.date_to, query.date_from)
+        )
+        return f"{start_day.isoformat()}_{end_day.isoformat()}"
+    return query.preset
+
+
 @router.get("/export")
 @classified(SecurityClass.RESOURCE_AUTHORIZED)
 async def statistics_export(
@@ -103,7 +112,7 @@ async def statistics_export(
 ) -> Response:
     payload = await export_statistics_excel(session, actor=actor, query=query, visible=visible)
     await session.commit()
-    filename = f"智库统计简报_{query.library}_{query.preset}.xlsx"
+    filename = f"智库统计简报_{query.library}_{_export_range_tag(query)}.xlsx"
     encoded = quote(filename)
     return Response(
         content=payload,
@@ -122,7 +131,7 @@ async def statistics_export_ppt(
 ) -> Response:
     payload = await export_statistics_ppt(session, actor=actor, query=query, visible=visible)
     await session.commit()
-    filename = f"智库统计汇报_{query.preset}.pptx"
+    filename = f"智库统计汇报_{_export_range_tag(query)}.pptx"
     encoded = quote(filename)
     return Response(
         content=payload,

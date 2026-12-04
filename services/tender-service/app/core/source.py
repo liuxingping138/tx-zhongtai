@@ -82,7 +82,7 @@ def _acquire_connection(
             # 坏了就关掉，下面按新连接重新建、重新设只读。
             candidate.ping(reconnect=False)
             return candidate
-        except pymysql.MySQLError:
+        except (pymysql.MySQLError, OSError):
             with contextlib.suppress(Exception):
                 candidate.close()
     settings = get_settings()
@@ -124,7 +124,7 @@ def source_reader(*, counting: bool = False) -> Iterator[Reader]:
         except (pymysql.MySQLError, OSError):
             broken = True
             raise
-    except pymysql.MySQLError as exc:
+    except (pymysql.MySQLError, OSError) as exc:
         broken = True
         raise DependencyUnavailableError("招中标源库查询失败或超时，请缩小筛选范围后重试") from exc
     finally:

@@ -116,29 +116,30 @@ class _CacheSlot:
 async def _convert_once(
     binary: str, write_source: SourceWriter, ext: str, slot: _CacheSlot, limit_seconds: float
 ) -> Path | None:
-    with tempfile.TemporaryDirectory(prefix="tt-office-") as tmp:
-        tmp_root = Path(tmp)
-        input_path = tmp_root / f"source.{ext.lower()}"
-        out_dir = tmp_root / "out"
-        out_dir.mkdir()
-        if not await write_source(input_path):
-            return None  # 源文件不存在不算转换失败，不记失败标记
-        pdf_path = await _run_soffice(binary, input_path, out_dir, tmp_root / "profile", limit_seconds)
-        if pdf_path is None:
-            await preview_cache.mark_failed(slot.cache_dir, slot.cache_key)
-            return None
-        try:
+    try:
+        with tempfile.TemporaryDirectory(prefix="tt-office-") as tmp:
+            tmp_root = Path(tmp)
+            input_path = tmp_root / f"source.{ext.lower()}"
+            out_dir = tmp_root / "out"
+            out_dir.mkdir()
+            if not await write_source(input_path):
+                return None  # 源文件不存在不算转换失败，不记失败标记
+            pdf_path = await _run_soffice(binary, input_path, out_dir, tmp_root / "profile", limit_seconds)
+            if pdf_path is None:
+                with contextlib.suppress(OSError):
+                    await preview_cache.mark_failed(slot.cache_dir, slot.cache_key)
+                return None
             if slot.optimize is not None:
                 pdf_path = await pdf_optimize.optimize_file(pdf_path, tmp_root, slot.optimize, force_compress=True)
             return await preview_cache.store(pdf_path, slot.cache_dir, slot.cache_key, max_bytes=slot.max_bytes)
-        except preview_cache.FileDeletedError:
-            raise  # 转换途中文件被删：不是失败，不记失败标记
-        except OSError as exc:
-            # 写缓存失败（如磁盘满）、起不了 gs / qpdf：记失败标记，10 分钟内回摘要，不再每打开一次就占名额重转
-            logger.warning("office_preview_cache_failed", error=str(exc))
-            with contextlib.suppress(OSError):
-                await preview_cache.mark_failed(slot.cache_dir, slot.cache_key)
-            return None
+    except preview_cache.FileDeletedError:
+        raise  # 转换途中文件被删：不是失败，不记失败标记
+    except OSError as exc:
+        # 临时目录、写源文件、拉起 soffice / gs / qpdf 或写缓存失败（如磁盘满）：记失败标记，10 分钟内回摘要
+        logger.warning("office_preview_convert_failed", error=str(exc))
+        with contextlib.suppress(OSError):
+            await preview_cache.mark_failed(slot.cache_dir, slot.cache_key)
+        return None
 
 
 async def convert_office_to_pdf(

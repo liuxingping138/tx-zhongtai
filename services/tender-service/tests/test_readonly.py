@@ -678,8 +678,8 @@ async def test_forbidden_sql_and_source_pool(monkeypatch) -> None:
     with pytest.raises(NotFoundError, match="missing"), source.source_reader():
         raise NotFoundError("missing")
     fresh_conn.close.assert_not_called()
-    # 网络/驱动异常（OSError / MySQLError）才会标记连接损坏并关闭
-    with pytest.raises(OSError, match="socket reset"), source.source_reader():
+    # 网络/驱动异常（OSError / MySQLError）才会标记连接损坏并关闭，且统一转为 503
+    with pytest.raises(DependencyUnavailableError), source.source_reader():
         raise OSError("socket reset")
     fresh_conn.close.assert_called_once()
     source.clear_pool()
@@ -987,3 +987,26 @@ def test_source_reader_bounded_semaphore_rejects_when_saturated(monkeypatch):
     with pytest.raises(DependencyUnavailableError, match="连接繁忙"), source.source_reader():
         pass
     fake_sem.release.assert_not_called()
+
+
+def test_source_reader_turns_socket_oserror_into_503(monkeypatch):
+    source.clear_pool()
+    settings = Settings(mysql_host="127.0.0.1", mysql_connect_timeout=1)
+    monkeypatch.setattr(source, "get_settings", lambda: settings)
+
+    # 1. 建立连接时底层 socket 抛 OSError
+    monkeypatch.setattr(pymysql, "connect", MagicMock(side_effect=OSError("network unreachable")))
+    with pytest.raises(DependencyUnavailableError) as err, source.source_reader():
+        pass
+    assert err.value.http_status == 503
+
+    # 2. 查询过程中底层 socket 抛 OSError：转 503 且关闭损坏连接
+    conn = MagicMock()
+    cursor = MagicMock()
+    cursor.execute.side_effect = OSError("connection reset by peer")
+    conn.cursor.return_value.__enter__.return_value = cursor
+    monkeypatch.setattr(source, "_acquire_connection", lambda *_a, **_kw: conn)
+    with pytest.raises(DependencyUnavailableError) as err2, source.source_reader() as reader:
+        reader.select("SELECT 1")
+    assert err2.value.http_status == 503
+    conn.close.assert_called_once()
