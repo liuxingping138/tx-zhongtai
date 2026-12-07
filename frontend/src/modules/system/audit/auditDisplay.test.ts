@@ -3,13 +3,23 @@ import { describe, expect, it } from 'vitest'
 import { changeView, errorText, sourceLabel, summaryText, targetText, valueText } from './auditDisplay'
 
 describe('summaryText', () => {
-  it('去掉和人员列重复的操作人、看不懂的 ID', () => {
+  it('去掉和人员列重复的操作人、标准 UUID 与 32 位十六进制 ID', () => {
     const row = { summary: '修改用户 / 张三 / 3f2a1b4c-1111-2222-3333-444455556666', actor_name_snapshot: '张三' }
     expect(summaryText(row)).toBe('修改用户')
+    expect(summaryText({ summary: '发起批量任务 / 系统管理员 / 2685c6e77c72442fb12aa7ada011cf66', actor_name_snapshot: '系统管理员' })).toBe('发起批量任务')
+    expect(summaryText({ summary: '编辑提示词模板 / 244f52bee7bc4a01aef1ffca4e77debe', actor_name_snapshot: '系统管理员' })).toBe('编辑提示词模板')
+  })
+
+  it('将定时任务英文编码与老日志英文事件码转为中文', () => {
+    expect(summaryText({ summary: '手动执行定时任务 / 系统管理员 / tender_stats', actor_name_snapshot: '系统管理员' })).toBe('手动执行定时任务 / 招中标统计同步')
+    expect(summaryText({ summary: '修改政策 AI 打标设置 / 系统管理员 / policy_ai_interpret', actor_name_snapshot: '系统管理员' })).toBe('修改政策 AI 打标设置 / 政策解读')
+    expect(summaryText({ summary: '手动执行增量同步 / 系统管理员 / crawler-v1', actor_name_snapshot: '系统管理员' })).toBe('手动执行增量同步 / 爬虫监测增量同步')
+    expect(summaryText({ summary: 'thinktank.statistics.exported / 系统管理员', actor_name_snapshot: '系统管理员' })).toBe('导出统计汇报')
   })
 
   it('其余有意义的部分保留；动作名本身不去掉', () => {
     expect(summaryText({ summary: '导出信源 / 张三 / 新增3条', actor_name_snapshot: '张三' })).toBe('导出信源 / 新增3条')
+    expect(summaryText({ summary: '编辑模型配置 / 系统管理员 / deepseek-v4-flash', actor_name_snapshot: '系统管理员' })).toBe('编辑模型配置 / deepseek-v4-flash')
     expect(summaryText({ summary: '登录失败 / zhangsan', actor_name_snapshot: null })).toBe('登录失败 / zhangsan')
     expect(summaryText({ summary: null, actor_name_snapshot: null })).toBe('-')
   })

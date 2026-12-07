@@ -1,6 +1,7 @@
 /** 操作日志里各字段怎么给人看：对象类型、来源服务、摘要、变更内容都换成中文，空值一律写「-」。 */
 
 import type { AuditEventItem } from '@/api/types'
+import { ACTION_LABELS } from '@/utils/auditLabels'
 
 export const EMPTY = '-'
 
@@ -153,7 +154,25 @@ const META_KEYS = new Set([
   'client_ip', 'user_agent', 'changes',
 ])
 
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+/** 定时任务编码（target_id）→ 中文任务名，供摘要列把英文任务编码换成可读名称。 */
+export const SCHEDULED_JOB_LABELS: Record<string, string> = {
+  crawler: '爬虫监测增量同步',
+  'crawler-v1': '爬虫监测增量同步',
+  'crawler-v2': '爬虫监测增量同步',
+  crawler_config: '爬虫配置同步',
+  tender_stats: '招中标统计同步',
+  audit_cleanup: '清理到期操作日志',
+  iam_session_cleanup: '清理失效会话',
+  policy_ai: '政策 AI 打标',
+  policy_ai_type: '政策类型判断',
+  policy_ai_interpret: '政策解读',
+  policy_ai_opportunity: '政策市场机会',
+  policy_ai_scenario: '新增场景找相似',
+  policy_ai_enrich: '新增场景补描述',
+}
+
+/** 既匹配带横杠的 36 位标准 UUID，也匹配无横杠的 32 位十六进制 ID（如 AI 模板 / 批量任务主键）。 */
+const OPAQUE_ID = /^(?:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{32})$/i
 
 export function fieldLabel(key: string): string {
   return FIELD_LABELS[key] ?? key
@@ -190,13 +209,15 @@ export function targetText(type: string | null | undefined, id: string | null | 
 }
 
 /**
- * 摘要列：上报时拼的是「动作 / 操作人 / 对象 ID」，操作人已经在「人员」列，ID 是一串看不懂的编号，
- * 显示时去掉这两段，只留有意义的部分（老日志不用重写）。
+ * 摘要列：上报时拼的是「动作 / 操作人 / 对象 ID」，操作人已经在「人员」列，UUID/32位ID 是一串看不懂的编号，
+ * 显示时去掉这两段，并把定时任务英文编码、老日志英文动作码换成中文（老日志不用重写）。
  */
 export function summaryText(row: Pick<AuditEventItem, 'summary' | 'actor_name_snapshot'>): string {
   if (!row.summary) return EMPTY
   const parts = row.summary.split(' / ').map(part => part.trim()).filter(Boolean)
-  const kept = parts.filter((part, index) => index === 0 || (part !== row.actor_name_snapshot && !UUID.test(part)))
+  const kept = parts
+    .filter((part, index) => index === 0 || (part !== row.actor_name_snapshot && !OPAQUE_ID.test(part)))
+    .map((part, index) => (index === 0 ? (ACTION_LABELS[part] ?? part) : (SCHEDULED_JOB_LABELS[part] ?? part)))
   return kept.join(' / ') || EMPTY
 }
 
