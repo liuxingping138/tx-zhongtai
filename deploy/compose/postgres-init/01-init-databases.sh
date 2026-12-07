@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Compose 启动 postgres 容器时执行一次：为 IAM、审计、码表、政策、AI提问各建立独立数据库和账号。
+# Compose 启动 postgres 容器时执行一次：为 IAM、审计、码表、政策、AI提问、智库、招中标各建立独立数据库和账号。
 # 依赖的环境变量由 docker-compose.yml 传入本容器：
 # IAM_DB_NAME / IAM_DB_USER / IAM_DB_PASSWORD、AUDIT_DB_NAME / AUDIT_DB_USER / AUDIT_DB_PASSWORD、
 # AUDIT_CLEANUP_DB_USER / AUDIT_CLEANUP_DB_PASSWORD。
@@ -46,6 +46,9 @@ create_db_and_user "${POLICY_DB_NAME}" "${POLICY_DB_USER}" "${POLICY_DB_PASSWORD
 create_db_and_user "${AI_DB_NAME}" "${AI_DB_USER}" "${AI_DB_PASSWORD}"
 if [ -n "${THINKTANK_DB_NAME:-}" ] && [ -n "${THINKTANK_DB_USER:-}" ] && [ -n "${THINKTANK_DB_PASSWORD:-}" ]; then
   create_db_and_user "${THINKTANK_DB_NAME}" "${THINKTANK_DB_USER}" "${THINKTANK_DB_PASSWORD}"
+fi
+if [ -n "${TENDER_DB_NAME:-}" ] && [ -n "${TENDER_DB_USER:-}" ] && [ -n "${TENDER_DB_PASSWORD:-}" ]; then
+  create_db_and_user "${TENDER_DB_NAME}" "${TENDER_DB_USER}" "${TENDER_DB_PASSWORD}"
 fi
 
 # 清理账号只建登录与 CONNECT，表级 DELETE 在迁移后由 deploy/compose/scripts/secure-audit-db.sh 授予（make migrate-audit）。

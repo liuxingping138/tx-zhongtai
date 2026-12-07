@@ -21,7 +21,7 @@ set -a
 source "$ENV_FILE"
 set +a
 
-SERVICES="iam audit policy codebook ai thinktank"
+SERVICES="iam audit policy codebook ai thinktank tender"
 
 svc_upper() { echo "$1" | tr '[:lower:]' '[:upper:]'; }
 
@@ -55,8 +55,8 @@ if [ -f "$BACKUP_PATH/SHA256SUMS" ]; then
 fi
 
 COMPOSE="${BACKUP_COMPOSE:?请设置 BACKUP_COMPOSE}"
-APP_SERVICES="iam-service iam-worker audit-service audit-worker codebook-service policy-service policy-worker ai-service ai-worker thinktank-service"
-echo "恢复 $BACKUP_PATH -> $IAM_DB_NAME / $AUDIT_DB_NAME / $POLICY_DB_NAME / $CODEBOOK_DB_NAME / $AI_DB_NAME / $THINKTANK_DB_NAME"
+APP_SERVICES="iam-service iam-worker audit-service audit-worker codebook-service policy-service policy-worker ai-service ai-worker thinktank-service tender-service tender-worker"
+echo "恢复 $BACKUP_PATH -> $IAM_DB_NAME / $AUDIT_DB_NAME / $POLICY_DB_NAME / $CODEBOOK_DB_NAME / $AI_DB_NAME / $THINKTANK_DB_NAME / $TENDER_DB_NAME"
 
 # 先停掉全部应用服务与后台 worker，保留 postgres 运行：
 # 避免 pg_restore --clean 与活跃连接/锁冲突，也防止附件解包期间有写入并发。

@@ -56,6 +56,9 @@ services:
       THINKTANK_DB_NAME: ${THINKTANK_DB_NAME:-thinktank_db}
       THINKTANK_DB_USER: ${THINKTANK_DB_USER:-thinktank_app}
       THINKTANK_DB_PASSWORD: ${THINKTANK_DB_PASSWORD:?THINKTANK_DB_PASSWORD 未设置}
+      TENDER_DB_NAME: ${TENDER_DB_NAME:-tender_db}
+      TENDER_DB_USER: ${TENDER_DB_USER:-tender_app}
+      TENDER_DB_PASSWORD: ${TENDER_DB_PASSWORD:?TENDER_DB_PASSWORD 未设置}
     volumes:
       - postgres-data:/var/lib/postgresql/data
       - ./postgres-init:/docker-entrypoint-initdb.d:ro
@@ -305,6 +308,7 @@ services:
     environment:
       TENDER_ENVIRONMENT: ${TENDER_ENVIRONMENT:-${ENVIRONMENT:-development}}
       TENDER_LOG_LEVEL: ${TENDER_LOG_LEVEL:-INFO}
+      TENDER_DATABASE_URL: postgresql+asyncpg://${TENDER_DB_USER:-tender_app}:${TENDER_DB_PASSWORD:?TENDER_DB_PASSWORD 未设置}@postgres:5432/${TENDER_DB_NAME:-tender_db}
       TENDER_IAM_BASE_URL: http://iam-service:8001
       TENDER_IAM_SERVICE_SECRET: ${TENDER_IAM_SERVICE_SECRET:-dev-only-change-me-internal}
       TENDER_AUDIT_INGEST_URL: http://audit-service:8002
@@ -316,7 +320,13 @@ services:
       TENDER_MYSQL_READ_TIMEOUT: ${TENDER_MYSQL_READ_TIMEOUT:-20}
       TENDER_MYSQL_COUNT_TIMEOUT: ${TENDER_MYSQL_COUNT_TIMEOUT:-120}
       TENDER_STATS_CACHE_SECONDS: ${TENDER_STATS_CACHE_SECONDS:-300}
+      TENDER_STATS_HISTORY_CACHE_SECONDS: ${TENDER_STATS_HISTORY_CACHE_SECONDS:-1800}
+      TENDER_STATS_PARALLEL: ${TENDER_STATS_PARALLEL:-4}
+    depends_on:
+      postgres:
+        condition: service_healthy
     networks:
+      - data
       - gateway
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8006/health/ready')"]
@@ -324,6 +334,47 @@ services:
       timeout: 5s
       retries: 5
       start_period: 15s
+
+  # 每晚把招中标统计表算好（任务调度页的「招中标统计同步」）。只读源库、只写 tender_db；不对外提供接口。
+  tender-worker:
+    build:
+      context: ../..
+      dockerfile: services/tender-service/Dockerfile
+    command: [".venv/bin/python", "-m", "app.worker"]
+    init: true
+    stop_grace_period: 30s
+    restart: unless-stopped
+    mem_limit: ${TENDER_WORKER_MEM_LIMIT:-512m}
+    environment:
+      TENDER_ENVIRONMENT: ${TENDER_ENVIRONMENT:-${ENVIRONMENT:-development}}
+      TENDER_SERVICE_NAME: tender-worker
+      TENDER_LOG_LEVEL: ${TENDER_LOG_LEVEL:-INFO}
+      # 首次回填要跑一两个小时：语句和空闲事务超时只给对外接口的进程，这里关掉（0 = 不限）。
+      DB_STATEMENT_TIMEOUT_MS: "0"
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: "0"
+      TENDER_DATABASE_URL: postgresql+asyncpg://${TENDER_DB_USER:-tender_app}:${TENDER_DB_PASSWORD:?TENDER_DB_PASSWORD 未设置}@postgres:5432/${TENDER_DB_NAME:-tender_db}
+      TENDER_IAM_SERVICE_SECRET: ${TENDER_IAM_SERVICE_SECRET:-dev-only-change-me-internal}
+      TENDER_AUDIT_INGEST_SECRET: ${TENDER_AUDIT_INGEST_SECRET:-dev-only-change-me-ingest}
+      TENDER_MYSQL_HOST: ${TENDER_MYSQL_HOST:-}
+      TENDER_MYSQL_PORT: ${TENDER_MYSQL_PORT:-3306}
+      TENDER_MYSQL_USER: ${TENDER_MYSQL_USER:-}
+      TENDER_MYSQL_PASSWORD: ${TENDER_MYSQL_PASSWORD:-}
+      TENDER_MYSQL_COUNT_TIMEOUT: ${TENDER_MYSQL_COUNT_TIMEOUT:-120}
+      TENDER_STATS_PARALLEL: ${TENDER_STATS_PARALLEL:-4}
+      TENDER_STATS_RECENT_DAYS: ${TENDER_STATS_RECENT_DAYS:-30}
+      TENDER_STATS_SIGNAL_DAYS: ${TENDER_STATS_SIGNAL_DAYS:-7}
+      TENDER_STATS_START_DATE: ${TENDER_STATS_START_DATE:-}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - data
+      - gateway  # 外部 MySQL 数据源需要出站网络；不发布任何端口
+    healthcheck:
+      test: ["CMD", ".venv/bin/python", "-m", "app.worker.health"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
 
   ai-service:
     build:

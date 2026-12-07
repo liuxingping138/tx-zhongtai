@@ -24,7 +24,7 @@ JWT_P6_DIR := deploy/secrets/jwt-p6
 .PHONY: p6-logs help bootstrap jwt-keys jwt-keys-p6 dev-up dev-down migrate migrate-check seed admin-create check \
         test-unit test-integration test-e2e smoke migrate-audit provision-audit-cleanup provision-codebook-db \
         seed-area-codes seed-knowledge crawler-sync crawler-backfill \
-        provision-policy-db provision-ai-db provision-thinktank-db \
+        provision-policy-db provision-ai-db provision-thinktank-db provision-tender-db \
         outbox-replay audit-cleanup iam-session-cleanup p6-env p6-up p6-down p6-migrate p6-seed p6-admin \
         p6-backup p6-restore p6-fixtures export-openapi scan-scope hooks audit-deps
 
@@ -130,6 +130,9 @@ migrate:
 	@$(MAKE) provision-thinktank-db
 	@echo "== thinktank-service 迁移 =="
 	$(COMPOSE) exec -T thinktank-service .venv/bin/alembic upgrade head
+	@$(MAKE) provision-tender-db
+	@echo "== tender-service 迁移 =="
+	$(COMPOSE) exec -T tender-service .venv/bin/alembic upgrade head
 
 migrate-check:
 	@# alembic check 需要连真实库，进不了 make check，单独跑。
@@ -161,8 +164,12 @@ provision-thinktank-db:
 	@echo "== 补建智库数据库和账号（已有数据卷不会重跑 init） =="
 	$(COMPOSE) exec -T postgres sh < deploy/compose/scripts/provision-thinktank-db.sh
 
-# iam、policy、codebook、ai、thinktank 各有一张 Outbox 表，逐个重放。只重放某一个：make outbox-replay OUTBOX_SERVICES=policy-service
-OUTBOX_SERVICES ?= iam-service policy-service codebook-service ai-service thinktank-service
+provision-tender-db:
+	@echo "== 补建招中标数据库和账号（已有数据卷不会重跑 init） =="
+	$(COMPOSE) exec -T postgres sh < deploy/compose/scripts/provision-tender-db.sh
+
+# iam、policy、codebook、ai、thinktank、tender 各有一张 Outbox 表，逐个重放。只重放某一个：make outbox-replay OUTBOX_SERVICES=policy-service
+OUTBOX_SERVICES ?= iam-service policy-service codebook-service ai-service thinktank-service tender-service
 outbox-replay:
 	@set -e; for s in $(OUTBOX_SERVICES); do \
 		echo "== $$s =="; \
@@ -248,6 +255,7 @@ p6-env:
 	@# 新增服务的库配置：已有的 .p6.env 不会重新从样例生成，缺什么补什么。
 	@grep -q '^AI_DB_NAME=' $(P6_ENV) || printf 'AI_DB_NAME=ai_p6_db\nAI_DB_USER=ai_p6\nAI_DB_PASSWORD=p6-only-change-me-ai\n' >> $(P6_ENV)
 	@grep -q '^THINKTANK_DB_NAME=' $(P6_ENV) || printf 'THINKTANK_DB_NAME=thinktank_p6_db\nTHINKTANK_DB_USER=thinktank_p6\nTHINKTANK_DB_PASSWORD=p6-only-change-me-thinktank\n' >> $(P6_ENV)
+	@grep -q '^TENDER_DB_NAME=' $(P6_ENV) || printf 'TENDER_DB_NAME=tender_p6_db\nTENDER_DB_USER=tender_p6\nTENDER_DB_PASSWORD=p6-only-change-me-tender\n' >> $(P6_ENV)
 	@grep -q ^REDIS_PASSWORD= $(P6_ENV) || echo REDIS_PASSWORD=p6-only-change-me-redis >> $(P6_ENV)
 
 jwt-keys-p6:
@@ -288,6 +296,8 @@ p6-migrate:
 	$(P6_COMPOSE) exec -T ai-service .venv/bin/alembic upgrade head
 	$(P6_COMPOSE) exec -T postgres sh < deploy/compose/scripts/provision-thinktank-db.sh
 	$(P6_COMPOSE) exec -T thinktank-service .venv/bin/alembic upgrade head
+	$(P6_COMPOSE) exec -T postgres sh < deploy/compose/scripts/provision-tender-db.sh
+	$(P6_COMPOSE) exec -T tender-service .venv/bin/alembic upgrade head
 
 p6-seed:
 	$(P6_COMPOSE) exec -T iam-service .venv/bin/python -m app.cli.seed

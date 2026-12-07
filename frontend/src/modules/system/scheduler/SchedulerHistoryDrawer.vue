@@ -11,6 +11,7 @@ import { TASK_PURPOSE, formatYuan, runResultText, taskOfJob } from './aiTagging'
 import { CRAWLER_CONFIG_JOB, configRunText } from './crawlerConfig'
 import { SESSION_CLEANUP_JOB, cleanupRunText } from './sessionCleanup'
 import { AUDIT_CLEANUP_JOB, auditCleanupRunText } from './auditCleanup'
+import { TENDER_STATS_JOB, tenderStatsRunText } from './tenderStats'
 import { STATUS_TEXT, duration, statusType, type RunStatus } from './runStatus'
 import type { SchedulerHistory } from './useSchedulerHistory'
 
@@ -29,6 +30,7 @@ const RUN_TEXT: Record<string, (row: ScheduledRun) => string> = {
   [CRAWLER_CONFIG_JOB]: configRunText,
   [SESSION_CLEANUP_JOB]: cleanupRunText,
   [AUDIT_CLEANUP_JOB]: auditCleanupRunText,
+  [TENDER_STATS_JOB]: tenderStatsRunText,
 }
 const ownText = computed(() => (job.value ? RUN_TEXT[job.value.code] : undefined))
 function crawlerRunText(row: ScheduledRun): string {

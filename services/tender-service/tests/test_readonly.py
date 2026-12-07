@@ -15,6 +15,7 @@ from app.application import records as service
 from app.application import statistics as stats
 from app.core import audit, source
 from app.core.config import Settings
+from app.core.database import get_db_session
 from app.domain.fields import TABLES, columns
 from app.domain.queries import ListQuery, StatsQuery
 from app.main import app
@@ -221,36 +222,6 @@ def test_raw_row_content_reuses_its_own_collect_date_without_extra_lookup(monkey
     assert len(reader.calls) == 2 and "zhaobiao2021_prod" in reader.calls[1][0]
 
 
-def test_workflow_counts_equal_without_double_counting_source(monkeypatch):
-    reader = Reader(
-        [
-            [{"province": "北京", "total": 10, "processed": 3}],
-            [{"province": "北京", "total": 5, "processed": 2}],
-            [],
-            [],
-        ]
-    )
-    bind_reader(monkeypatch, stats, reader)
-    stats._cache.clear()
-    query = StatsQuery(date_from="2026-11-11", date_to="2026-11-12")
-    result = stats.get_statistics(query)
-    assert result["daily"][0] == {
-        "date": "2026-11-11",
-        "purchaser": 10,
-        "winbid": 5,
-        "tagged": 5,
-        "enriched": 5,
-        "scenario": 0,
-    }
-    assert result["daily"][1]["purchaser"] == result["daily"][1]["tagged"] == 0
-    assert result["provinces"][0]["tagged"] == 5
-    assert result["provinces"][0]["purchaser_passed"] == 3
-    assert result["provinces"][0]["winbid_passed"] == 2
-    assert stats.get_statistics(query) is result
-    assert len(reader.calls) == 4
-    assert all("approval" not in sql for sql, _ in reader.calls)
-
-
 def test_totals_only_count_raw_tables_and_cache(monkeypatch):
     reader = Reader([[{"total": 10}], [{"total": 2}], [{"total": 20}], [{"total": 3}]])
     bind_reader(monkeypatch, counts, reader)
@@ -336,10 +307,13 @@ def test_source_unavailable_is_503(monkeypatch):
 def test_only_get_routes_and_resource_authorization():
     assert audit_routes(app) == []
     mapping = permission_map(app)
-    assert len(mapping) == 12
+    assert len(mapping) == 16
     for route in iter_api_routes(app):
-        if route.path.startswith("/api/"):
+        # 招中标业务接口只有 GET；能改的只有任务调度（改计划、手动执行），资源是 system.scheduler。
+        if route.path.startswith("/api/") and not route.path.startswith("/api/v1/tender/scheduled-jobs"):
             assert route.methods == {"GET"}
+    assert mapping["PATCH /api/v1/tender/scheduled-jobs/{code}"][:2] == ("system.scheduler", "update")
+    assert mapping["POST /api/v1/tender/scheduled-jobs/{code}/runs"][:2] == ("system.scheduler", "execute")
     assert mapping["GET /api/v1/tender/purchaser/export"][:2] == ("tender.purchaser", "export")
     assert mapping["GET /api/v1/tender/winbid/export"][:2] == ("tender.winbid", "export")
     assert mapping["GET /api/v1/tender/winbid/{record_id}/content"][:2] == ("tender.winbid", "read")
@@ -424,7 +398,15 @@ def test_http_routes_validate_filters_and_return_envelopes(monkeypatch):
     monkeypatch.setattr(service, "emit_content_audit", fake_audit)
     monkeypatch.setattr(counts, "get_count", lambda *args: {"state": "ready", "data": {"total": 3}})
     monkeypatch.setattr(counts, "get_totals", lambda: {"state": "pending", "data": None})
-    monkeypatch.setattr(stats, "get_statistics", lambda query: {"daily": []})
+
+    async def fake_statistics(session, query):
+        return {"daily": []}
+
+    async def fake_session():
+        yield None
+
+    monkeypatch.setattr(stats, "get_statistics", fake_statistics)
+    app.dependency_overrides[get_db_session] = fake_session
     try:
         with TestClient(app) as client:
             assert client.get("/api/v1/tender/purchaser?project_status=2").status_code == 422
@@ -489,6 +471,12 @@ async def test_totals_warmup_submits_before_first_page_visit(monkeypatch):
     warmed_counts = []
     monkeypatch.setattr(main, "get_totals", lambda: called.append(True))
     monkeypatch.setattr(main, "get_count", lambda kind, q: warmed_counts.append((kind, q.project_status)))
+    warmed_stats = []
+
+    async def fake_warm(session):
+        warmed_stats.append(True)
+
+    monkeypatch.setattr(main.statistics, "warm_recent", fake_warm)
 
     async def stop_after_first(interval):
         assert interval == 60
@@ -500,6 +488,7 @@ async def test_totals_warmup_submits_before_first_page_visit(monkeypatch):
     assert called == [True]
     assert ("purchaser", "0") in warmed_counts
     assert ("winbid", "0") in warmed_counts
+    assert warmed_stats == [True]
 
 
 def test_baseline_count_keeps_snapshot_while_refreshing(monkeypatch):
@@ -586,52 +575,6 @@ async def test_export_records_writes_xlsx_without_content_and_enforces_limit(mon
     bind_reader(monkeypatch, service, too_many)
     with pytest.raises(ApiError, match="超过单次导出上限"):
         await service.export_records("purchaser", ListQuery())
-
-
-def test_statistics_concurrent_distinct_ranges_do_not_503_and_same_key_coalesces(monkeypatch) -> None:
-    from concurrent.futures import ThreadPoolExecutor
-    from threading import Event
-
-    stats._cache.clear()
-    started_a, gate_a = Event(), Event()
-    calls: list[str] = []
-
-    def fake_aggregate(query: StatsQuery) -> dict[str, object]:
-        calls.append(f"{query.date_from}:{query.date_to}")
-        if query.date_from.isoformat() == "2026-11-01":
-            started_a.set()
-            assert gate_a.wait(timeout=3)
-        return {
-            "daily": [],
-            "provinces": [],
-            "date_from": query.date_from.isoformat(),
-            "date_to": query.date_to.isoformat(),
-            "as_of": "now",
-        }
-
-    monkeypatch.setattr(stats, "_aggregate", fake_aggregate)
-    q_a = StatsQuery(date_from="2026-11-01", date_to="2026-11-01")
-    q_b = StatsQuery(date_from="2026-11-02", date_to="2026-11-02")
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        f_a1 = pool.submit(stats.get_statistics, q_a)
-        assert started_a.wait(timeout=2)
-        # 另一个不同日期区间不会被第一个查询锁死报错 503；同区间并发请求会合并等待同一结果。
-        res_b = pool.submit(stats.get_statistics, q_b).result(timeout=2)
-        f_a2 = pool.submit(stats.get_statistics, q_a)
-        gate_a.set()
-        res_a1 = f_a1.result(timeout=3)
-        res_a2 = f_a2.result(timeout=3)
-    assert res_b["date_from"] == "2026-11-02"
-    assert res_a1 is res_a2
-    assert calls.count("2026-11-01:2026-11-01") == 1
-
-    # 领导请求报错时等待方同样收到该错误，且不会锁死后续重试；并发配额满时回 503。
-    monkeypatch.setattr(stats, "_aggregate", lambda _q: (_ for _ in ()).throw(DependencyUnavailableError("源库忙")))
-    with pytest.raises(DependencyUnavailableError, match="源库忙"):
-        stats.get_statistics(StatsQuery(date_from="2026-11-03", date_to="2026-11-03"))
-    monkeypatch.setattr(stats._COMPUTE_SEM, "acquire", lambda **_kw: False)
-    with pytest.raises(DependencyUnavailableError, match="查询较多"):
-        stats.get_statistics(StatsQuery(date_from="2026-11-04", date_to="2026-11-04"))
 
 
 async def test_forbidden_sql_and_source_pool(monkeypatch) -> None:

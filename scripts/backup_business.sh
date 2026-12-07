@@ -29,7 +29,7 @@ OUT="$BASE/$STAMP"
 [ ! -e "$OUT" ] || { echo '备份目录已存在' >&2; exit 2; }
 TMP="$(mktemp -d "$BASE/.incomplete.XXXXXXXX")"
 trap 'rm -rf -- "$TMP"' EXIT
-for pair in "iam:$IAM_DB_NAME" "audit:$AUDIT_DB_NAME" "policy:$POLICY_DB_NAME" "codebook:$CODEBOOK_DB_NAME" "ai:$AI_DB_NAME" "thinktank:${THINKTANK_DB_NAME:-thinktank_db}"; do
+for pair in "iam:$IAM_DB_NAME" "audit:$AUDIT_DB_NAME" "policy:$POLICY_DB_NAME" "codebook:$CODEBOOK_DB_NAME" "ai:$AI_DB_NAME" "thinktank:${THINKTANK_DB_NAME:-thinktank_db}" "tender:${TENDER_DB_NAME:-tender_db}"; do
   svc="${pair%%:*}"; db="${pair#*:}"
   [ "$db" = "${svc}_db" ] || { echo "拒绝非业务库 $db" >&2; exit 2; }
   $BACKUP_COMPOSE exec -T postgres pg_dump -U "${POSTGRES_SUPERUSER:-postgres}" -d "$db" --no-owner --format=custom > "$TMP/$svc.dump"

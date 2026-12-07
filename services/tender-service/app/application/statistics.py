@@ -1,51 +1,167 @@
-"""短期内存缓存避免重复扫描源库；不落库、不改源表。"""
+"""招中标统计页：前天及更早读 tender-worker 每晚算好的统计表，今天、昨天（以及表里还没有的天）现查源库。
 
+现查部分按「表 × 采集日」缓存在内存里，并行查询、后台预热最近几天；口径和统计表一致（原始表、按采集日、
+状态 1 算已处理）。统计表读不出来时整段退回现查，页面照常能用，只是慢。
+"""
+
+import asyncio
 from collections import OrderedDict
-from datetime import timedelta
-from threading import BoundedSemaphore, Event, Lock
+from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import suppress
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from threading import Lock
 from time import monotonic
+from typing import cast
 
 from platform_common.clock import BEIJING, utcnow
 from platform_common.errors import DependencyUnavailableError
+from platform_common.logging_setup import get_logger
+from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import get_settings
 from app.core.source import Row, source_reader
 from app.domain.fields import Kind
 from app.domain.queries import StatsQuery
-from app.repositories import statistics
+from app.repositories import stat_tables, statistics
 
+logger = get_logger(__name__)
 
-class _InFlight:
-    """同一个日期区间的并发统计请求合并成一次源库扫描，避免重复查或彼此阻塞。"""
-
-    def __init__(self) -> None:
-        self.done = Event()
-        self.result: Row | None = None
-        self.error: BaseException | None = None
-
-
-_cache: OrderedDict[str, tuple[float, Row]] = OrderedDict()
-_inflight: dict[str, _InFlight] = {}
-_lock = Lock()
-_COMPUTE_SEM = BoundedSemaphore(4)
-_MAX_CACHE_ENTRIES = 128
 KINDS: tuple[Kind, ...] = ("purchaser", "winbid")
+# 和前端默认的「近 7 天」一致：第一次进页面直接命中缓存。
+WARM_DAYS = 7
+# 后台预热每 60 秒一轮，提前这么久刷新，页面看到的缓存不会恰好过期。
+_REFRESH_AHEAD = 120.0
+_DEADLINE_SECONDS = 90.0
+_MAX_CACHE_ENTRIES = 512
+# 一个 31 天区间要 62 条单天查询；在途过多（有人连续换很多个历史区间）时回 503，不无限排队压源库。
+_MAX_INFLIGHT = 160
+
+_DayKey = tuple[Kind, date]
 
 
-def _cached_locked(key: str) -> Row | None:
-    entry = _cache.get(key)
-    if entry and monotonic() - entry[0] < get_settings().stats_cache_seconds:
-        return entry[1]
-    return None
+@dataclass(frozen=True)
+class _Snapshot:
+    rows: list[Row]
+    at: float
+    as_of: datetime
 
 
-def _store(key: str, result: Row) -> Row:
+_cache: OrderedDict[_DayKey, _Snapshot] = OrderedDict()
+_inflight: dict[_DayKey, Future[_Snapshot]] = {}
+_lock = Lock()
+_executor: ThreadPoolExecutor | None = None
+
+
+def _today() -> date:
+    return utcnow().astimezone(BEIJING).date()
+
+
+def _ttl(day: date) -> float:
+    """今天、昨天还在入库和处理，按短缓存；更早的日期变化慢，缓存久一些。"""
+    settings = get_settings()
+    if day >= _today() - timedelta(days=1):
+        return float(settings.stats_cache_seconds)
+    return float(max(settings.stats_history_cache_seconds, settings.stats_cache_seconds))
+
+
+def _pool() -> ThreadPoolExecutor:
+    global _executor  # noqa: PLW0603  服务关闭后线程池置空，测试复启 lifespan 时按需重建
+    if _executor is None:
+        _executor = ThreadPoolExecutor(max_workers=get_settings().stats_parallel, thread_name_prefix="tender-stats")
+    return _executor
+
+
+def shutdown() -> None:
+    global _executor
     with _lock:
-        _cache[key] = (monotonic(), result)
+        pool, _executor = _executor, None
+    if pool is not None:
+        pool.shutdown(wait=False, cancel_futures=True)
+
+
+def _query_day(kind: Kind, day: date) -> _Snapshot:
+    with source_reader() as reader:
+        rows = statistics.daily(reader, kind, day)
+    return _Snapshot(rows=rows, at=monotonic(), as_of=utcnow())
+
+
+def _settle(key: _DayKey, future: Future[_Snapshot]) -> None:
+    with _lock:
+        if _inflight.get(key) is future:
+            del _inflight[key]
+        if future.cancelled() or future.exception() is not None:
+            # 失败不进缓存，下次请求或下一轮预热重新查。
+            return
+        _cache[key] = future.result()
         _cache.move_to_end(key)
         while len(_cache) > _MAX_CACHE_ENTRIES:
             _cache.popitem(last=False)
-        return result
+
+
+def _day_future(kind: Kind, day: date, *, refresh_ahead: float = 0.0) -> Future[_Snapshot]:
+    """取一天的聚合：缓存未过期直接给；同一天已在查就等同一次查询；否则交给线程池。"""
+    key = (kind, day)
+    ttl = _ttl(day)
+    with _lock:
+        cached = _cache.get(key)
+        if cached is not None and monotonic() - cached.at < ttl - min(refresh_ahead, ttl / 2):
+            done: Future[_Snapshot] = Future()
+            done.set_result(cached)
+            return done
+        running = _inflight.get(key)
+        if running is not None:
+            return running
+        if len(_inflight) >= _MAX_INFLIGHT:
+            raise DependencyUnavailableError("当前统计查询较多，请稍后重试")
+        future = _pool().submit(_query_day, kind, day)
+        _inflight[key] = future
+    future.add_done_callback(lambda done_future: _settle(key, done_future))
+    return future
+
+
+def stored_until() -> date:
+    """统计表每晚算到当天的前一天，所以白天能用的是前天及更早；今天、昨天现查。"""
+    return _today() - timedelta(days=2)
+
+
+async def _stored(session: AsyncSession, date_from: date, date_to: date) -> dict[_DayKey, tuple[list[Row], datetime]]:
+    covered = await stat_tables.covered_days(session, date_from, date_to)
+    grouped: dict[tuple[str, date], list[Row]] = {}
+    for kind, day, province, total, processed in await stat_tables.daily_rows(session, date_from, date_to):
+        grouped.setdefault((kind, day), []).append({"province": province, "total": total, "processed": processed})
+    # 库里的 kind 只会由同步写成 KINDS 之一。
+    return {cast(_DayKey, key): (grouped.get(key, []), synced_at) for key, synced_at in covered.items()}
+
+
+async def stored_snapshots(
+    session: AsyncSession, date_from: date, date_to: date
+) -> dict[_DayKey, tuple[list[Row], datetime]]:
+    """统计表里能用的天；表读不出来（库连不上）时返回空，整段退回现查。"""
+    until = min(date_to, stored_until())
+    if date_from > until:
+        return {}
+    try:
+        return await _stored(session, date_from, until)
+    except (SQLAlchemyError, OSError):
+        logger.warning("tender_stat_table_unavailable", exc_info=True)
+        # 出错的事务要先回滚，否则请求结束时的提交会把这次退回现查变成 500。
+        with suppress(SQLAlchemyError, OSError):
+            await session.rollback()
+        return {}
+
+
+async def warm_recent(session: AsyncSession) -> None:
+    """后台预热最近几天里统计表没有的（今天、昨天，以及同步还没跑到的）：只提交、不等待；快过期的提前刷新。"""
+    today = _today()
+    start = today - timedelta(days=WARM_DAYS - 1)
+    stored = await stored_snapshots(session, start, today)
+    for offset in range(WARM_DAYS):
+        day = today - timedelta(days=offset)
+        for kind in KINDS:
+            if (kind, day) not in stored:
+                _day_future(kind, day, refresh_ahead=_REFRESH_AHEAD)
 
 
 def _point(label: str, value: str) -> Row:
@@ -56,84 +172,51 @@ def _point(label: str, value: str) -> Row:
     return row
 
 
-def _wait_flight(flight: _InFlight) -> Row:
-    if not flight.done.wait(timeout=95):
-        raise DependencyUnavailableError("统计查询等待超时，请稍后重试")
-    if flight.error is not None:
-        raise flight.error
-    if flight.result is None:
-        raise DependencyUnavailableError("统计结果未就绪，请稍后重试")
-    return flight.result
+def _live(keys: list[_DayKey]) -> dict[_DayKey, tuple[list[Row], datetime]]:
+    """现查这些天：先全部提交再等，线程池里并行跑；超时的查询仍在后台跑完并进缓存，稍后重试就快了。"""
+    futures = {key: _day_future(*key) for key in keys}
+    deadline = monotonic() + _DEADLINE_SECONDS
+    result: dict[_DayKey, tuple[list[Row], datetime]] = {}
+    for key, future in futures.items():
+        try:
+            snapshot = future.result(timeout=max(0.0, deadline - monotonic()))
+        except TimeoutError as exc:
+            raise DependencyUnavailableError("该日期范围查询较慢，已在后台继续统计，请稍后刷新") from exc
+        result[key] = (snapshot.rows, snapshot.as_of)
+    return result
 
 
-def get_statistics(query: StatsQuery) -> Row:
-    key = f"{query.date_from}:{query.date_to}"
-    flight: _InFlight | None = None
-    leader = False
-    with _lock:
-        cached = _cached_locked(key)
-        if cached is not None:
-            return cached
-        flight = _inflight.get(key)
-        if flight is None:
-            flight = _InFlight()
-            _inflight[key] = flight
-            leader = True
-
-    if not leader:
-        return _wait_flight(flight)
-
-    if not _COMPUTE_SEM.acquire(blocking=False):
-        err = DependencyUnavailableError("当前统计查询较多，请稍后重试")
-        with _lock:
-            _inflight.pop(key, None)
-        flight.error = err
-        flight.done.set()
-        raise err
-
-    try:
-        result = _aggregate(query)
-        _store(key, result)
-        flight.result = result
-        return result
-    except BaseException as exc:
-        flight.error = exc
-        raise
-    finally:
-        with _lock:
-            _inflight.pop(key, None)
-        _COMPUTE_SEM.release()
-        flight.done.set()
+async def get_statistics(session: AsyncSession, query: StatsQuery) -> Row:
+    days = [query.date_from + timedelta(days=offset) for offset in range((query.date_to - query.date_from).days + 1)]
+    snapshots = await stored_snapshots(session, query.date_from, query.date_to)
+    missing = [(kind, day) for day in days for kind in KINDS if (kind, day) not in snapshots]
+    if missing:
+        snapshots = {**snapshots, **await asyncio.to_thread(_live, missing)}
+    return _compose(query, days, snapshots)
 
 
-def _aggregate(query: StatsQuery) -> Row:
-    deadline = monotonic() + 90
+def _compose(query: StatsQuery, days: list[date], snapshots: dict[_DayKey, tuple[list[Row], datetime]]) -> Row:
     daily: list[Row] = []
     provinces: dict[str, Row] = {}
-    with source_reader() as reader:
-        for offset in range((query.date_to - query.date_from).days + 1):
-            day = query.date_from + timedelta(days=offset)
-            point = _point("date", day.isoformat())
-            for kind in KINDS:
-                if monotonic() > deadline:
-                    raise DependencyUnavailableError("该日期范围查询较慢，请缩短日期范围后重试")
-                for row in statistics.daily(reader, kind, day):
-                    name = str(row["province"] or "未填写省份")
-                    province = provinces.setdefault(name, _point("province", name))
-                    processed = int(row["processed"] or 0)
-                    for target in (point, province):
-                        target[kind] += int(row["total"])
-                        target["tagged"] += processed
-                        target["enriched"] += processed
-                    if kind == "purchaser":
-                        province["purchaser_passed"] += processed
-                    elif kind == "winbid":
-                        province["winbid_passed"] += processed
-            daily.append(point)
+    for day in days:
+        point = _point("date", day.isoformat())
+        for kind in KINDS:
+            for row in snapshots[kind, day][0]:
+                name = str(row["province"] or "未填写省份")
+                province = provinces.setdefault(name, _point("province", name))
+                processed = int(row["processed"] or 0)
+                for target in (point, province):
+                    target[kind] += int(row["total"])
+                    target["tagged"] += processed
+                    target["enriched"] += processed
+                province[f"{kind}_passed"] += processed
+        daily.append(point)
+    # 统计时间取用到的数据里最早的那份，不把统计表或缓存里的旧数据说成刚算的。
+    as_of = min(item[1] for item in snapshots.values())
     return {
         "daily": daily,
         "provinces": sorted(provinces.values(), key=lambda row: row["purchaser"] + row["winbid"], reverse=True),
         "date_from": query.date_from.isoformat(),
         "date_to": query.date_to.isoformat(),
-        "as_of": utcnow().astimezone(BEIJING).isoformat(),
+        "as_of": as_of.astimezone(BEIJING).isoformat(),
     }

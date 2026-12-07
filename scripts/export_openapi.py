@@ -31,6 +31,7 @@ def _prepare_env() -> None:
     os.environ.setdefault("THINKTANK_ENVIRONMENT", "test")
     os.environ.setdefault("THINKTANK_IAM_SERVICE_SECRET", "export-only")
     os.environ.setdefault("THINKTANK_AUDIT_INGEST_SECRET", "export-only")
+    os.environ.setdefault("TENDER_DATABASE_URL", "postgresql+asyncpg://tender_app:test@localhost:5432/tender_db")
     os.environ.setdefault("AI_ENVIRONMENT", "test")
     os.environ.setdefault("AI_IAM_SERVICE_SECRET", "export-only")
     os.environ.setdefault("AI_AUDIT_INGEST_SECRET", "export-only")

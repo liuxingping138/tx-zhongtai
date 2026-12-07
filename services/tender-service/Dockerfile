@@ -34,6 +34,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY packages/platform-common /srv/packages/platform-common
 
 COPY services/tender-service/app /srv/services/tender-service/app
+COPY services/tender-service/migrations /srv/services/tender-service/migrations
+COPY services/tender-service/alembic.ini /srv/services/tender-service/alembic.ini
 
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv export --frozen --no-dev --no-emit-project --output-file /opt/requirements.frozen.txt \

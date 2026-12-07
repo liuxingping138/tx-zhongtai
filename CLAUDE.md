@@ -13,7 +13,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 爬虫配置统计已接入（按规则表把信源标成已爬，按周按省统计上线栏目数），
 AI提问已接入（独立的 ai-service：提示词模板、样本试跑与上线、按 Excel 逐行跑的批量任务，从旧 Django 项目 difyapi/chat_web 迁来），
 智库已接入（独立的 thinktank-service：智库统计、资料库、报告库、方案库与我的收藏；资料库按文件类型 × 行业类型授权，文件存 MinIO）。
-**客户仅有占位目录**，未开发——不要提前暴露无功能入口。招中标已实现独立只读 tender-service（接口、页面、菜单与部署配置），部署说明见 docs/guides/招中标模块.md。
+**客户仅有占位目录**，未开发——不要提前暴露无功能入口。招中标已实现独立只读 tender-service（接口、页面、菜单与部署配置，统计表由 tender-worker 每晚算好），部署说明见 docs/guides/招中标模块.md。
 其余文档按 设计决策 / 操作手册 分类，索引见 `docs/README.md`。文档只写与现有代码一致的现状，过时内容直接删除，历史留在 git 里。
 
 ## 常用命令
@@ -77,7 +77,7 @@ services/
   codebook-service/    码表：政策类型、行业场景、省市区编码
   ai-service/          AI提问：提示词模板、批量任务；Compose 里 ai-worker 共用此镜像执行批量任务
   customer-service/    占位，仅 .gitkeep
-  tender-service/      招中标只读查询、按采集日统计、按需正文（没有本地库）
+  tender-service/      招中标只读查询、按采集日统计、按需正文；Compose 里 tender-worker 共用此镜像每晚算统计表
   thinktank-service/   智库：智库统计、资料库、报告库、方案库、我的收藏
 packages/platform-common/   跨服务公共包（见下）
 deploy/gateway/        Traefik 静态+动态配置
@@ -85,8 +85,8 @@ deploy/compose/        docker-compose.yml（及 https / p6 叠加文件）、Pos
 deploy/systemd/       IP 证书续期、到期检查的 systemd 单元
 ```
 
-每个服务一套独立数据库（`iam_db` / `audit_db` / `policy_db` / `codebook_db` / `ai_db` / `thinktank_db`），
-服务间不直连对方的库。tender-service 没有本地库，只读外部 MySQL。服务端口 iam 8001、audit 8002、codebook 8003、
+每个服务一套独立数据库（`iam_db` / `audit_db` / `policy_db` / `codebook_db` / `ai_db` / `thinktank_db` / `tender_db`），
+服务间不直连对方的库。tender-service 的业务数据只读外部 MySQL，`tender_db` 只放统计表、调度和出站审计。服务端口 iam 8001、audit 8002、codebook 8003、
 policy 8004、ai 8005、tender 8006、thinktank 8007，都只在容器网络内。
 
 ### 关键：公共能力一律放 platform-common
@@ -136,9 +136,12 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 
 - `tender-service` 的源表只能 SELECT，禁止对 `bid_analyse` 的四张招中标表以及正文表执行 INSERT / UPDATE / DELETE / DDL，也不建索引、不回传状态。
 - `project_status=0` 列表读 `bid_purchaser_info_dis_pro` / `bid_winbid_info_dis_pro`；`1` 列表读对应 `_dis_approval_pro` 交付表。不能用原始表冒充交付表的优化字段。
-- 统计只读原始表，按 `collect_date` 分日；状态 1 同时计入信息化标签、基础字段补充，场景工作量暂为 0。两项工序不能相加当作处理数据量。
+- 统计只读原始表，按 `collect_date` 分日；状态 1 同时计入信息化标签、基础字段补充，场景工作量暂为 0。两项工序不能相加当作处理数据量（用户确认保持原始表口径）。
 - 正文按需：项目 ID 长度 <=13 时读 `bid_analyse.qlm_saas_content.infoid` 对应的 `infocontent`；其他读 `crawler2021.zhaobiao2021_prod.uid` 对应 `content`，必须同时限制 `create_time = 原始表.collect_date`（用户已确认 uid）。
-- 源库雪花 ID 序列化成字符串。全表精确计数在有界后台线程中执行，前端轮询；列表 LIMIT 多取一条判断下一页，不等待 COUNT。统计缓存只在服务内存，不建源表和平台业务表。
+- 源库雪花 ID 序列化成字符串。全表精确计数在有界后台线程中执行，前端轮询；列表 LIMIT 多取一条判断下一页，不等待 COUNT。
+- 统计结果存进本服务自己的库 `tender_db`（2026-12-07 用户定的，原来只在内存）：`tender-worker` 每晚 23:00（任务调度页「招中标统计同步」`tender_stats`，`app/application/stat_sync.py`）把原始表按「采集日 × 省份」的入库数、已处理数写进 `tender_stat_daily`，`tender_stat_days` 记哪天统计过。
+  统计页前天及更早读表，今天、昨天和表里还没有的天现查源库（按天缓存在内存）；表读不出来时整段退回现查。招中标业务数据（列表、详情、正文）不进平台库，源表仍只 SELECT。
+  原始表的状态每天由已通过表回写、但没有可靠的修改时间（`update_date` 不随状态变），所以每次重算：最近 `TENDER_STATS_RECENT_DAYS` 天、已通过表 `TENDER_STATS_SIGNAL_DAYS` 天内 `update_time` / `create_time` 有变动的项目所在的采集日（按 `project_content_id` 回原始表取采集日期，不按水位：回写晚于已通过表）、还没算过的（首次回填）、最久没算的约 1/7（一周过一遍全部历史）。一天一条 `collect_date = ?` 分组查询，每天整天替换、单独提交
 
 ### 智库：独立三库与统计，文件在对象存储
 
@@ -329,13 +332,13 @@ IAM 在权限通过后由 `application/network_access.py` 核对：在 `IAM_OFFI
 
 业务写操作调 `enqueue_event(...)` 写本服务的 `*_outbox` 表（与业务同事务），
 再由 worker 投递到 audit-service。失败按指数退避重试（最长 15 分钟一次，默认 100 次，约一天），超上限置 dead；只有内容本身不合格（400/413/422）立即 dead，401/403（换密钥、容器重建有先后）照常重试。可用 `make outbox-replay` 重放（服务器上 `make SERVER=1 outbox-replay`）
-（覆盖 iam/policy/codebook/ai/thinktank，`OUTBOX_SERVICES=policy-service` 只跑一个）。
-tender-service 没有库也没有 Outbox：导出、查看正文同步上报审计，上报失败回 503（见 `docs/guides/招中标模块.md`）。
+（覆盖 iam/policy/codebook/ai/thinktank/tender，`OUTBOX_SERVICES=policy-service` 只跑一个）。
+tender-service 的导出、查看正文仍同步上报审计，上报失败回 503；只有任务调度的改计划、手动执行走它的 Outbox（见 `docs/guides/招中标模块.md`）。
 
 认领时置 delivering 并写 `lease_until`，回写只在租约没被别人重新认领时生效。进程在投递途中重启，
 租约到期后会被重新认领，不会永远卡在 delivering。IAM 默认租约 120 秒（`IAM_WORKER_LEASE_SECONDS`，盖住一批 20 条 × 单次 5 秒超时），
 一批里轮到时租约已不够一次超时的不再发、留给下一轮；事件转不成审计请求的直接停放，其他意外错误照常计次重试，都不会卡在 delivering；
-policy / codebook / ai / thinktank 走公共 Outbox（投递循环在各服务 lifespan 里），默认 5 分钟。审计服务按 `event_id` 去重，重投不重复入库。
+policy / codebook / ai / thinktank / tender 走公共 Outbox（投递循环在各服务 lifespan 里），默认 5 分钟。审计服务按 `event_id` 去重，重投不重复入库。
 
 审计库（库、public schema、全部表）归超级用户所有，`audit_events` 对应用账号只有 SELECT/INSERT：属主是应用账号时
 「收回删改权」防不住被攻破的应用账号（属主能把权限授回给自己、直接删表删库）。所以审计迁移用超级用户跑（生产环境超级用户口令为空或还是示例值时 `migrate_audit` 拒绝执行），
@@ -357,6 +360,7 @@ policy / codebook / ai / thinktank 走公共 Outbox（投递循环在各服务 l
 
 现有任务：iam-service 的清理失效会话（`iam_session_cleanup`，默认 03:30，在 iam-worker 里与 Outbox 投递同进程）；
 audit-service 的清理到期操作日志（`audit_cleanup`，默认 04:30，在 audit-worker 里）；
+tender-service 的招中标统计同步（`tender_stats`，默认 23:00，在 tender-worker 里）；
 policy-service 的三类（`policy-worker`，`app/scheduler/application/jobs.py` 登记）：爬虫监测增量同步
 （任务编码 `crawler`，默认 10:10，时刻可在页面改）、爬虫配置同步（`crawler_config`，默认 18:00）和政策 AI 打标的五个任务（`policy_ai_type` / `policy_ai_interpret` / `policy_ai_opportunity` / `policy_ai_scenario` / `policy_ai_enrich`，
 上线时默认停用、页面手动执行）。

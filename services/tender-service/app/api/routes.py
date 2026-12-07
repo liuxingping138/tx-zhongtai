@@ -1,4 +1,4 @@
-"""招中标只读路由；每个资源分别校验 IAM 权限。"""
+"""招中标只读路由；每个资源分别校验 IAM 权限。统计前天及更早读本服务库的统计表。"""
 
 from typing import Annotated
 
@@ -6,9 +6,11 @@ from fastapi import APIRouter, Depends, Path, Query, Response
 from platform_common.actors import Actor
 from platform_common.request_context import get_request_id
 from platform_common.responses import ApiResponse, ok
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.security import SecurityClass, classified, require_tender_permission
 from app.application import counts, records, statistics
+from app.core.database import get_db_session
 from app.core.source import Row
 from app.domain.fields import Kind, Status
 from app.domain.queries import ListQuery, StatsQuery
@@ -24,8 +26,11 @@ def totals() -> ApiResponse[Row]:
 
 @router.get("/statistics", dependencies=[Depends(require_tender_permission("tender.statistics", "list"))])
 @classified(SecurityClass.RESOURCE_AUTHORIZED)
-def report(query: Annotated[StatsQuery, Query()]) -> ApiResponse[Row]:
-    return ok(statistics.get_statistics(query), request_id=get_request_id())
+async def report(
+    query: Annotated[StatsQuery, Query()],
+    session: AsyncSession = Depends(get_db_session, scope="function"),
+) -> ApiResponse[Row]:
+    return ok(await statistics.get_statistics(session, query), request_id=get_request_id())
 
 
 def record_router(kind: Kind) -> APIRouter:

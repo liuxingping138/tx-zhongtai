@@ -18,6 +18,7 @@ import { TASK_INTRO, formatYuan, taskOfJob } from './aiTagging'
 import { CRAWLER_CONFIG_JOB, configProgress } from './crawlerConfig'
 import { SESSION_CLEANUP_JOB, cleanupProgress } from './sessionCleanup'
 import { AUDIT_CLEANUP_JOB, auditCleanupProgress } from './auditCleanup'
+import { TENDER_STATS_JOB, tenderStatsProgress } from './tenderStats'
 import { STATUS_TEXT, lastFailureReason, statusType, type RunStatus } from './runStatus'
 import { useSchedulerHistory } from './useSchedulerHistory'
 
@@ -50,7 +51,7 @@ const columns: DataColumn[] = [
   { prop: 'plan', label: '每日计划', minWidth: 230 },
   { prop: 'status', label: '最近执行', minWidth: 200 },
   { prop: 'cost', label: '今日费用 / 上限', width: 150 },
-  { prop: 'watermark', label: '数据进度', fullLabel: '数据进度：爬虫是源数据的入库时间，类型判断是读到的采集日，其余打标任务是还有多少待办，清理类是上次处理了多少', minWidth: 190 },
+  { prop: 'watermark', label: '数据进度', fullLabel: '数据进度：爬虫是源数据的入库时间，类型判断是读到的采集日，其余打标任务是还有多少待办，清理类是上次处理了多少，招中标统计是统计表算到哪天', minWidth: 190 },
 ]
 const defaults = columns.map(col => col.prop)
 const selected = ref([...defaults])
@@ -65,6 +66,7 @@ const PROGRESS: Record<string, (job: ScheduledJob) => string> = {
   [CRAWLER_CONFIG_JOB]: job => configProgress(job.last_run),
   [SESSION_CLEANUP_JOB]: job => cleanupProgress(job.last_run),
   [AUDIT_CLEANUP_JOB]: job => auditCleanupProgress(job.last_run),
+  [TENDER_STATS_JOB]: job => tenderStatsProgress(job.last_run),
 }
 /** 按待办做的打标任务，「数据进度」写还有多少待办。 */
 const PENDING_TEXT: Record<string, (count: number) => string> = {
