@@ -20,10 +20,13 @@ export interface TenderPoint {
   purchaser_passed?: number
   winbid_passed?: number
 }
+export type TenderGranularity = 'day' | 'week' | 'month'
 export interface TenderStatistics {
   date_from: string
   date_to: string
   as_of: string
+  granularity?: TenderGranularity
+  days?: number
   daily: TenderPoint[]
   provinces: TenderPoint[]
 }

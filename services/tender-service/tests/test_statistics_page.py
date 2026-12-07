@@ -2,12 +2,13 @@
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from threading import Event, Lock
 from time import monotonic
 
 import pytest
 from platform_common.errors import DependencyUnavailableError
+from pydantic import ValidationError
 from sqlalchemy.exc import OperationalError
 
 from app.application import statistics as stats
@@ -80,6 +81,8 @@ async def test_live_counts_equal_without_double_counting_source(monkeypatch):
         "scenario": 0,
     }
     assert result["daily"][1]["purchaser"] == result["daily"][1]["tagged"] == 0
+    assert result["granularity"] == "day"
+    assert result["days"] == 2
     assert result["provinces"][0]["tagged"] == 5
     assert result["provinces"][0]["purchaser_passed"] == 3
     assert result["provinces"][0]["winbid_passed"] == 2
@@ -240,3 +243,48 @@ def test_live_query_reads_one_day_from_the_raw_table(monkeypatch):
     snapshot = stats._query_day("winbid", date(2026, 11, 5))
     assert snapshot.rows == [{"province": "北京", "total": 1, "processed": 0}]
     assert reader.calls[0][1] == ("2026-11-05",)
+
+
+def test_stats_query_accepts_366_days_and_rejects_367():
+    ok = StatsQuery(date_from="2024-01-01", date_to="2024-12-31")
+    assert (ok.date_to - ok.date_from).days + 1 == 366
+    with pytest.raises(ValidationError, match="366"):
+        StatsQuery(date_from="2024-01-01", date_to="2025-01-01")
+
+
+async def test_long_range_aggregates_by_week_and_month_from_stored_table(monkeypatch):
+    synced = datetime(2026, 11, 19, 15, 0, tzinfo=UTC)
+    start = date(2026, 7, 1)
+    days = [start + timedelta(days=offset) for offset in range(132)]
+    stored = {}
+    for day in days:
+        stored[("purchaser", day)] = ([{"province": "广东", "total": 2, "processed": 1}], synced)
+        stored[("winbid", day)] = ([{"province": "广东", "total": 1, "processed": 0}], synced)
+    no_table(monkeypatch, stored)
+
+    # 40 天 -> 按周聚合（ISO 周）
+    week_res = await stats.get_statistics(None, StatsQuery(date_from="2026-10-01", date_to="2026-11-09"))
+    assert week_res["granularity"] == "week"
+    assert week_res["days"] == 40
+    assert week_res["daily"][0]["date"] == "2026-W40"
+    assert sum(row["purchaser"] for row in week_res["daily"]) == 80
+    assert sum(row["winbid"] for row in week_res["daily"]) == 40
+    assert week_res["provinces"][0]["purchaser"] == 80
+    assert week_res["provinces"][0]["purchaser_passed"] == 40
+
+    # 130 天 -> 按月聚合
+    month_res = await stats.get_statistics(None, StatsQuery(date_from="2026-07-01", date_to="2026-11-07"))
+    assert month_res["granularity"] == "month"
+    assert month_res["days"] == 130
+    assert [row["date"] for row in month_res["daily"]] == ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]
+    assert month_res["daily"][0]["purchaser"] == 62  # 7 月 31 天 * 2
+    assert sum(row["tagged"] for row in month_res["daily"]) == 130
+
+
+async def test_long_range_rejects_live_fallback_when_too_many_days_missing(monkeypatch):
+    reader = DayReader()
+    bind(monkeypatch, reader)
+    no_table(monkeypatch, {})
+    with pytest.raises(DependencyUnavailableError, match="尚未进入统计表"):
+        await stats.get_statistics(None, StatsQuery(date_from="2026-10-01", date_to="2026-11-09"))
+    assert reader.calls == []

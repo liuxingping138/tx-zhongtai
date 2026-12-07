@@ -252,7 +252,7 @@ def test_daily_uses_collect_date_and_status_one():
     assert params == ("2026-11-12",)
 
 
-@pytest.mark.parametrize("dates", [("2026-11-12", "2026-11-01"), ("2026-10-01", "2026-11-12")])
+@pytest.mark.parametrize("dates", [("2026-11-12", "2026-11-01"), ("2025-10-01", "2026-11-12")])
 def test_stats_range_is_bounded(dates):
     with pytest.raises(ValidationError):
         StatsQuery(date_from=dates[0], date_to=dates[1])

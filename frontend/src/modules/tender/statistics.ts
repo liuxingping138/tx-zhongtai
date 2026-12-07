@@ -1,13 +1,43 @@
-import type { TenderPoint } from '@/api/tender'
+import type { TenderGranularity, TenderPoint } from '@/api/tender'
 import { tooltipStyle, type ChartOption, type ChartPalette } from '@/components/charts/echarts'
 
+function beijingDateStr(now = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(now)
+}
+
 export function recentRange(now = new Date(), days = 7): [string, string] {
-  const format = (date: Date) =>
-    new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Shanghai', year: 'numeric', month: '2-digit', day: '2-digit' }).format(date)
-  const day = format(now)
+  const day = beijingDateStr(now)
   const end = new Date(`${day}T00:00:00+08:00`)
   const start = new Date(end.getTime() - (days - 1) * 86_400_000)
-  return [format(start), day]
+  return [beijingDateStr(start), day]
+}
+
+export type StatsPresetKey = '7d' | '30d' | 'quarter' | 'year'
+
+export const STATS_PRESETS: { key: StatsPresetKey; label: string }[] = [
+  { key: '7d', label: '近 7 天' },
+  { key: '30d', label: '近 30 天' },
+  { key: 'quarter', label: '本季' },
+  { key: 'year', label: '今年' },
+]
+
+export function quarterRange(now = new Date()): [string, string] {
+  const day = beijingDateStr(now)
+  const [year, month] = day.split('-').map(Number)
+  const startMonth = Math.floor(((month ?? 1) - 1) / 3) * 3 + 1
+  return [`${year}-${String(startMonth).padStart(2, '0')}-01`, day]
+}
+
+export function yearRange(now = new Date()): [string, string] {
+  const day = beijingDateStr(now)
+  return [`${day.slice(0, 4)}-01-01`, day]
+}
+
+export function presetRange(key: StatsPresetKey, now = new Date()): [string, string] {
+  if (key === '7d') return recentRange(now, 7)
+  if (key === '30d') return recentRange(now, 30)
+  if (key === 'quarter') return quarterRange(now)
+  return yearRange(now)
 }
 
 export function compactCount(value: number): string {
@@ -33,6 +63,7 @@ export function statisticsChart(
   palette: ChartPalette,
   mode: 'intake' | 'work',
   chartType: 'bar' | 'line' = 'bar',
+  granularity: TenderGranularity = 'day',
 ): ChartOption {
   const seriesSpecs = mode === 'intake'
     ? [
@@ -45,7 +76,8 @@ export function statisticsChart(
         { key: 'scenario', name: '场景补充', color: palette.muted },
       ]
 
-  const dates = points.map(point => point.date?.slice(5) ?? '')
+  const dates = points.map(point => (granularity === 'day' ? (point.date?.slice(5) ?? '') : (point.date ?? '')))
+  const avgPrefix = granularity === 'month' ? '月均' : (granularity === 'week' ? '周均' : '日均')
   const avg = mode === 'intake' && points.length
     ? Math.round(points.reduce((sum, item) => sum + item.purchaser + item.winbid, 0) / points.length)
     : 0
@@ -112,7 +144,7 @@ export function statisticsChart(
               silent: true,
               symbol: 'none',
               lineStyle: { color: palette.primaryLight, type: 'dashed', width: 1.5 },
-              label: { formatter: `日均 ${compactTick(avg)}`, position: 'insideEndTop', color: palette.primary, fontSize: 12 },
+              label: { formatter: `${avgPrefix} ${compactTick(avg)}`, position: 'insideEndTop', color: palette.primary, fontSize: 12 },
               data: [{ yAxis: avg }],
             }
           : undefined,

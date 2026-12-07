@@ -3,7 +3,7 @@ import { chartPalette } from '@/components/charts/echarts'
 import { isolatedHtml } from './content'
 import { buildDetailSections, SYSTEM_SECTION } from '@/components/detailSections'
 import { applyDefaultDateRange, initialQuery, recentDaysRange, tenderColumns, tenderDetailGroups, validateTenderSearch } from './fields'
-import { buildProvinceRows, recentRange, statisticsChart, compactCount, shortProvinceName, structureDonutOption } from './statistics'
+import { buildProvinceRows, compactCount, presetRange, quarterRange, recentRange, shortProvinceName, statisticsChart, structureDonutOption, yearRange } from './statistics'
 
 describe('招中标页面规则', () => {
   it('两种列表包含各自 Excel 字段且不带大正文', () => {
@@ -12,8 +12,16 @@ describe('招中标页面规则', () => {
     expect(tenderColumns('purchaser').map(column => column.prop)).not.toContain('content')
     expect(initialQuery().project_status).toBe('1')
   })
-  it('默认日期按北京时间跨日计算', () => {
-    expect(recentRange(new Date('2026-11-11T18:00:00Z'))).toEqual(['2026-11-06', '2026-11-12'])
+  it('默认日期按北京时间跨日计算，并支持本季与今年预设', () => {
+    const crossMidnight = new Date('2026-11-11T18:00:00Z') // 北京时间 2026-11-12
+    expect(recentRange(crossMidnight)).toEqual(['2026-11-06', '2026-11-12'])
+    expect(quarterRange(crossMidnight)).toEqual(['2026-10-01', '2026-11-12'])
+    expect(quarterRange(new Date('2026-02-15T04:00:00Z'))).toEqual(['2026-01-01', '2026-02-15'])
+    expect(yearRange(crossMidnight)).toEqual(['2026-01-01', '2026-11-12'])
+    expect(presetRange('7d', crossMidnight)).toEqual(['2026-11-06', '2026-11-12'])
+    expect(presetRange('30d', crossMidnight)).toEqual(['2026-10-14', '2026-11-12'])
+    expect(presetRange('quarter', crossMidnight)).toEqual(['2026-10-01', '2026-11-12'])
+    expect(presetRange('year', crossMidnight)).toEqual(['2026-01-01', '2026-11-12'])
   })
   it('原文保留排版、剥离危险标签并动态读取主题令牌', () => {
     const tokens: Record<string, string> = {
@@ -76,6 +84,28 @@ describe('招中标页面规则', () => {
     expect(formatter(20_000)).toBe('2万')
     expect(formatter(15_000)).toBe('1.5万')
     expect(formatter(500)).toBe('500')
+
+    const weekOpt = statisticsChart(
+      [{ date: '2026-W45', purchaser: 7000, winbid: 3000, tagged: 0, enriched: 0, scenario: 0 }],
+      palette,
+      'intake',
+      'bar',
+      'week',
+    )
+    expect((weekOpt.xAxis as { data: string[] }).data).toEqual(['2026-W45'])
+    const weekMark = (weekOpt.series as Array<{ markLine?: { label?: { formatter?: string } } }>)[0]?.markLine?.label?.formatter
+    expect(weekMark).toContain('周均')
+
+    const monthOpt = statisticsChart(
+      [{ date: '2026-11', purchaser: 30000, winbid: 20000, tagged: 0, enriched: 0, scenario: 0 }],
+      palette,
+      'intake',
+      'bar',
+      'month',
+    )
+    expect((monthOpt.xAxis as { data: string[] }).data).toEqual(['2026-11'])
+    const monthMark = (monthOpt.series as Array<{ markLine?: { label?: { formatter?: string } } }>)[0]?.markLine?.label?.formatter
+    expect(monthMark).toContain('月均')
   })
   it('按项目名称查询必须先选完整且不超过 366 天的日期范围', () => {
     expect(validateTenderSearch(initialQuery())).toBeNull()

@@ -7,7 +7,9 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from app.domain.fields import Status
 
-MAX_STATS_DAYS = 31
+MAX_STATS_DAYS = 366
+# 单次现查源库上限：超过该天数必须命中本地统计表，避免首次回填前查全年压垮源库。
+MAX_LIVE_STATS_DAYS = 31
 MAX_ROUTED_DAYS = 366
 
 
@@ -58,7 +60,7 @@ class StatsQuery(BaseModel):
     @model_validator(mode="after")
     def date_order(self) -> "StatsQuery":
         if not 0 <= (self.date_to - self.date_from).days < MAX_STATS_DAYS:
-            raise ValueError("请选择不超过 31 天的有效日期范围")
+            raise ValueError("请选择不超过 366 天的有效日期范围")
         if self.date_to == date.max:
             raise ValueError("结束日期超出支持范围")
         return self

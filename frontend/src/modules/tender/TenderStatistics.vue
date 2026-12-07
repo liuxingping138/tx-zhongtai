@@ -2,20 +2,16 @@
 import { Refresh } from '@element-plus/icons-vue'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { errorMessage } from '@/api/errors'
-import { getTenderStatistics, getTenderTotals, type TenderStatistics, type TenderTotals } from '@/api/tender'
+import { getTenderStatistics, getTenderTotals, type TenderGranularity, type TenderStatistics, type TenderTotals } from '@/api/tender'
 import BaseChart from '@/components/charts/BaseChart.vue'
 import { useChartPalette } from '@/components/charts/echarts'
 import TenderDailyTable from './TenderDailyTable.vue'
 import TenderKpiGrid from './TenderKpiGrid.vue'
 import TenderProvincePanel from './TenderProvincePanel.vue'
 import TenderStatsSkeleton from './TenderStatsSkeleton.vue'
-import { compactCount, recentRange, statisticsChart, structureDonutOption } from './statistics'
+import { STATS_PRESETS, compactCount, presetRange, recentRange, statisticsChart, structureDonutOption, type StatsPresetKey } from './statistics'
 
-const PRESETS = [
-  { days: 7, label: '近 7 天' }, { days: 14, label: '近 14 天' }, { days: 30, label: '近 30 天' },
-] as const
-
-const preset = ref<number | null>(7)
+const preset = ref<StatsPresetKey | null>('7d')
 const range = ref<[string, string]>(recentRange(new Date(), 7))
 const intakeMode = ref<'bar' | 'line'>('bar')
 const report = ref<TenderStatistics | null>(null)
@@ -31,17 +27,14 @@ const palette = useChartPalette()
 let sequence = 0
 onBeforeUnmount(() => { disposed = true; sequence++; clearTimeout(totalTimer) })
 
-const intakeChart = computed(() => statisticsChart(report.value?.daily ?? [], palette.value, 'intake', intakeMode.value))
-const workChart = computed(() => statisticsChart(report.value?.daily ?? [], palette.value, 'work', 'bar'))
-const donutOption = computed(() =>
-  structureDonutOption(
-    totals.value?.purchaser ?? 0,
-    totals.value?.winbid ?? 0,
-    totals.value?.purchaser_passed ?? 0,
-    totals.value?.winbid_passed ?? 0,
-    palette.value,
-  ),
-)
+const granularity = computed<TenderGranularity>(() => report.value?.granularity ?? 'day')
+const periodUnit = computed(() => (granularity.value === 'month' ? '每月' : (granularity.value === 'week' ? '每周' : '每日')))
+const intakeChart = computed(() => statisticsChart(report.value?.daily ?? [], palette.value, 'intake', intakeMode.value, granularity.value))
+const workChart = computed(() => statisticsChart(report.value?.daily ?? [], palette.value, 'work', 'bar', granularity.value))
+const donutOption = computed(() => structureDonutOption(
+  totals.value?.purchaser ?? 0, totals.value?.winbid ?? 0,
+  totals.value?.purchaser_passed ?? 0, totals.value?.winbid_passed ?? 0, palette.value,
+))
 
 const workload = computed(() => report.value?.daily.reduce((sum, row) => sum + row.tagged, 0) ?? 0)
 const rangeTotals = computed(() => {
@@ -49,8 +42,8 @@ const rangeTotals = computed(() => {
   const purchaser = daily.reduce((sum, row) => sum + row.purchaser, 0)
   const winbid = daily.reduce((sum, row) => sum + row.winbid, 0)
   const total = purchaser + winbid
-  const days = daily.length || 1
-  return { purchaser, winbid, total, days: daily.length, dailyAvg: Math.round(total / days) }
+  const actualDays = report.value?.days ?? daily.length
+  return { purchaser, winbid, total, days: actualDays, dailyAvg: Math.round(total / (actualDays || 1)) }
 })
 
 const sharePct = (part?: number, whole?: number) => (!part || !whole ? '0.0%' : `${((part * 100) / whole).toFixed(1)}%`)
@@ -114,7 +107,11 @@ function applyTotals(result: Awaited<ReturnType<typeof getTenderTotals>>, attemp
   else totals.value = result.data
 }
 
-function pickPreset(days: number) { preset.value = days; range.value = recentRange(new Date(), days); void load() }
+function pickPreset(key: StatsPresetKey) {
+  preset.value = key
+  range.value = presetRange(key)
+  void load()
+}
 function onRangeChange() { preset.value = null }
 
 onMounted(() => { void load(); void loadTotals() })
@@ -145,12 +142,12 @@ onMounted(() => { void load(); void loadTotals() })
         <el-radio-group
           :model-value="preset"
           aria-label="快捷时间范围"
-          @change="(value: string | number | boolean | undefined) => pickPreset(Number(value))"
+          @change="(value: string | number | boolean | undefined) => pickPreset(String(value) as StatsPresetKey)"
         >
           <el-radio-button
-            v-for="item in PRESETS"
-            :key="item.days"
-            :value="item.days"
+            v-for="item in STATS_PRESETS"
+            :key="item.key"
+            :value="item.key"
           >
             {{ item.label }}
           </el-radio-button>
@@ -250,9 +247,9 @@ onMounted(() => { void load(); void loadTotals() })
         >
           <header class="panel-head">
             <div>
-              <h2>每日数据接入趋势</h2>
+              <h2>{{ periodUnit }}数据接入趋势</h2>
               <p class="panel-note">
-                按采集日期统计（单次最多 31 天）；区间招标 {{ count(rangeTotals.purchaser) }} 条、中标 {{ count(rangeTotals.winbid) }} 条
+                按采集日期统计（最长 366 天，长周期自动按周/月聚合）；区间招标 {{ count(rangeTotals.purchaser) }} 条、中标 {{ count(rangeTotals.winbid) }} 条
               </p>
             </div>
             <el-radio-group
@@ -270,7 +267,7 @@ onMounted(() => { void load(); void loadTotals() })
           </header>
           <BaseChart
             :option="intakeChart"
-            label="招标与中标每日接入数量"
+            :label="`招标与中标${periodUnit}接入数量`"
             height="260px"
           />
         </section>
@@ -358,7 +355,7 @@ onMounted(() => { void load(); void loadTotals() })
         >
           <header class="panel-head">
             <div>
-              <h2>每日人工审核处理趋势</h2>
+              <h2>{{ periodUnit }}人工审核处理趋势</h2>
               <p class="panel-note">
                 信息化标签与基础字段补充按已处理状态计数，两项工序不相加计算数据条数
               </p>
@@ -371,7 +368,7 @@ onMounted(() => { void load(); void loadTotals() })
           </div>
           <BaseChart
             :option="workChart"
-            label="每日信息化标签、基础字段补充与场景处理量"
+            :label="`${periodUnit}信息化标签、基础字段补充与场景处理量`"
             height="210px"
           />
         </section>
@@ -380,6 +377,8 @@ onMounted(() => { void load(); void loadTotals() })
           :daily="report.daily"
           :loading="loading"
           :as-of="report.as_of"
+          :granularity="granularity"
+          :days="rangeTotals.days"
         />
       </div>
 

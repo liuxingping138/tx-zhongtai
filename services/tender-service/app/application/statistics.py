@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from threading import Lock
 from time import monotonic
-from typing import cast
+from typing import Literal, cast
 
 from platform_common.clock import BEIJING, utcnow
 from platform_common.errors import DependencyUnavailableError
@@ -23,8 +23,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import get_settings
 from app.core.source import Row, source_reader
 from app.domain.fields import Kind
-from app.domain.queries import StatsQuery
+from app.domain.queries import MAX_LIVE_STATS_DAYS, StatsQuery
 from app.repositories import stat_tables, statistics
+
+Granularity = Literal["day", "week", "month"]
+_WEEK_MAX_DAYS = 120
 
 logger = get_logger(__name__)
 
@@ -186,20 +189,45 @@ def _live(keys: list[_DayKey]) -> dict[_DayKey, tuple[list[Row], datetime]]:
     return result
 
 
+def _granularity(day_count: int) -> Granularity:
+    if day_count <= MAX_LIVE_STATS_DAYS:
+        return "day"
+    if day_count <= _WEEK_MAX_DAYS:
+        return "week"
+    return "month"
+
+
+def _bucket_label(day: date, granularity: Granularity) -> str:
+    if granularity == "day":
+        return day.isoformat()
+    if granularity == "week":
+        iso = day.isocalendar()
+        return f"{iso.year}-W{iso.week:02d}"
+    return day.strftime("%Y-%m")
+
+
 async def get_statistics(session: AsyncSession, query: StatsQuery) -> Row:
     days = [query.date_from + timedelta(days=offset) for offset in range((query.date_to - query.date_from).days + 1)]
     snapshots = await stored_snapshots(session, query.date_from, query.date_to)
     missing = [(kind, day) for day in days for kind in KINDS if (kind, day) not in snapshots]
     if missing:
+        missing_days = {day for _, day in missing}
+        if len(missing_days) > MAX_LIVE_STATS_DAYS:
+            raise DependencyUnavailableError(
+                f"所选区间有 {len(missing_days)} 天尚未进入统计表，请等待「招中标统计同步」回填完成后再查，"
+                f"或先选择不超过 {MAX_LIVE_STATS_DAYS} 天的范围"
+            )
         snapshots = {**snapshots, **await asyncio.to_thread(_live, missing)}
     return _compose(query, days, snapshots)
 
 
 def _compose(query: StatsQuery, days: list[date], snapshots: dict[_DayKey, tuple[list[Row], datetime]]) -> Row:
-    daily: list[Row] = []
+    granularity = _granularity(len(days))
+    buckets: dict[str, Row] = {}
     provinces: dict[str, Row] = {}
     for day in days:
-        point = _point("date", day.isoformat())
+        label = _bucket_label(day, granularity)
+        point = buckets.setdefault(label, _point("date", label))
         for kind in KINDS:
             for row in snapshots[kind, day][0]:
                 name = str(row["province"] or "未填写省份")
@@ -210,13 +238,14 @@ def _compose(query: StatsQuery, days: list[date], snapshots: dict[_DayKey, tuple
                     target["tagged"] += processed
                     target["enriched"] += processed
                 province[f"{kind}_passed"] += processed
-        daily.append(point)
     # 统计时间取用到的数据里最早的那份，不把统计表或缓存里的旧数据说成刚算的。
     as_of = min(item[1] for item in snapshots.values())
     return {
-        "daily": daily,
+        "daily": list(buckets.values()),
         "provinces": sorted(provinces.values(), key=lambda row: row["purchaser"] + row["winbid"], reverse=True),
         "date_from": query.date_from.isoformat(),
         "date_to": query.date_to.isoformat(),
+        "granularity": granularity,
+        "days": len(days),
         "as_of": as_of.astimezone(BEIJING).isoformat(),
     }

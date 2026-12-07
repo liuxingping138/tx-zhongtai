@@ -1,21 +1,31 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import type { TenderPoint } from '@/api/tender'
+import type { TenderGranularity, TenderPoint } from '@/api/tender'
 
 const props = withDefaults(
   defineProps<{
     daily: TenderPoint[]
     loading?: boolean
     asOf?: string
+    granularity?: TenderGranularity
+    days?: number
   }>(),
   {
     loading: false,
     asOf: '',
+    granularity: 'day',
+    days: 0,
   },
 )
 
 const count = (value?: number) => (value === undefined ? '—' : value.toLocaleString('zh-CN'))
 const formatTime = (iso?: string) => (iso ? iso.replace('T', ' ').slice(0, 19) : '—')
+
+const periodMeta = computed(() => {
+  if (props.granularity === 'month') return { title: '每月接入统计明细', col: '统计月份', sumCol: '当月接入合计', countLabel: `共 ${props.daily.length} 个月（${props.days || props.daily.length} 天）` }
+  if (props.granularity === 'week') return { title: '每周接入统计明细', col: '统计周', sumCol: '当周接入合计', countLabel: `共 ${props.daily.length} 周（${props.days || props.daily.length} 天）` }
+  return { title: '每日接入统计明细', col: '采集日期', sumCol: '当日接入合计', countLabel: `共 ${props.daily.length} 天` }
+})
 
 const totalIntake = computed(() =>
   props.daily.reduce((sum, item) => sum + (item.purchaser || 0) + (item.winbid || 0), 0),
@@ -28,14 +38,14 @@ const totalIntake = computed(() =>
       <div>
         <div class="title-wrap">
           <span class="google-badge-dot" />
-          <h2>每日接入统计明细</h2>
+          <h2>{{ periodMeta.title }}</h2>
         </div>
         <p class="panel-note">
           统计口径时间：{{ formatTime(asOf) }}
         </p>
       </div>
       <div class="head-meta">
-        <span class="meta-pill">共 {{ daily.length }} 天</span>
+        <span class="meta-pill">{{ periodMeta.countLabel }}</span>
         <span class="meta-pill meta-pill--highlight">区间接入 {{ count(totalIntake) }} 条</span>
       </div>
     </header>
@@ -51,7 +61,7 @@ const totalIntake = computed(() =>
       >
         <el-table-column
           prop="date"
-          label="采集日期"
+          :label="periodMeta.col"
           min-width="118"
         >
           <template #default="{ row }">
@@ -80,7 +90,7 @@ const totalIntake = computed(() =>
         </el-table-column>
 
         <el-table-column
-          label="当日接入合计"
+          :label="periodMeta.sumCol"
           align="right"
           min-width="110"
         >
