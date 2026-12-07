@@ -4,6 +4,6 @@ allowBuilds:
 # 传递依赖的已知漏洞（pnpm audit）：直接依赖还没跟上时在这里抬到修复版本，上游跟上后删掉
 overrides:
   follow-redirects@<1.16.2: '>=1.16.2'
-  minimatch@<11.0.8: '>=11.0.8'
+  minimatch@<11.0.10: '>=11.0.10'
   glob@>=9.0.0 <14.0.2: '>=14.0.2'
   cross-spawn@>=7.0.0 <7.1.0: '>=7.1.0'
