@@ -1,7 +1,8 @@
 """磁盘留存清理：定期删除超期的定时打标产物目录和超出历史上限的样本试跑目录。
 
 只清理盘上实际存在且数据库明确已结束（非 queued/running/stopping）的任务目录：
-- 数据库中还没有记录的目录（例如 pipeline_runs.create 正在写快照）绝不碰；
+- 数据库中还没有记录的目录绝不碰（pipeline_runs.create 的快照写在 staging/ 下，插库后才改名进 runs/）；
+- staging/ 下超过一天的临时目录是建任务途中进程被杀留下的，一并删掉；
 - 仍在排队或运行中的任务绝不碰；
 - 保留数据库记录，费用账单和历史统计不受影响。
 """
@@ -9,6 +10,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 
 import anyio
@@ -24,6 +26,8 @@ from app.repositories import batch_runs as repo
 
 logger = logging.getLogger("ai.retention")
 _DB_CHUNK = 500
+# 建任务写快照最多几分钟；超过一天还在的临时目录没有请求在用。
+STAGING_MAX_AGE_SECONDS = 24 * 3600
 
 
 def _disk_run_ids() -> list[str]:
@@ -47,6 +51,25 @@ def _remove_dirs(run_ids: list[str]) -> int:
     return removed
 
 
+def _sweep_staging(now: float) -> int:
+    root = storage.staging_root()
+    if not root.is_dir():
+        return 0
+    removed = 0
+    for entry in root.iterdir():
+        try:
+            if now - entry.stat().st_mtime < STAGING_MAX_AGE_SECONDS:
+                continue
+            if entry.is_dir():
+                storage.remove_tree(entry)
+            else:
+                entry.unlink(missing_ok=True)
+            removed += 1
+        except OSError:
+            logger.warning("retention_staging_remove_failed path=%s", entry, exc_info=True)
+    return removed
+
+
 async def _excess_sample_ids(session: AsyncSession, old_samples: list[BatchRun]) -> list[str]:
     if not old_samples:
         return []
@@ -62,11 +85,12 @@ async def _excess_sample_ids(session: AsyncSession, old_samples: list[BatchRun])
 
 
 async def prune_expired_runs() -> int:
-    """清理超期的已完成流水线目录与超上限的旧样本试跑目录，返回清理的目录数。"""
+    """清理超期的已完成流水线目录、超上限的旧样本试跑目录和遗留的临时目录，返回清理的目录数。"""
 
+    swept = await anyio.to_thread.run_sync(_sweep_staging, time.time())
     disk_ids = await anyio.to_thread.run_sync(_disk_run_ids)
     if not disk_ids:
-        return 0
+        return swept
     settings = get_settings()
     now = utcnow()
     pipeline_cutoff = now - timedelta(days=max(settings.pipeline_retention_days, 1))
@@ -87,5 +111,5 @@ async def prune_expired_runs() -> int:
         doomed.extend(await _excess_sample_ids(session, old_samples))
 
     if not doomed:
-        return 0
-    return await anyio.to_thread.run_sync(_remove_dirs, doomed)
+        return swept
+    return swept + await anyio.to_thread.run_sync(_remove_dirs, doomed)

@@ -176,17 +176,17 @@ def test_reuse_needs_the_same_rows_and_the_same_code_table() -> None:
     for folder in (previous.id, RUN_ID):
         storage.remove_tree(storage.run_dir(folder))
     rows = [{"源ID": "1", "正文": "甲"}, {"源ID": "2", "正文": "乙"}]
-    pipeline_runs._write_snapshot(previous.id, ["源ID", "正文"], rows, "码表")
+    pipeline_runs._write_snapshot(storage.run_dir(previous.id), ["源ID", "正文"], rows, "码表")
     _raw(storage.run_file(previous.id, "raw"), [("a1000001", '[{"行业":"制造"}]', ""), ("a1000002", "", "超时")])
     # 新一批：第 1 行内容没变、第 2 行正文改了，再加一行新的。
     fresh = [{"源ID": "3", "正文": "丙"}, {"源ID": "1", "正文": "甲"}, {"源ID": "2", "正文": "乙改"}]
-    pipeline_runs._write_snapshot(RUN_ID, ["源ID", "正文"], fresh, "码表")
-    assert pipeline_runs._reuse_answers(previous, RUN_ID, fresh, "码表") == 1
+    pipeline_runs._write_snapshot(storage.run_dir(RUN_ID), ["源ID", "正文"], fresh, "码表")
+    assert pipeline_runs._reuse_answers(previous, storage.run_dir(RUN_ID), fresh, "码表") == 1
     assert set(batch_execute.read_raw(storage.run_file(RUN_ID, "raw"))) == {"a1000002"}
     assert "沿用上一批" in _log()
     storage.remove_tree(storage.run_dir(RUN_ID))
-    pipeline_runs._write_snapshot(RUN_ID, ["源ID", "正文"], fresh, "新码表")
-    assert pipeline_runs._reuse_answers(previous, RUN_ID, fresh, "新码表") == 0
+    pipeline_runs._write_snapshot(storage.run_dir(RUN_ID), ["源ID", "正文"], fresh, "新码表")
+    assert pipeline_runs._reuse_answers(previous, storage.run_dir(RUN_ID), fresh, "新码表") == 0
     for folder in (previous.id, RUN_ID):
         storage.remove_tree(storage.run_dir(folder))
 

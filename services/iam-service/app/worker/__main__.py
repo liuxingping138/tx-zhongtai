@@ -67,7 +67,7 @@ async def run() -> None:
 
     # 定时任务与 Outbox 投递在同一进程里并行：调度只在拿到全局锁时执行，停机时一起收尾。
     scheduling = asyncio.create_task(runner.run(stop))
-    timeout = httpx.Timeout(5.0)
+    timeout = httpx.Timeout(settings.worker_request_timeout_seconds)
     cycles = 0
     next_purge = 0.0
     try:

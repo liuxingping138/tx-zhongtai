@@ -71,7 +71,9 @@ class Settings(BaseServiceSettings):
     audit_ingest_secret: str = ""
     worker_batch_size: int = 20
     worker_poll_interval_seconds: float = 2.0
-    worker_lease_seconds: int = 30
+    # 租约要盖住一整批串行投递：20 条 × 单次 5 秒超时最坏 100 秒。快到期还没轮到的那几条本批不再发（outbox_delivery）。
+    worker_lease_seconds: int = 120
+    worker_request_timeout_seconds: float = 5.0
     # 配合最长 15 分钟的退避，审计服务连不上能容忍约一天才置 dead（原来 8 次、三四分钟就放弃）。
     worker_max_attempts: int = 100
     worker_backoff_base_seconds: int = 2

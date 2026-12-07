@@ -333,7 +333,8 @@ IAM 在权限通过后由 `application/network_access.py` 核对：在 `IAM_OFFI
 tender-service 没有库也没有 Outbox：导出、查看正文同步上报审计，上报失败回 503（见 `docs/guides/招中标模块.md`）。
 
 认领时置 delivering 并写 `lease_until`，回写只在租约没被别人重新认领时生效。进程在投递途中重启，
-租约到期后会被重新认领，不会永远卡在 delivering。IAM 默认租约 30 秒（`IAM_WORKER_LEASE_SECONDS`）；
+租约到期后会被重新认领，不会永远卡在 delivering。IAM 默认租约 120 秒（`IAM_WORKER_LEASE_SECONDS`，盖住一批 20 条 × 单次 5 秒超时），
+一批里轮到时租约已不够一次超时的不再发、留给下一轮；事件转不成审计请求的直接停放，其他意外错误照常计次重试，都不会卡在 delivering；
 policy / codebook / ai / thinktank 走公共 Outbox（投递循环在各服务 lifespan 里），默认 5 分钟。审计服务按 `event_id` 去重，重投不重复入库。
 
 审计库（库、public schema、全部表）归超级用户所有，`audit_events` 对应用账号只有 SELECT/INSERT：属主是应用账号时

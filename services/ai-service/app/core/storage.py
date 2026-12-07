@@ -5,6 +5,7 @@
 <data_dir>/runs/<任务ID>/...              批量产物（见 RUN_FILES）；输入快照是 source.xlsx，流水线任务是 rows.json，
                                          逐行结果预览另存一份 input.jsonl
 <data_dir>/releases/<版本ID>/code.txt    上线时冻结的上传码表（用系统码表的版本没有这个文件）
+<data_dir>/staging/<任务ID>.<随机串>/     流水线任务建任务时先把快照写在这里，插库成功才整个改名成 runs/<任务ID>
 """
 
 from __future__ import annotations
@@ -54,6 +55,28 @@ def prompt_file(prompt_id: str, kind: str) -> Path:
 
 def run_dir(run_id: str) -> Path:
     return data_dir() / "runs" / _checked(run_id)
+
+
+def staging_root() -> Path:
+    return data_dir() / "staging"
+
+
+def staging_dir(run_id: str) -> Path:
+    """建任务时写快照的临时目录：同一个任务ID的并发请求各写各的，失败只删自己的，不碰别人已建好的任务目录。"""
+
+    return staging_root() / f"{_checked(run_id)}.{uuid.uuid4().hex}"
+
+
+def publish_dir(staging: Path, target: Path) -> None:
+    """把写好的临时目录改名成正式目录（同一个卷，改名是原子的）。
+
+    只在本请求的任务行已插入（占住了这个ID）之后调用：这时还在的同名目录只能是以前插入后没提交成功留下的，没有任务用它。
+    """
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.exists():
+        shutil.rmtree(target)
+    os.rename(staging, target)
 
 
 def release_dir(release_id: str) -> Path:

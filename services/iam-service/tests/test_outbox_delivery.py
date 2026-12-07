@@ -19,6 +19,7 @@ SETTINGS = SimpleNamespace(
     audit_ingest_secret="secret",
     worker_batch_size=10,
     worker_lease_seconds=30,
+    worker_request_timeout_seconds=5.0,
     worker_max_attempts=3,
     worker_backoff_base_seconds=2,
     worker_backoff_cap_seconds=60,
@@ -147,6 +148,55 @@ async def test_claim_and_deliver_delivers_every_claimed_event(
     assert await module.claim_and_deliver(SETTINGS, client) == 2  # type: ignore[arg-type]
     assert DeliveryCounters.delivered == 2
     assert claim.await_args.kwargs == {"limit": 10, "lease": timedelta(seconds=30)}
+
+
+async def test_an_event_that_cannot_be_mapped_is_parked_instead_of_stuck(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H8：映射抛异常时原来不回写，事件停在 delivering、每次租约到期被重新认领，永远不会停放。"""
+
+    def broken(_event: object) -> dict[str, Any]:
+        raise KeyError("actor")
+
+    monkeypatch.setattr(module, "map_outbox_to_ingest", broken)
+    client = _Client(_ok())
+    await module._deliver_one(SETTINGS, client, _event(attempts=1))  # type: ignore[arg-type]
+    assert client.sent == []
+    assert env.retry_args["status"] == "dead" and env.retry_args["error_message"] == "map:KeyError"
+
+
+async def test_a_body_that_is_not_json_is_parked(env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(module, "map_outbox_to_ingest", lambda _event: {"at": object()})
+    await module._deliver_one(SETTINGS, _Client(_ok()), _event(attempts=1))  # type: ignore[arg-type]
+    assert env.retry_args["status"] == "dead" and env.retry_args["error_message"] == "map:TypeError"
+
+
+async def test_unexpected_send_error_is_written_back_as_a_retry(env: SimpleNamespace) -> None:
+    await module._deliver_one(SETTINGS, _Client(RuntimeError("boom")), _event(attempts=1))  # type: ignore[arg-type]
+    assert env.retry_args["status"] == "failed" and env.retry_args["error_message"] == "error:RuntimeError"
+    assert DeliveryCounters.retried == 1
+
+
+async def test_rest_of_a_batch_is_left_when_the_lease_is_about_to_expire(
+    env: SimpleNamespace, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H8：一批串行投递，轮到时租约已不够一次请求超时的不再发，留给下一轮重新认领。"""
+
+    soon = utcnow() + timedelta(seconds=3)
+    events = [_event(), _event(lease_until=soon), _event(lease_until=soon)]
+    monkeypatch.setattr(module.outbox_repo, "claim_batch", AsyncMock(return_value=events))
+    client = _Client(_ok())
+    assert await module.claim_and_deliver(SETTINGS, client) == 3  # type: ignore[arg-type]
+    assert [item["json"]["event_id"] for item in client.sent] == [str(events[0].event_id)]
+
+
+def test_default_lease_covers_a_whole_batch_of_timeouts() -> None:
+    from app.core.config import Settings
+
+    fields = Settings.model_fields
+    batch = fields["worker_batch_size"].default
+    timeout = fields["worker_request_timeout_seconds"].default
+    assert fields["worker_lease_seconds"].default >= batch * timeout
 
 
 async def test_metrics_and_replay_delegate_to_the_repository(monkeypatch: pytest.MonkeyPatch) -> None:

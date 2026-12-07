@@ -12,7 +12,6 @@ import { noteNetworkDenied } from '@/api/networkDenied'
 import { onRemoteLogout } from '@/api/session'
 import { initDensity } from '@/composables/useTableDensity'
 import { initTheme } from '@/composables/useTheme'
-import { registerPermissionDirective } from '@/permissions/directive'
 import { useAuthStore } from '@/stores/auth'
 
 initTheme()
@@ -28,7 +27,6 @@ const pinia = createPinia()
 app.use(pinia)
 app.use(router)
 app.use(ElementPlus, { locale: zhCn })
-registerPermissionDirective(app)
 
 const auth = useAuthStore()
 setUnauthorizedHandler(() => {

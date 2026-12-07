@@ -370,7 +370,7 @@ asyncpg 单条语句最多 32767 个绑定参数。`taken_relation_keys` 的键�
 - **第一批（7 项）**：H1、H2、H4、H6、H7、H11、H13 — 全部完成并补齐单测/集成断言。
 - **第二批（11 项）**：H3（与 L9 共用 `packages/platform-common/platform_common/queries.py` 5000 分片工具）、H9、H10、H12、M5、M10、M11、M16、M17、M18、L4 — 全部完成。
 - **第三批（24 项）**：M1、M2、M3、M4、M6、M7（`ai-service` 锁前预取系统码表）、M8、M9、M12、M13、L1、L2、L3、L5、L6、L7、L8、L9、L10、L11、L12、L13、L15、L16 — 全部完成。
-- **按复核结论跳过（5 项）**：H5、H8、M14、M15、L14。
+- **按复核结论跳过（5 项）**：H5、H8、M14、M15、L14（2026-12-06 补做，见下方「跳过项补做」）。
 - **评审复核补强与同步修正**：
   - `scripts/sync-to-server.sh`：将同步前权限检查与 `rsync` 统一为同一份 `EXCLUDES` 清单，覆盖 `git ls-files -z --cached --others --exclude-standard` 中的常规文件（`004`）及父目录（`005`），自动跳过排除项并输出精确 `chmod` 命令。
   - `scripts/verify_restore_p6.py`：`AUDIT_DATABASE_URL` 凭据段经 `urllib.parse.quote(..., safe="")` 编码。
@@ -394,3 +394,15 @@ asyncpg 单条语句最多 32767 个绑定参数。`taken_relation_keys` 的键�
   - `scripts/test_restore_owner.sh`：`restore_owner_ok`
 - **服务器隔离 P6 恢复校验（`make P6_SERVER=1 p6-up` → `p6-backup` → `p6-restore` → `p6-down`）**：100% PASS（H11 验证通过；全部 6 个服务均输出 `restore_next_migration_ok`、`audit_db_secured db=audit_p6_db owner=postgres`、`RESTORE_MIGRATIONS_OK`，验证后已 `p6-down` 清理）。
 - **服务器隔离 P6 Playwright E2E（`make P6_SERVER=1 test-e2e`）**：`49 passed, 22 failed`；22 项失败均已核对为基线既有 UI/文案漂移（如 `admin-ux.spec.ts` 列数 `34/34` vs `38/38`、已移除的手工「新增」按钮、`navigation.spec.ts` 侧栏宽度、`module-regressions.spec.ts:383` 折叠筛选栏等；H9 导入弹窗断言 `L375-381` 已通过），非本次修复引入回归。
+
+### 跳过项补做（2026-12-06）
+
+- **H5**（`ai-service` 流水线任务快照）：快照和沿用的答案先写进本请求自己的临时目录 `<data_dir>/staging/<任务ID>.<随机串>/`（`storage.staging_dir`），
+  任务行插入、占住这个 ID 之后才整体改名成 `runs/<任务ID>`（`storage.publish_dir`）；撞主键输了的请求只删自己的临时目录，不再碰赢家的任务目录。
+  建任务途中进程被杀留下的临时目录，由 worker 的留存清理（`retention._sweep_staging`）一天后删掉。单测：同 ID 并发重试不删、不改赢家目录；插库前任务目录不存在；留存清理只删超过一天的临时目录。
+- **H8**（`iam-service` Outbox）：事件转不成审计请求（映射抛错、不是合法 JSON）直接停放为 dead；发送时意外的非 HTTP 错误照常回写、计次重试，不再停在 delivering。
+  默认租约 30 → 120 秒（`IAM_WORKER_LEASE_SECONDS`，compose 和 `.env.example` 同步），单次请求超时从 worker 里的写死值提成配置项 `worker_request_timeout_seconds`（默认 5 秒，compose 不传）；
+  一批串行投递时，轮到某条时租约已不够一次超时的，本批剩下的不再发、留给下一轮重新认领（服务器 `.env` 若显式写了 30 也不会拿着过期租约投递）。5 条新单测撤回修复后均失败。
+- **M14**（招中标总量轮询）：原判断不变（按钮在轮询期间处于加载禁用，触发不了）。仍加了轮询序号：重新开始轮询时旧链路的在途请求作废，正确性不再依赖按钮状态。
+- **M15**（Docker 新版不发布 internal 网络端口）：不改 compose（把 postgres 加进 `gateway` 网络会让数据库能出网）；`docs/guides/部署与维护.md`「连数据库」补了升级 Docker 后的检查步骤和 SSH 隧道替代办法。
+- **L14**（`v-perm`）：没有任何模板在用，删除指令、注册和它的单测，按钮权限统一用 auth store 的 `canExport` / `canFull`（响应式）；设计文档里「`v-permission` 指令」一句同步改掉。

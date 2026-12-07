@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import datetime, timedelta
 from typing import Any
@@ -55,7 +56,13 @@ async def claim_and_deliver(settings: Settings, client: httpx.AsyncClient) -> in
             lease=timedelta(seconds=settings.worker_lease_seconds),
         )
         await session.commit()
-    for event in events:
+    margin = timedelta(seconds=settings.worker_request_timeout_seconds + 1)
+    for index, event in enumerate(events):
+        # 一批是串行发的：前面几条都卡到超时，后面的租约可能已经到期、随时会被重新认领。剩下的这批不再发，
+        # 等租约到期由下一轮重新认领（认领时多记的那次尝试不回退），免得拿着过期租约投递、和别人重复发。
+        if event.lease_until is not None and event.lease_until - utcnow() < margin:
+            logger.warning("outbox_batch_lease_short", remaining=len(events) - index)
+            break
         await _deliver_one(settings, client, event)
     return len(events)
 
@@ -65,7 +72,20 @@ async def _deliver_one(settings: Settings, client: httpx.AsyncClient, event: Out
     if expected_lease is None:
         logger.warning("outbox_missing_lease", event_id=str(event.event_id))
         return
-    body = map_outbox_to_ingest(event)
+    try:
+        body = map_outbox_to_ingest(event)
+        json.dumps(body)
+    except Exception as exc:
+        # 事件本身转不成审计请求：重试也不会变，直接停放，不能让它卡在 delivering、每次租约到期又被认领
+        logger.exception("outbox_map_failed", event_id=str(event.event_id))
+        await _mark_failure(
+            settings,
+            event.event_id,
+            expected_lease,
+            settings.worker_max_attempts,
+            f"map:{exc.__class__.__name__}",
+        )
+        return
     try:
         response = await client.post(
             "/internal/v1/audit/events",
@@ -83,6 +103,11 @@ async def _deliver_one(settings: Settings, client: httpx.AsyncClient, event: Out
             event.attempts,
             f"network:{exc.__class__.__name__}",
         )
+        return
+    except Exception as exc:
+        # 意料之外的错误也要回写：不回写的话这条一直停在 delivering，attempts 照加、却永远不会被停放
+        logger.exception("outbox_deliver_unexpected", event_id=str(event.event_id))
+        await _mark_failure(settings, event.event_id, expected_lease, event.attempts, f"error:{exc.__class__.__name__}")
         return
 
     if response.is_success:

@@ -12,6 +12,7 @@ from __future__ import annotations
 import json
 import logging
 from decimal import Decimal, InvalidOperation
+from pathlib import Path
 from typing import Any
 
 import anyio
@@ -104,8 +105,7 @@ async def _release(session: AsyncSession, prompt_id: str) -> TemplateRelease:
     return await releases.current(session, template, "定时任务")
 
 
-def _write_snapshot(run_id: str, headers: list[str], rows: list[dict[str, str]], code: str | None) -> None:
-    target = storage.run_dir(run_id)
+def _write_snapshot(target: Path, headers: list[str], rows: list[dict[str, str]], code: str | None) -> None:
     target.mkdir(parents=True, exist_ok=True)
     payload = json.dumps({"headers": headers, "rows": rows}, ensure_ascii=False).encode("utf-8")
     storage.write_atomic(target / storage.ROWS_FILE, payload)
@@ -134,7 +134,7 @@ def _row_key(row: dict[str, str]) -> str:
     return json.dumps(row, ensure_ascii=False, sort_keys=True)
 
 
-def _reuse_answers(previous: BatchRun, run_id: str, rows: list[dict[str, str]], code: str | None) -> int:
+def _reuse_answers(previous: BatchRun, target: Path, rows: list[dict[str, str]], code: str | None) -> int:
     """把上一批里答好、而且这一批里内容一模一样的行抄过来。码表（系统码表是实时取的）也得一样，提问才一样。"""
 
     source = storage.run_dir(previous.id)
@@ -150,10 +150,10 @@ def _reuse_answers(previous: BatchRun, run_id: str, rows: list[dict[str, str]], 
     if not mapping:
         return 0
     fields = split_fields(previous.output_fields)
-    copied = copy_answers(storage.run_file(previous.id, "raw"), storage.run_file(run_id, "raw"), mapping, fields)
+    copied = copy_answers(storage.run_file(previous.id, "raw"), target / storage.RUN_FILES["raw"][0], mapping, fields)
     if copied:
         line = f"{format_beijing(utcnow())} 沿用上一批（任务 {previous.id}）已答好的 {copied} 条，不再重问"
-        append_log(storage.run_file(run_id, "log"), line)
+        append_log(target / storage.RUN_FILES["log"][0], line)
     return copied
 
 
@@ -171,11 +171,11 @@ async def _idempotent_replay(session: AsyncSession, client_run_id: str) -> dict[
     return None
 
 
-async def _cleanup_run_dir(run_id: str) -> None:
+async def _cleanup_dir(target: Path) -> None:
     try:
-        await anyio.to_thread.run_sync(storage.remove_tree, storage.run_dir(run_id))
+        await anyio.to_thread.run_sync(storage.remove_tree, target)
     except OSError:
-        logger.warning("pipeline_run_cleanup_failed run=%s", run_id, exc_info=True)
+        logger.warning("pipeline_run_cleanup_failed dir=%s", target, exc_info=True)
 
 
 async def create(session: AsyncSession, caller: Actor, values: dict[str, Any]) -> dict[str, Any]:
@@ -193,16 +193,18 @@ async def create(session: AsyncSession, caller: Actor, values: dict[str, Any]) -
     code = await releases.release_code(release)
     prompts.require_code(release.content, code)
     run_id = client_run_id or new_id()
+    # 快照先写进本请求自己的临时目录，插库占住ID后才改名成任务目录：同一 client_run_id 的并发重试输了只删自己的临时目录
+    staging = storage.staging_dir(run_id)
     try:
-        await anyio.to_thread.run_sync(_write_snapshot, run_id, headers, rows, code)
+        await anyio.to_thread.run_sync(_write_snapshot, staging, headers, rows, code)
         reused = 0
         if previous is not None:
-            reused = await anyio.to_thread.run_sync(_reuse_answers, previous, run_id, rows, code)
+            reused = await anyio.to_thread.run_sync(_reuse_answers, previous, staging, rows, code)
             logger.info("pipeline_run_reused run=%s previous=%s rows=%s", run_id, previous.id, reused)
     except BaseException:
-        # 写快照、抄上一批答案时出错或请求被取消：库里还没有这条任务，目录不清会一直留在盘上
+        # 写快照、抄上一批答案时出错或请求被取消：库里还没有这条任务，临时目录不清会一直留在盘上
         with anyio.CancelScope(shield=True):
-            await _cleanup_run_dir(run_id)
+            await _cleanup_dir(staging)
         raise
     run = BatchRun(
         id=run_id,
@@ -234,21 +236,26 @@ async def create(session: AsyncSession, caller: Actor, values: dict[str, Any]) -
     try:
         await session.flush()
     except IntegrityError:
+        await _cleanup_dir(staging)
         if not client_run_id:
-            await _cleanup_run_dir(run_id)
             raise
         await session.rollback()
         existing = await run_repo.get(session, client_run_id, deleted=True)
         if existing is not None and existing.source == RUN_SOURCE_PIPELINE:
-            # 若抢输给已取消占位（tombstone，prompt_id 为空），不会再有执行进程使用该目录，直接清理。
-            if not existing.prompt_id:
-                await _cleanup_run_dir(run_id)
+            # 同一ID的另一个请求（或已取消占位）先插进去了：目录归它，这里只交回它的结果
             return {**run_to_dict(existing), "reused": 0}
-        await _cleanup_run_dir(run_id)
         raise
     except BaseException:
         with anyio.CancelScope(shield=True):
-            await _cleanup_run_dir(run_id)
+            await _cleanup_dir(staging)
+        raise
+    try:
+        # 行已插入未提交：worker 看不到，同一ID的其他请求插入时要等本事务结束，改名不会撞上谁
+        await anyio.to_thread.run_sync(storage.publish_dir, staging, storage.run_dir(run_id))
+    except BaseException:  # 改名失败或请求被取消：任务行随事务回滚，目录不能留下
+        with anyio.CancelScope(shield=True):
+            await _cleanup_dir(staging)
+            await _cleanup_dir(storage.run_dir(run_id))
         raise
     changes: dict[str, Any] = {"prompt_id": release.prompt_id, "release_no": release.release_no, "rows": len(rows)}
     if reused:

@@ -254,9 +254,11 @@ async def test_snapshot_folder_is_removed_when_create_fails_midway(
     """写完快照、插入任务前出错：库里没有这条任务，目录也不能留在盘上。"""
 
     fresh_id = "d" * 32
+    written: list[Any] = []
 
-    def boom(*_args: Any) -> None:
-        storage.run_dir(fresh_id).mkdir(parents=True, exist_ok=True)
+    def boom(target: Any, *_args: Any) -> None:
+        target.mkdir(parents=True, exist_ok=True)
+        written.append(target)
         raise OSError("盘满了")
 
     async def no_run(*_args: Any, **_kwargs: Any) -> None:
@@ -270,7 +272,74 @@ async def test_snapshot_folder_is_removed_when_create_fails_midway(
             ACTOR,
             {"prompt_id": PROMPT_ID, "rows": [{"源ID": "p1", "政策标题": "甲"}], "client_run_id": fresh_id},  # type: ignore[arg-type]
         )
-    assert not storage.run_dir(fresh_id).exists()
+    assert written and not written[0].exists() and not storage.run_dir(fresh_id).exists()
+
+
+async def test_concurrent_retry_with_the_same_client_run_id_leaves_the_winners_folder_alone(
+    online: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """H5：带同一个 client_run_id 的两个请求同时建任务，先插进去的那个已建好任务目录；
+    后插的撞主键时只能删自己的临时目录，不能删掉、也不能把自己的快照写进赢家的目录。"""
+
+    winner_dir = storage.run_dir(RUN_ID)
+    storage.remove_tree(winner_dir)
+    winner_dir.mkdir(parents=True)
+    (winner_dir / storage.ROWS_FILE).write_text("赢家的快照", encoding="utf-8")
+    existing_row = run(id=RUN_ID, source="pipeline", prompt_id=PROMPT_ID)
+    lookups = 0
+
+    async def fake_get(_session: Any, run_id: str, **_kwargs: Any) -> Any:
+        nonlocal lookups
+        lookups += 1
+        # 第一次查（幂等重放）时赢家还没提交，查不到；撞主键后再查就是它了
+        return existing_row if lookups > 1 and run_id == RUN_ID else None
+
+    class _LoserSession(FakeSession):
+        async def flush(self) -> None:
+            raise IntegrityError("insert", {}, Exception("duplicate key"))
+
+        async def rollback(self) -> None:
+            return None
+
+    monkeypatch.setattr(run_repo, "get", fake_get)
+    data = await pipeline_runs.create(
+        _LoserSession(),  # type: ignore[arg-type]
+        ACTOR,
+        {"prompt_id": PROMPT_ID, "rows": [{"源ID": "p9", "政策标题": "输家"}], "client_run_id": RUN_ID},
+    )
+    assert data["id"] == RUN_ID
+    assert (winner_dir / storage.ROWS_FILE).read_text(encoding="utf-8") == "赢家的快照"
+    assert not storage.staging_root().exists() or not any(storage.staging_root().iterdir())
+    storage.remove_tree(winner_dir)
+
+
+async def test_snapshot_only_appears_in_the_run_folder_after_the_row_is_inserted(
+    online: list[Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """插库之前任务目录不存在（worker、重试请求都看不到半成品）；插库之后快照整体改名进去。"""
+
+    fresh_id = "e" * 32
+    storage.remove_tree(storage.run_dir(fresh_id))
+    seen_at_flush: list[bool] = []
+
+    async def no_run(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    class _Session(FakeSession):
+        async def flush(self) -> None:
+            seen_at_flush.append(storage.run_dir(fresh_id).exists())
+
+    monkeypatch.setattr(run_repo, "get", no_run)
+    await pipeline_runs.create(
+        _Session(),  # type: ignore[arg-type]
+        ACTOR,
+        {"prompt_id": PROMPT_ID, "rows": [{"源ID": "p1", "政策标题": "甲"}], "client_run_id": fresh_id},
+    )
+    assert seen_at_flush == [False]
+    headers, rows = read_run_input(storage.run_dir(fresh_id))
+    assert rows == [{"源ID": "p1", "政策标题": "甲"}] and "源ID" in headers
+    assert not any(storage.staging_root().iterdir())
+    storage.remove_tree(storage.run_dir(fresh_id))
 
 
 async def test_worker_lead_exits_when_lock_connection_drops(monkeypatch: pytest.MonkeyPatch) -> None:

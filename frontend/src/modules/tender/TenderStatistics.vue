@@ -80,31 +80,38 @@ async function load() {
   }
 }
 
-async function loadTotals(attempt = 0) {
+// 每次重新开始轮询换一个序号：旧链路上还在路上的请求回来时作废，不会再排下一次，页面上永远只有一条轮询
+let totalsRun = 0
+
+async function loadTotals(attempt = 0, run = ++totalsRun) {
   clearTimeout(totalTimer)
   totalsLoading.value = true
   totalError.value = ''
+  const stale = () => disposed || run !== totalsRun
   try {
     const result = await getTenderTotals()
-    if (disposed) return
-    if (result.data) totals.value = result.data
-    if (result.state === 'pending') {
-      if (attempt + 1 >= MAX_TOTALS_POLLS) {
-        totalsLoading.value = false
-        totalError.value = '全库总量统计超时，请稍后点击“刷新总量”重试'
-        return
-      }
-      totalTimer = setTimeout(() => { void loadTotals(attempt + 1) }, 3000)
-      return
-    }
-    totalsLoading.value = false
-    if (result.state === 'error') totalError.value = result.message
-    else totals.value = result.data
+    if (!stale()) applyTotals(result, attempt, run)
   } catch (cause) {
-    if (disposed) return
+    if (stale()) return
     totalError.value = errorMessage(cause, '总量加载失败')
     totalsLoading.value = false
   }
+}
+
+function applyTotals(result: Awaited<ReturnType<typeof getTenderTotals>>, attempt: number, run: number) {
+  if (result.data) totals.value = result.data
+  if (result.state === 'pending') {
+    if (attempt + 1 >= MAX_TOTALS_POLLS) {
+      totalsLoading.value = false
+      totalError.value = '全库总量统计超时，请稍后点击“刷新总量”重试'
+      return
+    }
+    totalTimer = setTimeout(() => { void loadTotals(attempt + 1, run) }, 3000)
+    return
+  }
+  totalsLoading.value = false
+  if (result.state === 'error') totalError.value = result.message
+  else totals.value = result.data
 }
 
 function pickPreset(days: number) { preset.value = days; range.value = recentRange(new Date(), days); void load() }

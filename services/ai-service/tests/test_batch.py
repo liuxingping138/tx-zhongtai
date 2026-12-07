@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import os
+import time
 from collections.abc import Collection
 from datetime import timedelta
 from typing import Any
@@ -502,8 +504,17 @@ async def test_retention_prunes_expired_pipeline_and_excess_sample_dirs_only(mon
     monkeypatch.setattr(retention.repo, "by_ids", by_ids)
     monkeypatch.setattr(retention.repo, "sample_history", sample_history)
 
+    stale_staging = storage.staging_root() / f"{'9' * 32}.stale"
+    fresh_staging = storage.staging_root() / f"{'8' * 32}.fresh"
+    for folder in (stale_staging, fresh_staging):
+        folder.mkdir(parents=True, exist_ok=True)
+    day_ago = time.time() - retention.STAGING_MAX_AGE_SECONDS - 60
+    os.utime(stale_staging, (day_ago, day_ago))
+
     pruned = await retention.prune_expired_runs()
-    assert pruned == 2
+    assert pruned == 3
+    assert not stale_staging.exists() and fresh_staging.exists()
+    storage.remove_tree(fresh_staging)
     assert not storage.run_dir(old_pipe.id).exists()
     assert not storage.run_dir(old_sample_excess.id).exists()
     assert storage.run_dir(fresh_pipe.id).exists()
