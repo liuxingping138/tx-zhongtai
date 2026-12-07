@@ -157,6 +157,7 @@ function barWidth(value: number, max: number): string {
           tabindex="0"
           @click="drillKey = mod.key"
           @keydown.enter="drillKey = mod.key"
+          @keydown.space.prevent="drillKey = mod.key"
         >
           <div class="ov-rank-top">
             <span class="ov-rank-name">

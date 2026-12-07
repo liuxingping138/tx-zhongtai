@@ -65,7 +65,9 @@ const dateRangeText = computed(() => {
   const w = data.value?.window
   if (!w) return ''
   const [from, to] = [w.date_from || w.date_to, w.date_to || w.date_from]
-  return !from ? '' : (from === to ? `${from}（今日）` : `${from} 至 ${to}`)
+  if (!from) return ''
+  if (from === to) return preset.value === 'today' ? `${from}（今日）` : from
+  return `${from} 至 ${to}`
 })
 const trendOption = computed(() => overviewTrendOption(data.value?.trend ?? [], trendMetric.value, palette.value))
 const isTrendEmpty = computed(() => {
@@ -76,8 +78,8 @@ const isTrendEmpty = computed(() => {
 })
 const trendSubtitle = computed(() =>
   data.value?.window.granularity === 'hour'
-    ? '按小时统计今日平台活跃变化，点击上方指标卡或右侧标签切换，悬浮查看 4 项完整指标'
-    : '按日统计所选周期活跃变化，点击上方指标卡或右侧标签切换，悬浮查看 4 项完整指标',
+    ? '按小时统计今日活跃，点击指标卡或标签切换，悬浮看完整 4 项'
+    : '按日统计周期活跃，点击指标卡或标签切换，悬浮看完整 4 项',
 )
 
 let loadSeq = 0

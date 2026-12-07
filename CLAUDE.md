@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 爬虫监测已接入（只读统计页，数据来自外部爬虫库采集总表的按天聚合，按网站统计），
 爬虫配置统计已接入（按规则表把信源标成已爬，按周按省统计上线栏目数），
 AI提问已接入（独立的 ai-service：提示词模板、样本试跑与上线、按 Excel 逐行跑的批量任务，从旧 Django 项目 difyapi/chat_web 迁来），
-智库已接入（独立的 thinktank-service：知识库，按文件类型 × 行业类型授权，文件存 MinIO）。
+智库已接入（独立的 thinktank-service：智库统计、资料库、报告库、方案库与我的收藏；资料库按文件类型 × 行业类型授权，文件存 MinIO）。
 **客户仅有占位目录**，未开发——不要提前暴露无功能入口。招中标已实现独立只读 tender-service（接口、页面、菜单与部署配置），部署说明见 docs/guides/招中标模块.md。
 其余文档按 设计决策 / 操作手册 分类，索引见 `docs/README.md`。文档只写与现有代码一致的现状，过时内容直接删除，历史留在 git 里。
 
@@ -78,7 +78,7 @@ services/
   ai-service/          AI提问：提示词模板、批量任务；Compose 里 ai-worker 共用此镜像执行批量任务
   customer-service/    占位，仅 .gitkeep
   tender-service/      招中标只读查询、按采集日统计、按需正文（没有本地库）
-  thinktank-service/   智库：知识库（预留报告库、方案库）
+  thinktank-service/   智库：智库统计、资料库、报告库、方案库、我的收藏
 packages/platform-common/   跨服务公共包（见下）
 deploy/gateway/        Traefik 静态+动态配置
 deploy/compose/        docker-compose.yml（及 https / p6 叠加文件）、Postgres 初始化与 provision-* 补建脚本
@@ -140,10 +140,9 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 - 正文按需：项目 ID 长度 <=13 时读 `bid_analyse.qlm_saas_content.infoid` 对应的 `infocontent`；其他读 `crawler2021.zhaobiao2021_prod.uid` 对应 `content`，必须同时限制 `create_time = 原始表.collect_date`（用户已确认 uid）。
 - 源库雪花 ID 序列化成字符串。全表精确计数在有界后台线程中执行，前端轮询；列表 LIMIT 多取一条判断下一页，不等待 COUNT。统计缓存只在服务内存，不建源表和平台业务表。
 
-### 智库：独立知识库，文件在对象存储
+### 智库：独立三库与统计，文件在对象存储
 
-- `thinktank-service`（库 `thinktank_db`）目前只有知识库（`app/knowledge/`，预留报告库、方案库）。菜单「智库 → 知识库」`/thinktank/knowledge`，
-  单个文件的预览工作台 `/thinktank/knowledge/:id`。码表管理下的「智库码表」目录（`menu.codebook.thinktank`）目前没有子菜单
+- `thinktank-service`（库 `thinktank_db`）包含智库统计（`app/statistics/`）、资料库（`app/knowledge/`）、报告库与方案库（`app/library/`）以及我的收藏（`app/favorites/`）。菜单依次为「智库 → 智库统计 / 资料库 / 报告库 / 方案库 / 我的收藏」（路由 `/thinktank/statistics`、`/thinktank/knowledge`、`/thinktank/reports`、`/thinktank/proposals`、`/thinktank/favorites`，首页为智库统计），单个文件的预览工作台 `/thinktank/knowledge/:id`（报告库、方案库同理）。码表管理下的「智库码表」目录（`menu.codebook.thinktank`）已挂 6 张码表（文件类别、客户部门归属、行业类别、产品类别、省份、市场类别）
 - 两层授权：模块资源 `thinktank.knowledge` 决定能做什么（查看档：列表、详情、预览、收藏；导出档：导出、导出未定义、下载源文件；
   管理档：上传、编辑、导入标签表、删除）；数据范围资源 `thinktank.file_type.*`、`thinktank.industry_type.*` 决定能碰哪些文件
   （IAM `app/domain/thinktank_catalog.py` 和服务 `app/knowledge/domain/scopes.py` 的编码一一对应，改一边要改另一边）。

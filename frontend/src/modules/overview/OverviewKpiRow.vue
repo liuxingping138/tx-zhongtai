@@ -57,6 +57,7 @@ function deltaArrow(val: number | null): string {
       title="点击查看当前在线人员与实时所在页面"
       @click="emit('openOnline')"
       @keydown.enter="emit('openOnline')"
+      @keydown.space.prevent="emit('openOnline')"
     >
       <div class="ov-kpi-top">
         <span class="ov-kpi-label">
@@ -91,6 +92,7 @@ function deltaArrow(val: number | null): string {
       title="点击切换下方趋势图为访问人数"
       @click="emit('selectMetric', 'uv')"
       @keydown.enter="emit('selectMetric', 'uv')"
+      @keydown.space.prevent="emit('selectMetric', 'uv')"
     >
       <div class="ov-kpi-top">
         <span class="ov-kpi-label">访问人数（UV）</span>
@@ -113,6 +115,7 @@ function deltaArrow(val: number | null): string {
       title="点击切换下方趋势图为页面浏览量"
       @click="emit('selectMetric', 'pv')"
       @keydown.enter="emit('selectMetric', 'pv')"
+      @keydown.space.prevent="emit('selectMetric', 'pv')"
     >
       <div class="ov-kpi-top">
         <span class="ov-kpi-label">页面浏览量（PV）</span>
@@ -137,6 +140,7 @@ function deltaArrow(val: number | null): string {
       title="点击切换下方趋势图为有效在线时长"
       @click="emit('selectMetric', 'duration')"
       @keydown.enter="emit('selectMetric', 'duration')"
+      @keydown.space.prevent="emit('selectMetric', 'duration')"
     >
       <div class="ov-kpi-top">
         <span class="ov-kpi-label">有效在线时长</span>
@@ -161,6 +165,7 @@ function deltaArrow(val: number | null): string {
       title="点击切换下方趋势图为业务操作次数"
       @click="emit('selectMetric', 'actions')"
       @keydown.enter="emit('selectMetric', 'actions')"
+      @keydown.space.prevent="emit('selectMetric', 'actions')"
     >
       <div class="ov-kpi-top">
         <span class="ov-kpi-label">业务操作次数</span>
