@@ -1,9 +1,10 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { TenderTotals } from '@/api/tender'
 import CardSkeleton from '@/components/CardSkeleton.vue'
 import { compactCount } from './statistics'
 
-defineProps<{
+const props = defineProps<{
   totals: TenderTotals | null
   totalsLoading: boolean
   hasReport: boolean
@@ -11,6 +12,9 @@ defineProps<{
   workload: number
 }>()
 
+const totalPassed = computed(() =>
+  props.totals ? (props.totals.purchaser_passed ?? 0) + (props.totals.winbid_passed ?? 0) : undefined,
+)
 const sharePct = (part?: number, whole?: number) => (!part || !whole ? '0.0%' : `${((part * 100) / whole).toFixed(1)}%`)
 const shareNum = (part?: number, whole?: number) => (!part || !whole ? 0 : Math.min(100, (part * 100) / whole))
 const count = (value?: number) => (value === undefined ? '—' : value.toLocaleString('zh-CN'))
@@ -41,9 +45,20 @@ const count = (value?: number) => (value === undefined ? '—' : value.toLocaleS
       </div>
       <strong
         class="kpi-value kpi-value--primary"
-        :title="`完整数值：${count(totals?.total)}`"
+        :title="`完整数值：${count(totals?.total)} 条原始记录`"
       >{{ totals ? compactCount(totals.total) : '—' }}</strong>
-      <span class="kpi-foot">{{ totals ? `${count(totals.total)} 条原始记录` : '正在统计中…' }}</span>
+      <div
+        v-if="totals"
+        class="kpi-pass-bar kpi-pass-bar--success"
+        :title="`累计审核通过 ${count(totalPassed)} 条（招标 ${count(totals.purchaser_passed)} + 中标 ${count(totals.winbid_passed)}）`"
+      >
+        <span>累计审核通过</span>
+        <strong>{{ compactCount(totalPassed ?? 0) }} ({{ sharePct(totalPassed, totals.total) }})</strong>
+      </div>
+      <span
+        v-else
+        class="kpi-foot"
+      >正在统计中…</span>
     </div>
 
     <div class="kpi-card">
@@ -53,13 +68,23 @@ const count = (value?: number) => (value === undefined ? '—' : value.toLocaleS
       </div>
       <strong
         class="kpi-value"
-        :title="count(totals?.purchaser)"
+        :title="`招标原始总量：${count(totals?.purchaser)} 条`"
       >{{ totals ? compactCount(totals.purchaser) : '—' }}</strong>
-      <div class="progress-track">
+      <div class="kpi-prog-foot">
+        <div class="progress-track">
+          <div
+            class="progress-fill progress-fill--primary"
+            :style="{ width: `${shareNum(totals?.purchaser, totals?.total)}%` }"
+          />
+        </div>
         <div
-          class="progress-fill progress-fill--primary"
-          :style="{ width: `${shareNum(totals?.purchaser, totals?.total)}%` }"
-        />
+          v-if="totals"
+          class="kpi-pass-bar kpi-pass-bar--primary"
+          :title="`招标审核通过：${count(totals.purchaser_passed)} 条`"
+        >
+          <span>审核通过</span>
+          <strong>{{ compactCount(totals.purchaser_passed ?? 0) }} ({{ sharePct(totals.purchaser_passed, totals.purchaser) }})</strong>
+        </div>
       </div>
     </div>
 
@@ -70,13 +95,23 @@ const count = (value?: number) => (value === undefined ? '—' : value.toLocaleS
       </div>
       <strong
         class="kpi-value"
-        :title="count(totals?.winbid)"
+        :title="`中标原始总量：${count(totals?.winbid)} 条`"
       >{{ totals ? compactCount(totals.winbid) : '—' }}</strong>
-      <div class="progress-track">
+      <div class="kpi-prog-foot">
+        <div class="progress-track">
+          <div
+            class="progress-fill progress-fill--success"
+            :style="{ width: `${shareNum(totals?.winbid, totals?.total)}%` }"
+          />
+        </div>
         <div
-          class="progress-fill progress-fill--success"
-          :style="{ width: `${shareNum(totals?.winbid, totals?.total)}%` }"
-        />
+          v-if="totals"
+          class="kpi-pass-bar kpi-pass-bar--success"
+          :title="`中标审核通过：${count(totals.winbid_passed)} 条`"
+        >
+          <span>审核通过</span>
+          <strong>{{ compactCount(totals.winbid_passed ?? 0) }} ({{ sharePct(totals.winbid_passed, totals.winbid) }})</strong>
+        </div>
       </div>
     </div>
 
@@ -94,11 +129,11 @@ const count = (value?: number) => (value === undefined ? '—' : value.toLocaleS
 
     <div class="kpi-card">
       <div class="kpi-head">
-        <span>人工审核通过</span>
-        <span class="kpi-pill kpi-pill--warn">场景暂 0</span>
+        <span>区间审核通过</span>
+        <span class="kpi-badge">{{ rangeTotals.days ? `${rangeTotals.days} 天` : '—' }}</span>
       </div>
       <strong class="kpi-value">{{ hasReport ? count(workload) : '—' }}</strong>
-      <span class="kpi-foot">信息化标签 · 基础字段各 {{ hasReport ? count(workload) : '—' }} 条</span>
+      <span class="kpi-foot">标签 / 字段各 {{ hasReport ? count(workload) : '—' }} · 场景暂 0</span>
     </div>
   </div>
 </template>

@@ -214,8 +214,9 @@ export function structureDonutOption(
         radius: ['62%', '84%'],
         center: ['50%', '50%'],
         avoidLabelOverlap: false,
-        padAngle: 3,
-        itemStyle: { borderRadius: 6, borderColor: palette.surface, borderWidth: 2 },
+        minAngle: 6,
+        padAngle: 1,
+        itemStyle: { borderRadius: 4, borderColor: palette.surface, borderWidth: 1 },
         label: { show: false },
         data: [
           { name: '招标 - 审核通过', value: purchaserPassed, itemStyle: { color: palette.purchaserPass } },

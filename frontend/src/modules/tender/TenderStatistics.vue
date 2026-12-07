@@ -212,7 +212,7 @@ onMounted(() => { void load(); void loadTotals() })
       aria-live="polite"
     >
       <template v-if="totals">
-        全库累计接入原始数据 <strong class="hl-strong">{{ compactCount(totals.total) }}</strong> 条（招标占 <strong>{{ sharePct(totals.purchaser, totals.total) }}</strong>，中标占 <strong>{{ sharePct(totals.winbid, totals.total) }}</strong>）；
+        全库累计接入原始数据 <strong class="hl-strong">{{ compactCount(totals.total) }}</strong> 条（招标占 <strong>{{ sharePct(totals.purchaser, totals.total) }}</strong>，中标占 <strong>{{ sharePct(totals.winbid, totals.total) }}</strong>），累计审核通过 <strong class="hl-good">{{ compactCount((totals.purchaser_passed ?? 0) + (totals.winbid_passed ?? 0)) }}</strong> 条（招标 <strong>{{ compactCount(totals.purchaser_passed ?? 0) }}</strong>、中标 <strong>{{ compactCount(totals.winbid_passed ?? 0) }}</strong>）；
       </template>
       <template v-if="report && !error">
         {{ report.date_from }} 至 {{ report.date_to }} 共采集入库 <strong class="hl-strong">{{ count(rangeTotals.total) }}</strong> 条（日均 <strong>{{ count(rangeTotals.dailyAvg) }}</strong> 条），
