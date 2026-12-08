@@ -5,7 +5,10 @@ import { buildDetailSections, SYSTEM_SECTION } from '@/components/detailSections
 import { applyDefaultDateRange, initialQuery, recentDaysRange, tenderColumns, tenderDetailGroups, validateTenderSearch } from './fields'
 import { buildProvinceRows, compactCount, periodAverage, periodLabel, presetRange, quarterRange, recentRange, shortProvinceName, statisticsChart, structureDonutOption, yearRange } from './statistics'
 
-interface BarSeries { data: unknown[]; markLine: { label: { formatter: string; position: string }; data: Array<{ yAxis: number }> } }
+interface BarSeries { data: unknown[]; markLine: { z: number; label: { show: boolean }; data: Array<{ yAxis: number }> } }
+function legendFormatter(option: ReturnType<typeof statisticsChart>): (name: string) => string {
+  return (option.legend as { formatter: (name: string) => string }).formatter
+}
 const firstBars = (option: ReturnType<typeof statisticsChart>, at = 0) => (option.series as BarSeries[])[at] as BarSeries
 
 describe('招中标页面规则', () => {
@@ -107,27 +110,30 @@ describe('招中标页面规则', () => {
     expect(weekBars.data[1]).toBe(700)
     // 周均只算完整的两周，不被首尾残周拉低
     expect(weekBars.markLine.data[0]).toEqual({ yAxis: 800 })
-    expect(weekBars.markLine.label.formatter).toContain('招标周均')
+    expect(legendFormatter(weekOpt)('招标')).toBe('招标（周均 800）')
     const tooltip = (weekOpt.tooltip as { formatter: (params: unknown) => string }).formatter
     expect(tooltip([{ dataIndex: 3, seriesName: '招标', value: 100 }])).toContain('2026-12-07 ~ 12-07（1 天，不满一周）')
 
     const months = [point('2026-10-01', '2026-10-31', 31, 31, 31_000), point('2026-12-01', '2026-12-07', 7, 31, 7_000)]
     const monthOpt = statisticsChart(months, palette, 'intake', 'bar', 'month')
     expect((monthOpt.xAxis as { data: string[] }).data).toEqual(['2026-10', '2026-12'])
-    expect(firstBars(monthOpt).markLine.label.formatter).toContain('招标月均')
+    expect(legendFormatter(monthOpt)('招标')).toBe('招标（月均 3.1万）')
   })
-  it('招标、中标并排的柱子各画各的均线，不画合计（合计比任何一根柱子都高，会落到画布外）', () => {
+  it('招标、中标并排的柱子各画各的均线，数值放图例、虚线放柱后避免压柱重叠', () => {
     const day = (date: string, purchaser: number, winbid: number) => ({ date, purchaser, winbid, tagged: 0, enriched: 0, scenario: 0 })
     const option = statisticsChart([day('2026-12-01', 600, 400), day('2026-12-02', 400, 200)], chartPalette(), 'intake', 'bar')
     const purchaser = firstBars(option, 0).markLine
     const winbid = firstBars(option, 1).markLine
     expect(purchaser.data[0]).toEqual({ yAxis: 500 })
     expect(winbid.data[0]).toEqual({ yAxis: 300 })
-    expect(purchaser.label.formatter).toBe('招标日均 500')
-    expect(winbid.label.formatter).toBe('中标日均 300')
-    expect(purchaser.label.position).not.toBe(winbid.label.position)
-    expect(purchaser.label).toMatchObject({ textBorderColor: chartPalette().surface, textBorderWidth: 3 })
-    // 处理量图不画均线
+    expect(purchaser.label.show).toBe(false)
+    expect(winbid.label.show).toBe(false)
+    expect(purchaser.z).toBe(1)
+    expect(legendFormatter(option)('招标')).toBe('招标（日均 500）')
+    expect(legendFormatter(option)('中标')).toBe('中标（日均 300）')
+    // 平滑趋势图与处理量图不画均线，图例只显示名称
+    const lineOpt = statisticsChart([day('2026-12-01', 600, 400)], chartPalette(), 'intake', 'line')
+    expect(legendFormatter(lineOpt)('招标')).toBe('招标')
     expect(firstBars(statisticsChart([day('2026-12-01', 1, 1)], chartPalette(), 'work', 'bar')).markLine).toBeUndefined()
   })
   it('按项目名称查询必须先选完整且不超过 366 天的日期范围', () => {

@@ -105,22 +105,15 @@ export function periodAverage(
   return Math.round((intake(points) / (days || 1)) * span)
 }
 
-function averageLine(avg: number, name: string, color: string, surface: string, index: number) {
+function averageLine(avg: number, color: string) {
   if (avg <= 0) return undefined
   return {
     silent: true,
     symbol: 'none',
-    lineStyle: { color, type: 'dashed', width: 1.5, opacity: 0.7 },
-    // 两条线的标签一个靠右、一个靠左，均值接近时不叠在一起
-    // 标签描一圈底色：压到柱子上（「今年」的高峰月）也看得清
-    label: {
-      formatter: `${name} ${compactTick(avg)}`,
-      position: index === 0 ? 'insideEndTop' : 'insideStartTop',
-      color,
-      fontSize: 12,
-      textBorderColor: surface,
-      textBorderWidth: 3,
-    },
+    // 均线画在柱子后面、网格线前面，不切断柱体；数值放到图例里，彻底避免压柱子和两条均线文字相撞
+    z: 1,
+    lineStyle: { color, type: [4, 4], width: 1.2, opacity: 0.65 },
+    label: { show: false },
     data: [{ yAxis: avg }],
   }
 }
@@ -147,6 +140,13 @@ export function statisticsChart(
 
   const dates = points.map(point => periodAxisLabel(point, granularity))
   const avgPrefix = granularity === 'month' ? '月均' : (granularity === 'week' ? '周均' : '日均')
+  const avgByName = new Map<string, number>()
+  if (mode === 'intake' && chartType === 'bar') {
+    for (const item of seriesSpecs) {
+      const avg = periodAverage(points, granularity, point => Number(point[item.key as keyof TenderPoint] ?? 0))
+      if (avg > 0) avgByName.set(item.name, avg)
+    }
+  }
   // 提示框标题写完整起止和不满一段的天数；标签只由日期拼成，没有用户输入
   const tooltipFormatter = (params: unknown) => {
     const items = (Array.isArray(params) ? params : [params]) as AxisTooltipItem[]
@@ -162,6 +162,11 @@ export function statisticsChart(
       left: 0,
       itemWidth: 10,
       itemHeight: 10,
+      itemGap: 18,
+      formatter: (name: string) => {
+        const avg = avgByName.get(name)
+        return avg ? `${name}（${avgPrefix} ${compactTick(avg)}）` : name
+      },
       textStyle: { color: palette.inkMuted, fontSize: 12 },
     },
     grid: { top: 38, left: 54, right: 16, bottom: 26 },
@@ -216,7 +221,7 @@ export function statisticsChart(
         itemStyle: { color: item.color, borderRadius: [5, 5, 0, 0] },
         data,
         // 柱子是招标、中标并排的，均线也各画各的：合计的均值比任何一根柱子都高，会落到画布外面，也没法和单根柱子比
-        markLine: mode === 'intake' ? averageLine(periodAverage(points, granularity, pick), `${item.name}${avgPrefix}`, item.color, palette.surface, index) : undefined,
+        markLine: mode === 'intake' ? averageLine(avgByName.get(item.name) ?? 0, item.color) : undefined,
       }
     }),
   }
