@@ -126,6 +126,7 @@ describe('招中标页面规则', () => {
     expect(purchaser.label.formatter).toBe('招标日均 500')
     expect(winbid.label.formatter).toBe('中标日均 300')
     expect(purchaser.label.position).not.toBe(winbid.label.position)
+    expect(purchaser.label).toMatchObject({ textBorderColor: chartPalette().surface, textBorderWidth: 3 })
     // 处理量图不画均线
     expect(firstBars(statisticsChart([day('2026-12-01', 1, 1)], chartPalette(), 'work', 'bar')).markLine).toBeUndefined()
   })
