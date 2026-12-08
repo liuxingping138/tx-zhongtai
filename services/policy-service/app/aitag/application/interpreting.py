@@ -19,7 +19,7 @@ from platform_common.clock import utcnow
 from app.aitag.application.pipeline import ROBOT, Spend, ask, not_run, reused_note, update_run
 from app.aitag.domain import interpret_rules as rules
 from app.aitag.domain.models import PolicyAiTask
-from app.aitag.domain.rules import INTERPRET_FAILED, NOTE_SEP, OPPORTUNITY_FAILED, clean_content
+from app.aitag.domain.rules import INTERPRET_FAILED, NOTE_SEP, OPPORTUNITY_FAILED, clean_content, failure_note
 from app.aitag.repositories import source
 from app.aitag.repositories import tagging as repo
 from app.common.audit_emit import enqueue_event
@@ -140,7 +140,7 @@ async def _save_interpretations(
             tag.interpreted_at, tag.opportunity_at = utcnow(), None
             if result.get("error") or not result.get("items"):
                 failed += 1
-                _append_remark(tag, f"{INTERPRET_FAILED}：{str(result.get('error') or '没有解读出内容')[:200]}")
+                _append_remark(tag, failure_note(INTERPRET_FAILED, str(result.get("error") or "没有解读出内容")))
                 continue
             rows = [row for row in old.get(str(tag.source_content_id), []) if untouched(row)]
             stale.update(row.candidate_id for row in rows if row.candidate_id)
@@ -294,7 +294,7 @@ async def _save_opportunities(
             tag.opportunity_at = utcnow()
             if errors:
                 failed += 1
-                _append_remark(tag, f"{OPPORTUNITY_FAILED}：{'；'.join(errors)[:200]}")
+                _append_remark(tag, failure_note(OPPORTUNITY_FAILED, " / ".join(errors)))
         await enqueue_event(
             session,
             event_type="policy.ai_tagging.opportunity",

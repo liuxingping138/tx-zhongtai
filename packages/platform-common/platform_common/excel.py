@@ -26,6 +26,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from platform_common.clock import format_beijing
 from platform_common.columns import AUDIT_EXPORT_COLUMNS, ColumnSpec, header_exactness, header_to_field
 from platform_common.errors import ApiError, ErrorCode
+from platform_common.xlsx_parts import sheet_parts_to_check
 from platform_common.xlsx_writer import sanitize_cell_text, write_text_xlsx
 
 if TYPE_CHECKING:
@@ -158,10 +159,10 @@ def iter_workbook_rows(
     try:
         _reject_oversized_workbook(content, max_uncompressed_bytes=max_uncompressed_bytes)
         with zipfile.ZipFile(BytesIO(content)) as archive:
-            for name in archive.namelist():
-                if name.startswith("xl/worksheets/") and name.endswith(".xml"):
-                    with archive.open(name) as source:
-                        _check_sheet_coordinates(source, max_rows=max_rows, max_columns=max_columns)
+            # 只读第一张表，就只按它的行列数拦：说明页、码表页超过上限不该把整份文件挡回去。
+            for name in sheet_parts_to_check(archive):
+                with archive.open(name) as source:
+                    _check_sheet_coordinates(source, max_rows=max_rows, max_columns=max_columns)
         book = load_workbook(BytesIO(content), read_only=True, data_only=True)
         try:
             sheet = book[book.sheetnames[0]]

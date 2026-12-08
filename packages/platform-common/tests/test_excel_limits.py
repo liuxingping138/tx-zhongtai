@@ -150,3 +150,72 @@ def test_full_sheet_dimension_tag_on_small_workbook_is_not_rejected() -> None:
             dst.writestr(name, data)
     rows = parse_sheet(patched.getvalue(), _COLUMNS)
     assert [row["site_name"] for row in rows] == ["站点0", "站点1"]
+
+
+def _two_sheets(first_rows: int, second_rows: int) -> bytes:
+    book = Workbook()
+    first = book.active
+    assert first is not None
+    first.append(["网站名称"])
+    for index in range(first_rows):
+        first.append([f"站点{index}"])
+    notes = book.create_sheet("说明")
+    for index in range(second_rows):
+        notes.append([f"说明{index}"])
+    buffer = io.BytesIO()
+    book.save(buffer)
+    return buffer.getvalue()
+
+
+def test_rows_on_sheets_that_are_not_read_do_not_count() -> None:
+    """只读第一张表：原来所有工作表都按上限拦，带一张长说明页的导入表整份被挡回去。"""
+
+    rows = parse_sheet(_two_sheets(2, 30), _COLUMNS, max_rows=20)
+    assert [row["site_name"] for row in rows] == ["站点0", "站点1"]
+
+
+def test_first_sheet_is_found_through_workbook_relationships() -> None:
+    """第一张表不一定叫 sheet1.xml：按 workbook.xml 和它的 rels 找，大表换了文件名照样拦。"""
+
+    raw = _two_sheets(30, 2)
+    swapped = io.BytesIO()
+    sheet1, sheet2 = "xl/worksheets/sheet1.xml", "xl/worksheets/sheet2.xml"
+    renames = {sheet1: sheet2, sheet2: sheet1}
+    with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(swapped, "w", zipfile.ZIP_DEFLATED) as dst:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == "xl/_rels/workbook.xml.rels":
+                data = data.replace(b"sheet1.xml", b"TMP").replace(b"sheet2.xml", b"sheet1.xml")
+                data = data.replace(b"TMP", b"sheet2.xml")
+            dst.writestr(renames.get(name, name), data)
+    with pytest.raises(ApiError, match="行数超过上限"):
+        parse_sheet(swapped.getvalue(), _COLUMNS, max_rows=20)
+
+
+def test_first_sheet_outside_worksheets_dir_is_still_checked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """第一张表不在 xl/worksheets/ 目录下时 openpyxl 照样会读，坐标检查不能被路径过滤绕过。"""
+
+    import platform_common.excel as excel_mod
+
+    def fail_load(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("坐标检查应当在 load_workbook 之前拦截")
+
+    monkeypatch.setattr(excel_mod, "load_workbook", fail_load)
+    book = Workbook()
+    sheet = book.active
+    assert sheet is not None
+    sheet.append(["网站名称"])
+    sheet.cell(25, 1, "远处数据")
+    raw = io.BytesIO()
+    book.save(raw)
+    moved = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw.getvalue())) as src, zipfile.ZipFile(moved, "w", zipfile.ZIP_DEFLATED) as dst:
+        for name in src.namelist():
+            data = src.read(name)
+            if name == "xl/_rels/workbook.xml.rels":
+                data = data.replace(b"/xl/worksheets/sheet1.xml", b"/xl/sheet1.xml").replace(
+                    b"worksheets/sheet1.xml", b"sheet1.xml"
+                )
+            dst.writestr("xl/sheet1.xml" if name == "xl/worksheets/sheet1.xml" else name, data)
+    with pytest.raises(ApiError, match="行数超过上限"):
+        parse_sheet(moved.getvalue(), _COLUMNS, max_rows=20)

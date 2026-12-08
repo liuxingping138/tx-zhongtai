@@ -28,6 +28,7 @@ _BLANK_OUTPUTS = {"-", "—", "无", "none", "null"}
 INTERPRET_FAILED = AI_NOTE_INTERPRET_FAILED
 OPPORTUNITY_FAILED = AI_NOTE_OPPORTUNITY_FAILED
 NOTE_SEP = "；"
+NOTE_DETAIL_MAX = 200
 TYPES_MAX = 5
 _BLANK_LINES = re.compile(r"\n\s*\n+")
 _SPACES = re.compile(r"[ \t　\xa0]+")
@@ -126,7 +127,7 @@ def tagging_outcome(result: dict[str, Any], known: list[str]) -> tuple[list[str]
     """一行的结果 -> (类型, 备注)。失败、没对上码表都写进备注，页面上能筛出来人工处理。"""
 
     if result.get("error"):
-        return [], f"{AI_NOTE_TYPE_FAILED}：{str(result['error'])[:200]}"
+        return [], failure_note(AI_NOTE_TYPE_FAILED, str(result["error"]))
     items = [item for item in (result.get("items") or []) if isinstance(item, dict)]
     answers = [str(item.get("政策类型") or item.get(TYPE_FIELD) or "") for item in items]
     types, unknown = parse_policy_types("、".join(answers), known)
@@ -146,6 +147,13 @@ def resume_point(results: list[dict[str, Any]], not_run: str) -> int:
         if str(result.get("error") or "").startswith(not_run):
             return index
     return len(results)
+
+
+def failure_note(prefix: str, detail: str) -> str:
+    """一段失败说明「前缀：原因」。原因里的「；」换成「，」：备注各段用「；」分隔，
+    原因里带着它的话 drop_notes 只能去掉第一截，后面几截永远留在备注里。"""
+
+    return f"{prefix}：{detail.replace(NOTE_SEP, '，')[:NOTE_DETAIL_MAX]}"
 
 
 def drop_notes(remark: str, prefixes: tuple[str, ...]) -> str:

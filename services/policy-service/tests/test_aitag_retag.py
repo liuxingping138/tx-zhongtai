@@ -13,7 +13,7 @@ from platform_common.errors import ApiError, NotFoundError
 
 from app.aitag.api.ai_tagging import RetagBody
 from app.aitag.application import retag
-from app.aitag.domain.rules import drop_notes
+from app.aitag.domain.rules import OPPORTUNITY_FAILED, drop_notes, failure_note
 from app.aitag.repositories import source
 from app.policy.application import interpretation_status
 
@@ -26,6 +26,16 @@ def test_drop_notes_keeps_other_remarks() -> None:
     assert drop_notes(remark, ("AI 解读失败", "AI 市场机会失败")) == "人工备注"
     assert drop_notes(remark, ("AI 市场机会失败",)) == "人工备注；AI 解读失败：限流"
     assert drop_notes("", ("AI 解读失败",)) == ""
+
+
+def test_failure_note_with_several_errors_is_dropped_whole() -> None:
+    """几组的失败原因拼在一段里：原来用「；」拼，重新补机会时只去掉第一截，后面几截永远留在备注里。"""
+
+    errors = ["信息技术/智慧政务：返回格式不对；缺字段", "交通运输/智慧交通：没有返回"]
+    note = failure_note(OPPORTUNITY_FAILED, " / ".join(errors))
+    remark = f"人工备注；{note}"
+    assert drop_notes(remark, (OPPORTUNITY_FAILED,)) == "人工备注"
+    assert len(failure_note(OPPORTUNITY_FAILED, "x" * 500)) == len(OPPORTUNITY_FAILED) + 1 + 200
 
 
 def _tag(**values: Any) -> SimpleNamespace:

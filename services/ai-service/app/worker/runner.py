@@ -121,13 +121,15 @@ async def lead(stop: asyncio.Event) -> None:
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(stop.wait(), timeout=POLL_SECONDS)
             return
-        tasks = [
+        # 只等心跳（失锁）和执行循环：清理循环收到停机信号会立刻返回，算进来的话停机时 consume 会在
+        # 留给在途行收尾的那段时间里被取消，持锁连接也跟着释放，任务行全被打断。
+        essential = [
             asyncio.create_task(heartbeat(connection)),
             asyncio.create_task(consume(stop)),
-            asyncio.create_task(prune_loop(stop)),
         ]
+        tasks = [*essential, asyncio.create_task(prune_loop(stop))]
         try:
-            done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            done, _ = await asyncio.wait(essential, return_when=asyncio.FIRST_COMPLETED)
             for task in done:
                 task.result()
         finally:
