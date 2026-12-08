@@ -2549,7 +2549,7 @@
           "internal"
         ],
         "summary": "Department Options",
-        "description": "操作日志按部门筛选的下拉：整棵部门树（含停用的）。只给审计服务。",
+        "description": "部门树（含停用的）：供审计按部门筛选和智库报告库选择交付部门。",
         "operationId": "department_options_internal_v1_departments_get",
         "responses": {
           "200": {
