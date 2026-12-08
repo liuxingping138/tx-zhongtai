@@ -118,11 +118,53 @@ def test_signal_maps_approval_changes_back_to_raw_collect_dates(monkeypatch):
 
 
 def test_query_day_reads_raw_table_grouped_by_province(monkeypatch):
-    reader = Reader(lambda sql, params: [{"province": "北京", "total": 2, "processed": 1}])
+    def handler(sql, params):
+        if "MIN(id)" in sql:
+            return [{"total": 2, "min_id": 10, "max_id": 20}]
+        return [{"province": "北京", "total": 2, "processed": 1}]
+
+    reader = Reader(handler)
     seen = bind(monkeypatch, reader)
     assert stat_sync.query_day(("winbid", date(2026, 12, 1))) == [("北京", 2, 1)]
-    assert "bid_winbid_info_dis_pro" in reader.calls[0][0] and reader.calls[0][1] == ("2026-12-01",)
+    assert len(reader.calls) == 2
+    assert "bid_winbid_info_dis_pro" in reader.calls[1][0] and reader.calls[1][1] == ("2026-12-01",)
     assert seen == [{"counting": True}]
+
+
+def test_query_day_skips_empty_day_and_chunks_huge_days_by_id(monkeypatch):
+    empty_reader = Reader(lambda sql, params: [{"total": 0, "min_id": None, "max_id": None}])
+    bind(monkeypatch, empty_reader)
+    assert stat_sync.query_day(("purchaser", date(2024, 3, 10))) == []
+    assert len(empty_reader.calls) == 1
+
+    monkeypatch.setattr(stat_sync, "_CHUNK_THRESHOLD", 10)
+    monkeypatch.setattr(stat_sync, "_CHUNK_ROWS", 5)
+
+    # 模拟 12 条偏斜分布在 id 1..1000（左半 9 条全落在 251..500，右半 3 条落在 700+）
+    records = [(260 + i, "北京" if i % 2 == 0 else "上海", 1 if i < 3 else 0) for i in range(9)] + [
+        (700 + i, "北京", 1) for i in range(3)
+    ]
+
+    def huge_handler(sql, params):
+        if "MIN(id)" in sql:
+            return [{"total": len(records), "min_id": 1, "max_id": 1000}]
+        if "GROUP BY" not in sql:
+            _, lo, hi = params
+            return [{"total": sum(1 for rid, _, _ in records if lo <= rid <= hi)}]
+        _, lo, hi = params
+        grouped: dict[str, list[int]] = {}
+        for rid, prov, proc in records:
+            if lo <= rid <= hi:
+                acc = grouped.setdefault(prov, [0, 0])
+                acc[0] += 1
+                acc[1] += proc
+        return [{"province": p, "total": t, "processed": pr} for p, (t, pr) in grouped.items()]
+
+    huge_reader = Reader(huge_handler)
+    bind(monkeypatch, huge_reader)
+    result = {p: (t, pr) for p, t, pr in stat_sync.query_day(("winbid", date(2024, 3, 13)))}
+    assert result == {"北京": (8, 5), "上海": (4, 1)}
+    assert any("id >= %s AND id <= %s GROUP BY" in sql for sql, _ in huge_reader.calls)
 
 
 class Session:

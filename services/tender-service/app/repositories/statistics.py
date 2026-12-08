@@ -24,6 +24,39 @@ def daily(reader: Reader, kind: Kind, day: date) -> list[Row]:
     )
 
 
+def day_span(reader: Reader, kind: Kind, day: date) -> tuple[int, int | None, int | None]:
+    """按 collect_date 索引取单日总行数与主键范围，走索引覆盖（通常几毫秒到 1 秒内）。"""
+    rows = reader.select(
+        "SELECT COUNT(*) AS total, MIN(id) AS min_id, MAX(id) AS max_id "  # noqa: S608  表名和列名来自固定白名单，筛选值全部绑定参数
+        f"FROM {TABLES[kind, '0']} WHERE collect_date = %s",
+        (day.isoformat(),),
+    )
+    if not rows:
+        return 0, None, None
+    row = rows[0]
+    total = int(row.get("total") or 0)
+    min_id = None if row.get("min_id") is None else int(row["min_id"])
+    max_id = None if row.get("max_id") is None else int(row["max_id"])
+    return total, min_id, max_id
+
+
+def day_id_count(reader: Reader, kind: Kind, day: date, lo: int, hi: int) -> int:
+    rows = reader.select(
+        f"SELECT COUNT(*) AS total FROM {TABLES[kind, '0']} WHERE collect_date = %s AND id >= %s AND id <= %s",  # noqa: S608  表名和列名来自固定白名单，筛选值全部绑定参数
+        (day.isoformat(), lo, hi),
+    )
+    return int(rows[0].get("total") or 0) if rows else 0
+
+
+def daily_id_range(reader: Reader, kind: Kind, day: date, lo: int, hi: int) -> list[Row]:
+    return reader.select(
+        "SELECT purchaser_provname AS province, COUNT(*) AS total, "  # noqa: S608  表名和列名来自固定白名单，筛选值全部绑定参数
+        "SUM(CASE WHEN project_status = '1' THEN 1 ELSE 0 END) AS processed "
+        f"FROM {TABLES[kind, '0']} WHERE collect_date = %s AND id >= %s AND id <= %s GROUP BY purchaser_provname",
+        (day.isoformat(), lo, hi),
+    )
+
+
 def earliest_collect_date(reader: Reader, kind: Kind) -> object:
     """原始表最早的采集日期（varchar，YYYY-MM-DD）。按 collect_date 索引取，空串、乱写的值被下界挡掉。"""
     rows = reader.select(

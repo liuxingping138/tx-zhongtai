@@ -3,7 +3,10 @@ import { chartPalette } from '@/components/charts/echarts'
 import { isolatedHtml } from './content'
 import { buildDetailSections, SYSTEM_SECTION } from '@/components/detailSections'
 import { applyDefaultDateRange, initialQuery, recentDaysRange, tenderColumns, tenderDetailGroups, validateTenderSearch } from './fields'
-import { buildProvinceRows, compactCount, presetRange, quarterRange, recentRange, shortProvinceName, statisticsChart, structureDonutOption, yearRange } from './statistics'
+import { buildProvinceRows, compactCount, periodAverage, periodLabel, presetRange, quarterRange, recentRange, shortProvinceName, statisticsChart, structureDonutOption, yearRange } from './statistics'
+
+interface BarSeries { data: unknown[]; markLine: { label: { formatter: string }; data: Array<{ yAxis: number }> } }
+const firstBars = (option: ReturnType<typeof statisticsChart>) => (option.series as BarSeries[])[0] as BarSeries
 
 describe('招中标页面规则', () => {
   it('两种列表包含各自 Excel 字段且不带大正文', () => {
@@ -85,27 +88,33 @@ describe('招中标页面规则', () => {
     expect(formatter(15_000)).toBe('1.5万')
     expect(formatter(500)).toBe('500')
 
-    const weekOpt = statisticsChart(
-      [{ date: '2026-W45', purchaser: 7000, winbid: 3000, tagged: 0, enriched: 0, scenario: 0 }],
-      palette,
-      'intake',
-      'bar',
-      'week',
-    )
-    expect((weekOpt.xAxis as { data: string[] }).data).toEqual(['2026-W45'])
-    const weekMark = (weekOpt.series as Array<{ markLine?: { label?: { formatter?: string } } }>)[0]?.markLine?.label?.formatter
-    expect(weekMark).toContain('周均')
+  })
+  it('长区间按周、按月画图：残段调淡、均值只算完整段、提示框写起止', () => {
+    const palette = chartPalette()
+    const point = (date: string, end: string, days: number, periodDays: number, purchaser: number) =>
+      ({ date, end, days, period_days: periodDays, purchaser, winbid: 0, tagged: 0, enriched: 0, scenario: 0 })
+    // 10-01 是周四：第一周只有 4 天；12-07 是周一：最后一周只有 1 天
+    const weeks = [
+      point('2026-10-01', '2026-10-04', 4, 7, 400),
+      point('2026-10-05', '2026-10-11', 7, 7, 700),
+      point('2026-10-12', '2026-10-18', 7, 7, 900),
+      point('2026-12-07', '2026-12-07', 1, 7, 100),
+    ]
+    const weekOpt = statisticsChart(weeks, palette, 'intake', 'bar', 'week')
+    expect((weekOpt.xAxis as { data: string[] }).data).toEqual(['10-01起', '10-05起', '10-12起', '12-07起'])
+    const weekBars = firstBars(weekOpt)
+    expect(weekBars.data[0]).toEqual({ value: 400, itemStyle: { opacity: 0.45 } })
+    expect(weekBars.data[1]).toBe(700)
+    // 周均只算完整的两周，不被首尾残周拉低
+    expect(weekBars.markLine.data[0]).toEqual({ yAxis: 800 })
+    expect(weekBars.markLine.label.formatter).toContain('周均')
+    const tooltip = (weekOpt.tooltip as { formatter: (params: unknown) => string }).formatter
+    expect(tooltip([{ dataIndex: 3, seriesName: '招标', value: 100 }])).toContain('2026-12-07 ~ 12-07（1 天，不满一周）')
 
-    const monthOpt = statisticsChart(
-      [{ date: '2026-11', purchaser: 30000, winbid: 20000, tagged: 0, enriched: 0, scenario: 0 }],
-      palette,
-      'intake',
-      'bar',
-      'month',
-    )
-    expect((monthOpt.xAxis as { data: string[] }).data).toEqual(['2026-11'])
-    const monthMark = (monthOpt.series as Array<{ markLine?: { label?: { formatter?: string } } }>)[0]?.markLine?.label?.formatter
-    expect(monthMark).toContain('月均')
+    const months = [point('2026-10-01', '2026-10-31', 31, 31, 31_000), point('2026-12-01', '2026-12-07', 7, 31, 7_000)]
+    const monthOpt = statisticsChart(months, palette, 'intake', 'bar', 'month')
+    expect((monthOpt.xAxis as { data: string[] }).data).toEqual(['2026-10', '2026-12'])
+    expect(firstBars(monthOpt).markLine.label.formatter).toContain('月均')
   })
   it('按项目名称查询必须先选完整且不超过 366 天的日期范围', () => {
     expect(validateTenderSearch(initialQuery())).toBeNull()
@@ -199,5 +208,21 @@ describe('招中标页面规则', () => {
     const byCollect = { ...urlBase, collect_date_from: '2026-10-01', collect_date_to: '2026-10-31' }
     expect(applyDefaultDateRange(byCollect)).toBe(false)
     expect(byCollect.public_date_from).toBe('')
+  })
+  it('按周、按月的标签写出起止，不满一整段的注明天数', () => {
+    const base = { purchaser: 0, winbid: 0, tagged: 0, enriched: 0, scenario: 0 }
+    expect(periodLabel({ date: '2026-11-19' }, 'day')).toBe('2026-11-19')
+    expect(periodLabel({ date: '2026-10-05', end: '2026-10-11', days: 7, period_days: 7 }, 'week')).toBe('2026-10-05 ~ 10-11')
+    expect(periodLabel({ date: '2026-12-01', end: '2026-12-07', days: 7, period_days: 31 }, 'month')).toBe('2026年12月（1–7日，不满一月）')
+    expect(periodLabel({ date: '2026-11-01', end: '2026-11-30', days: 30, period_days: 30 }, 'month')).toBe('2026年11月')
+    // 一段完整的都没有：按日均折算成一整周
+    const partial = [
+      { ...base, date: '2026-10-01', end: '2026-10-04', days: 4, period_days: 7, purchaser: 400 },
+      { ...base, date: '2026-10-05', end: '2026-10-06', days: 2, period_days: 7, purchaser: 200 },
+    ]
+    expect(periodAverage(partial, 'week')).toBe(700)
+    expect(periodAverage([], 'week')).toBe(0)
+    // 老接口没给天数：当作完整
+    expect(periodAverage([{ ...base, date: '2026-10', purchaser: 50 }], 'month')).toBe(50)
   })
 })

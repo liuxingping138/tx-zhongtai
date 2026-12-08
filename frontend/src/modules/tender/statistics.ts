@@ -58,6 +58,48 @@ function compactTick(value: number): string {
   return value.toLocaleString('zh-CN')
 }
 
+type PeriodPoint = Pick<TenderPoint, 'date' | 'end' | 'days' | 'period_days'>
+
+/** 区间首尾那一段不满一整周、一整月（老接口没给天数的当作完整）。 */
+export function isPartialPeriod(point: PeriodPoint): boolean {
+  return (point.days ?? 1) < (point.period_days ?? 1)
+}
+
+/** 坐标轴的短标签：日「MM-DD」，周写这一段在区间里的第一天「MM-DD起」，月「YYYY-MM」。 */
+export function periodAxisLabel(point: PeriodPoint, granularity: TenderGranularity): string {
+  const start = point.date ?? ''
+  if (granularity === 'day') return start.slice(5)
+  if (granularity === 'week') return `${start.slice(5)}起`
+  return start.slice(0, 7)
+}
+
+/** 表格、提示框的完整标签：写出这一段的起止，不满一整段的注明实际天数，免得被看成数据骤降。 */
+export function periodLabel(point: PeriodPoint, granularity: TenderGranularity): string {
+  const start = point.date ?? ''
+  const end = point.end ?? start
+  if (granularity === 'day') return start
+  if (granularity === 'week') {
+    const text = `${start} ~ ${end.slice(5)}`
+    return isPartialPeriod(point) ? `${text}（${point.days} 天，不满一周）` : text
+  }
+  const text = `${start.slice(0, 4)}年${Number(start.slice(5, 7))}月`
+  return isPartialPeriod(point) ? `${text}（${Number(start.slice(8))}–${Number(end.slice(8))}日，不满一月）` : text
+}
+
+/** 日均 / 周均 / 月均：周、月只拿完整的段算；一段完整的都没有时按日均折算成一整段。 */
+export function periodAverage(points: TenderPoint[], granularity: TenderGranularity): number {
+  if (!points.length) return 0
+  const intake = (rows: TenderPoint[]) => rows.reduce((sum, item) => sum + item.purchaser + item.winbid, 0)
+  if (granularity === 'day') return Math.round(intake(points) / points.length)
+  const full = points.filter(point => !isPartialPeriod(point))
+  if (full.length) return Math.round(intake(full) / full.length)
+  const days = points.reduce((sum, point) => sum + (point.days ?? 1), 0)
+  const span = points.reduce((sum, point) => sum + (point.period_days ?? 1), 0) / points.length
+  return Math.round((intake(points) / (days || 1)) * span)
+}
+
+interface AxisTooltipItem { dataIndex: number; marker?: string; seriesName?: string; value?: unknown }
+
 export function statisticsChart(
   points: TenderPoint[],
   palette: ChartPalette,
@@ -76,14 +118,19 @@ export function statisticsChart(
         { key: 'scenario', name: '场景补充', color: palette.muted },
       ]
 
-  const dates = points.map(point => (granularity === 'day' ? (point.date?.slice(5) ?? '') : (point.date ?? '')))
+  const dates = points.map(point => periodAxisLabel(point, granularity))
   const avgPrefix = granularity === 'month' ? '月均' : (granularity === 'week' ? '周均' : '日均')
-  const avg = mode === 'intake' && points.length
-    ? Math.round(points.reduce((sum, item) => sum + item.purchaser + item.winbid, 0) / points.length)
-    : 0
+  const avg = mode === 'intake' ? periodAverage(points, granularity) : 0
+  // 提示框标题写完整起止和不满一段的天数；标签只由日期拼成，没有用户输入
+  const tooltipFormatter = (params: unknown) => {
+    const items = (Array.isArray(params) ? params : [params]) as AxisTooltipItem[]
+    const point = points[items[0]?.dataIndex ?? -1]
+    const lines = items.map(item => `${item.marker ?? ''}${item.seriesName ?? ''}　${Number(item.value ?? 0).toLocaleString('zh-CN')}`)
+    return [point ? periodLabel(point, granularity) : '', ...lines].join('<br/>')
+  }
 
   return {
-    tooltip: { trigger: 'axis', ...tooltipStyle(palette) },
+    tooltip: { trigger: 'axis', ...tooltipStyle(palette), formatter: tooltipFormatter },
     legend: {
       top: 0,
       left: 0,
@@ -106,7 +153,7 @@ export function statisticsChart(
       splitLine: { lineStyle: { color: palette.gridLine, type: 'dashed' } },
     },
     series: seriesSpecs.map((item, index) => {
-      const data = points.map(point => Number(point[item.key as keyof TenderPoint] ?? 0))
+      const values = points.map(point => Number(point[item.key as keyof TenderPoint] ?? 0))
       if (chartType === 'line' && mode === 'intake') {
         return {
           name: item.name,
@@ -130,9 +177,11 @@ export function statisticsChart(
                 },
               }
             : undefined,
-          data,
+          data: values,
         }
       }
+      // 不满一整段的柱子调淡，一眼看出它只有几天，不是数据掉下去了
+      const data = values.map((value, at) => (isPartialPeriod(points[at] ?? {}) ? { value, itemStyle: { opacity: 0.45 } } : value))
       return {
         name: item.name,
         type: 'bar',

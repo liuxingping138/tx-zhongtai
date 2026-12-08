@@ -5,6 +5,7 @@
 """
 
 import asyncio
+import calendar
 from collections import OrderedDict
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
@@ -140,8 +141,8 @@ async def _stored(session: AsyncSession, date_from: date, date_to: date) -> dict
 
 async def stored_snapshots(
     session: AsyncSession, date_from: date, date_to: date
-) -> dict[_DayKey, tuple[list[Row], datetime]]:
-    """统计表里能用的天；表读不出来（库连不上）时返回空，整段退回现查。"""
+) -> dict[_DayKey, tuple[list[Row], datetime]] | None:
+    """统计表里能用的天；表读不出来（库连不上）时返回 None，调用方据此整段退回现查、提示统计库异常。"""
     until = min(date_to, stored_until())
     if date_from > until:
         return {}
@@ -152,14 +153,14 @@ async def stored_snapshots(
         # 出错的事务要先回滚，否则请求结束时的提交会把这次退回现查变成 500。
         with suppress(SQLAlchemyError, OSError):
             await session.rollback()
-        return {}
+        return None
 
 
 async def warm_recent(session: AsyncSession) -> None:
     """后台预热最近几天里统计表没有的（今天、昨天，以及同步还没跑到的）：只提交、不等待；快过期的提前刷新。"""
     today = _today()
     start = today - timedelta(days=WARM_DAYS - 1)
-    stored = await stored_snapshots(session, start, today)
+    stored = await stored_snapshots(session, start, today) or {}
     for offset in range(WARM_DAYS):
         day = today - timedelta(days=offset)
         for kind in KINDS:
@@ -197,26 +198,36 @@ def _granularity(day_count: int) -> Granularity:
     return "month"
 
 
-def _bucket_label(day: date, granularity: Granularity) -> str:
+def _period(day: date, granularity: Granularity) -> tuple[date, int]:
+    """这一天所在的那一段（周一起的自然周、自然月）：起始日和整段天数。"""
     if granularity == "day":
-        return day.isoformat()
+        return day, 1
     if granularity == "week":
-        iso = day.isocalendar()
-        return f"{iso.year}-W{iso.week:02d}"
-    return day.strftime("%Y-%m")
+        return day - timedelta(days=day.weekday()), 7
+    return day.replace(day=1), calendar.monthrange(day.year, day.month)[1]
+
+
+def _too_many_missing(count: int, *, table_down: bool) -> str:
+    if table_down:
+        return (
+            f"招中标统计库暂时连不上，超过 {MAX_LIVE_STATS_DAYS} 天的区间要等它恢复；"
+            f"可以先选不超过 {MAX_LIVE_STATS_DAYS} 天的范围（直接查源库）"
+        )
+    return (
+        f"所选区间有 {count} 天尚未进入统计表，请等待「招中标统计同步」回填完成后再查，"
+        f"或先选择不超过 {MAX_LIVE_STATS_DAYS} 天的范围"
+    )
 
 
 async def get_statistics(session: AsyncSession, query: StatsQuery) -> Row:
     days = [query.date_from + timedelta(days=offset) for offset in range((query.date_to - query.date_from).days + 1)]
-    snapshots = await stored_snapshots(session, query.date_from, query.date_to)
+    stored = await stored_snapshots(session, query.date_from, query.date_to)
+    snapshots = stored or {}
     missing = [(kind, day) for day in days for kind in KINDS if (kind, day) not in snapshots]
     if missing:
         missing_days = {day for _, day in missing}
         if len(missing_days) > MAX_LIVE_STATS_DAYS:
-            raise DependencyUnavailableError(
-                f"所选区间有 {len(missing_days)} 天尚未进入统计表，请等待「招中标统计同步」回填完成后再查，"
-                f"或先选择不超过 {MAX_LIVE_STATS_DAYS} 天的范围"
-            )
+            raise DependencyUnavailableError(_too_many_missing(len(missing_days), table_down=stored is None))
         snapshots = {**snapshots, **await asyncio.to_thread(_live, missing)}
     return _compose(query, days, snapshots)
 
@@ -226,8 +237,15 @@ def _compose(query: StatsQuery, days: list[date], snapshots: dict[_DayKey, tuple
     buckets: dict[str, Row] = {}
     provinces: dict[str, Row] = {}
     for day in days:
-        label = _bucket_label(day, granularity)
-        point = buckets.setdefault(label, _point("date", label))
+        # 周、月按自然周（周一起）、自然月分段。区间首尾常常不满一整段：
+        # days / period_days 交给页面标出来，算均值时排除。
+        start, period_days = _period(day, granularity)
+        point = buckets.get(start.isoformat())
+        if point is None:
+            point = buckets[start.isoformat()] = _point("date", day.isoformat())
+            point.update(days=0, period_days=period_days)
+        point["end"] = day.isoformat()
+        point["days"] += 1
         for kind in KINDS:
             for row in snapshots[kind, day][0]:
                 name = str(row["province"] or "未填写省份")

@@ -10,7 +10,12 @@ export interface TenderRecord {
   [key: string]: string | number | null
 }
 export interface TenderPoint {
+  /** 按日是那一天；按周、按月是这一段在区间里的第一天 */
   date?: string
+  /** 这一段在区间里的最后一天、实际天数、整段天数（7 或当月天数）；区间首尾常常不满一整段 */
+  end?: string
+  days?: number
+  period_days?: number
   province?: string
   purchaser: number
   winbid: number

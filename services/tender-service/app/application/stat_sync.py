@@ -29,7 +29,7 @@ from platform_common.scheduler import UserFacingError
 
 from app.core.config import get_settings
 from app.core.database import SessionLocal
-from app.core.source import Row, source_reader
+from app.core.source import Reader, Row, source_reader
 from app.domain.fields import Kind
 from app.repositories import stat_tables, statistics
 from app.repositories.stat_tables import DayKey
@@ -40,6 +40,9 @@ KINDS: tuple[Kind, ...] = ("purchaser", "winbid")
 # 每次轮着重算的份额：一周把全部历史采集日过一遍。
 ROTATION_DAYS = 7
 _ID_CHUNK = 200
+# 历史批量导数峰日单日可达百万行，整天 GROUP BY 回表会超过 120s 读超时；超阈值时按主键范围二分分段聚合。
+_CHUNK_THRESHOLD = 100_000
+_CHUNK_ROWS = 50_000
 SOURCE_NOT_CONFIGURED = "招中标数据源尚未配置（TENDER_MYSQL_HOST），不能同步统计"
 PARTIAL_FAILURE = "部分采集日统计失败"
 PUBLIC_ERRORS = (PARTIAL_FAILURE,)
@@ -145,10 +148,31 @@ def signal_keys(since: date) -> set[DayKey]:
     return keys
 
 
+def _split_id_ranges(reader: Reader, kind: Kind, day: date, lo: int, hi: int, total: int) -> list[tuple[int, int]]:
+    """按主键区间二分切分超大采集日，确保每片行数 <= _CHUNK_ROWS，避免单条 SQL 超时或阻塞代理。"""
+    if total <= 0:
+        return []
+    if total <= _CHUNK_ROWS or lo >= hi:
+        return [(lo, hi)]
+    mid = (lo + hi) // 2
+    left = statistics.day_id_count(reader, kind, day, lo, mid)
+    right = total - left
+    return _split_id_ranges(reader, kind, day, lo, mid, left) + _split_id_ranges(reader, kind, day, mid + 1, hi, right)
+
+
 def query_day(key: DayKey) -> list[tuple[str, int, int]]:
     kind, day = key
+    typed_kind = cast(Kind, kind)
     with source_reader(counting=True) as reader:
-        return province_rows(statistics.daily(reader, cast(Kind, kind), day))
+        total, lo, hi = statistics.day_span(reader, typed_kind, day)
+        if total <= 0:
+            return []
+        if total <= _CHUNK_THRESHOLD or lo is None or hi is None:
+            return province_rows(statistics.daily(reader, typed_kind, day))
+        rows: list[Row] = []
+        for chunk_lo, chunk_hi in _split_id_ranges(reader, typed_kind, day, lo, hi, total):
+            rows.extend(statistics.daily_id_range(reader, typed_kind, day, chunk_lo, chunk_hi))
+        return province_rows(rows)
 
 
 async def _compute(keys: list[DayKey], *, parallel: int) -> int:

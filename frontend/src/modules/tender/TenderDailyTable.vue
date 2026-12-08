@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import type { TenderGranularity, TenderPoint } from '@/api/tender'
+import { periodLabel } from './statistics'
 
 const props = withDefaults(
   defineProps<{
@@ -62,10 +63,10 @@ const totalIntake = computed(() =>
         <el-table-column
           prop="date"
           :label="periodMeta.col"
-          min-width="118"
+          :min-width="granularity === 'day' ? 118 : 220"
         >
           <template #default="{ row }">
-            <span class="date-cell tabular">{{ row.date }}</span>
+            <span class="date-cell tabular">{{ periodLabel(row, granularity) }}</span>
           </template>
         </el-table-column>
 

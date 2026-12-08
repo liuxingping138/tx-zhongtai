@@ -74,6 +74,9 @@ async def test_live_counts_equal_without_double_counting_source(monkeypatch):
     result = await stats.get_statistics(None, query)
     assert result["daily"][0] == {
         "date": "2026-11-19",
+        "end": "2026-11-19",
+        "days": 1,
+        "period_days": 1,
         "purchaser": 10,
         "winbid": 5,
         "tagged": 5,
@@ -262,11 +265,15 @@ async def test_long_range_aggregates_by_week_and_month_from_stored_table(monkeyp
         stored[("winbid", day)] = ([{"province": "广东", "total": 1, "processed": 0}], synced)
     no_table(monkeypatch, stored)
 
-    # 40 天 -> 按周聚合（ISO 周）
+    # 40 天 -> 按自然周聚合：10-01 是周四，第一段只有 4 天；11-09 是周一，最后一段只有 1 天
     week_res = await stats.get_statistics(None, StatsQuery(date_from="2026-10-01", date_to="2026-11-09"))
     assert week_res["granularity"] == "week"
     assert week_res["days"] == 40
-    assert week_res["daily"][0]["date"] == "2026-W40"
+    first, second, last = week_res["daily"][0], week_res["daily"][1], week_res["daily"][-1]
+    assert (first["date"], first["end"], first["days"], first["period_days"]) == ("2026-10-01", "2026-10-04", 4, 7)
+    assert (second["date"], second["end"], second["days"]) == ("2026-10-05", "2026-10-11", 7)
+    assert (last["date"], last["end"], last["days"]) == ("2026-11-09", "2026-11-09", 1)
+    assert sum(row["days"] for row in week_res["daily"]) == 40
     assert sum(row["purchaser"] for row in week_res["daily"]) == 80
     assert sum(row["winbid"] for row in week_res["daily"]) == 40
     assert week_res["provinces"][0]["purchaser"] == 80
@@ -276,7 +283,15 @@ async def test_long_range_aggregates_by_week_and_month_from_stored_table(monkeyp
     month_res = await stats.get_statistics(None, StatsQuery(date_from="2026-07-01", date_to="2026-11-07"))
     assert month_res["granularity"] == "month"
     assert month_res["days"] == 130
-    assert [row["date"] for row in month_res["daily"]] == ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"]
+    assert [row["date"] for row in month_res["daily"]] == [
+        "2026-07-01",
+        "2026-08-01",
+        "2026-09-01",
+        "2026-10-01",
+        "2026-11-01",
+    ]
+    assert [(row["days"], row["period_days"]) for row in month_res["daily"]][-2:] == [(31, 31), (7, 30)]
+    assert month_res["daily"][-1]["end"] == "2026-11-07"
     assert month_res["daily"][0]["purchaser"] == 62  # 7 月 31 天 * 2
     assert sum(row["tagged"] for row in month_res["daily"]) == 130
 
@@ -287,4 +302,22 @@ async def test_long_range_rejects_live_fallback_when_too_many_days_missing(monke
     no_table(monkeypatch, {})
     with pytest.raises(DependencyUnavailableError, match="尚未进入统计表"):
         await stats.get_statistics(None, StatsQuery(date_from="2026-10-01", date_to="2026-11-09"))
+    assert reader.calls == []
+
+
+async def test_long_range_says_the_stat_db_is_down_instead_of_waiting_for_backfill(monkeypatch):
+    reader = DayReader()
+    bind(monkeypatch, reader)
+
+    async def broken(session, date_from, date_to):
+        raise OperationalError("SELECT", {}, Exception("down"))
+
+    class Session:
+        async def rollback(self):
+            return None
+
+    monkeypatch.setattr(stats, "_stored", broken)
+    with pytest.raises(DependencyUnavailableError, match="统计库暂时连不上") as caught:
+        await stats.get_statistics(Session(), StatsQuery(date_from="2026-10-01", date_to="2026-11-09"))
+    assert "回填" not in str(caught.value)
     assert reader.calls == []
