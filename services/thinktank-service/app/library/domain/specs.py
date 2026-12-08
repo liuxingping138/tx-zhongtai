@@ -53,6 +53,7 @@ class LibrarySpec:
     missing_upload_msg: str
     not_found_msg: str
     fallback_stem: str
+    org_department_field: str | None = None
 
     def column(self, field: str) -> Any:
         return getattr(self.file_model, field)
@@ -106,7 +107,7 @@ REPORT_SPEC = LibrarySpec(
         "report_type": "exact",
         "industry_tags": "pipe",
         "region_tag": "exact",
-        "delivery_dept": "keyword",
+        "delivery_dept": "dept_path",
         "participants": "keyword",
         "is_temp_support": "exact",
         "delivery_date": "keyword",
@@ -129,7 +130,6 @@ REPORT_SPEC = LibrarySpec(
     codebook_option_map={
         "industry_tags": "industries",
         "region_tag": "provinces",
-        "delivery_dept": "departments",
     },
     static_options={
         "is_temp_support": ("是", "否"),
@@ -160,6 +160,7 @@ REPORT_SPEC = LibrarySpec(
     missing_upload_msg="请上传报告文件",
     not_found_msg="报告文件不存在",
     fallback_stem="report-file",
+    org_department_field="delivery_dept",
 )
 
 PROPOSAL_BUSINESS_COLUMNS: tuple[ColumnSpec, ...] = (

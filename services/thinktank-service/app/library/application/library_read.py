@@ -17,6 +17,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common import preview as common_preview
 from app.common.audit_emit import enqueue_event
 from app.common.codebook_client import get_thinktank_dicts
+from app.common.iam_departments import active_org_department_options
 from app.common.preview import FileStreamResult, PreviewSubject
 from app.common.security import LibraryAccess
 from app.common.upload_utils import format_size
@@ -129,19 +130,19 @@ async def list_library(
 
 
 async def get_options(session: AsyncSession, spec: LibrarySpec) -> dict[str, Any]:
-    dicts = await get_thinktank_dicts(get_settings())
-    return await repo.list_options(session, spec, dicts=dicts)
+    settings = get_settings()
+    dept = spec.org_department_field
+    extra = {dept: await active_org_department_options(settings)} if dept else None
+    return await repo.list_options(session, spec, dicts=await get_thinktank_dicts(settings), extra_options=extra)
 
 
-async def search_options(
-    session: AsyncSession,
-    spec: LibrarySpec,
-    *,
-    field: str,
-    keyword: str | None,
-) -> list[str]:
-    dicts = await get_thinktank_dicts(get_settings())
-    return await repo.search_option_values(session, spec, field=field, keyword=keyword, dicts=dicts)
+async def search_options(session: AsyncSession, spec: LibrarySpec, *, field: str, keyword: str | None) -> list[str]:
+    settings = get_settings()
+    extra = {field: await active_org_department_options(settings)} if field == spec.org_department_field else None
+    dicts = await get_thinktank_dicts(settings)
+    return await repo.search_option_values(
+        session, spec, field=field, keyword=keyword, dicts=dicts, extra_options=extra
+    )
 
 
 async def get_detail(

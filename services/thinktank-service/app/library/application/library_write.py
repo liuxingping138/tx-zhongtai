@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -15,6 +16,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common import preview as common_preview
 from app.common import storage_cleanup
 from app.common.audit_emit import enqueue_event
+from app.common.iam_departments import OrgDepartment, get_org_departments, resolve_org_department
 from app.common.security import LibraryAccess
 from app.common.upload_utils import format_size, normalize_pipe_value, sanitize_filename, sanitize_title
 from app.core import storage
@@ -43,10 +45,33 @@ def validate_metadata_values(spec: LibrarySpec, data: dict[str, str]) -> list[st
     return reasons
 
 
-def _raise_if_invalid(spec: LibrarySpec, data: dict[str, str]) -> None:
-    reasons = validate_metadata_values(spec, data)
+def _raise_if_invalid(spec: LibrarySpec, data: dict[str, str], *, extra_reasons: Sequence[str] = ()) -> None:
+    reasons = [*validate_metadata_values(spec, data), *extra_reasons]
     if reasons:
         raise ApiError("、".join(reasons), code=ErrorCode.VALIDATION_ERROR, http_status=422)
+
+
+async def validate_org_department(
+    spec: LibrarySpec,
+    cleaned: dict[str, str],
+    *,
+    existing: str = "",
+    departments: Sequence[OrgDepartment] | None = None,
+) -> list[str]:
+    """组织架构部门校验与路径规范化：空串和未改动的旧值放行；新选或改值必须在 IAM 启用部门里。"""
+
+    field = spec.org_department_field
+    if not field or field not in cleaned:
+        return []
+    raw = cleaned[field]
+    if not raw or raw == existing:
+        return []
+    depts = departments if departments is not None else await get_org_departments(get_settings(), strict=True)
+    resolved, err = resolve_org_department(raw, depts)
+    if err:
+        return [err]
+    cleaned[field] = resolved
+    return []
 
 
 async def update_metadata(
@@ -67,7 +92,9 @@ async def update_metadata(
         cleaned[spec.title_field] = sanitize_title(cleaned[spec.title_field])
         if not cleaned[spec.title_field]:
             raise ApiError(f"{spec.item_noun}名称不能为空", code=ErrorCode.VALIDATION_ERROR, http_status=422)
-    _raise_if_invalid(spec, cleaned)
+    existing_dept = str(getattr(row, spec.org_department_field) or "") if spec.org_department_field else ""
+    dept_reasons = await validate_org_department(spec, cleaned, existing=existing_dept)
+    _raise_if_invalid(spec, cleaned, extra_reasons=dept_reasons)
 
     changes: dict[str, Any] = {}
     for field, new_val in cleaned.items():
@@ -133,7 +160,8 @@ async def upload_file(
     raw_title = cleaned.get(spec.title_field, "")
     title = sanitize_title(raw_title) or clean_name
     cleaned[spec.title_field] = title
-    _raise_if_invalid(spec, cleaned)
+    dept_reasons = await validate_org_department(spec, cleaned)
+    _raise_if_invalid(spec, cleaned, extra_reasons=dept_reasons)
 
     now = utcnow()
     file_id = uuid.uuid4()

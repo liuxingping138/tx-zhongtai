@@ -8,7 +8,7 @@ from typing import Any
 
 from platform_common.actors import Actor
 from platform_common.clock import utcnow
-from platform_common.filters import Filters, contains_ilike, filter_values, in_any
+from platform_common.filters import LIKE_ESCAPE, Filters, contains_ilike, escape_like, filter_values, in_any
 from platform_common.options import SEARCH_LIMIT, preview_options, search_options
 from sqlalchemy import ColumnElement, delete, exists, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -41,6 +41,9 @@ def _field_condition(
         cond = or_(*(contains_ilike(spec.column(field), v) for v in vals))
     elif kind == "exact":
         cond = in_any(spec.column(field), raw)
+    elif kind == "dept_path":
+        col = spec.column(field)
+        cond = or_(*(or_(col == v, col.like(f"{escape_like(v)} / %", escape=LIKE_ESCAPE)) for v in vals))
     elif kind == "pipe":
         cond = or_(*(pipe_match(spec.column(field), v) for v in vals))
     elif kind == "tag_status":
@@ -262,6 +265,7 @@ async def list_options(
     spec: LibrarySpec,
     *,
     dicts: Mapping[str, Sequence[str]] | None = None,
+    extra_options: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, Any]:
     raw = await preview_options(session, spec.option_columns())
     for field in spec.pipe_fields:
@@ -274,6 +278,12 @@ async def list_options(
         entry = raw.get(field) or {}
         raw[field] = {
             "items": merge_unique(_dict_values(dicts, dict_key), entry.get("items") or []),
+            "truncated": bool(entry.get("truncated", False)),
+        }
+    for field, vals in (extra_options or {}).items():
+        entry = raw.get(field) or {}
+        raw[field] = {
+            "items": merge_unique(vals, entry.get("items") or []),
             "truncated": bool(entry.get("truncated", False)),
         }
     for field, static_vals in spec.static_options.items():
@@ -292,6 +302,7 @@ async def search_option_values(
     field: str,
     keyword: str | None,
     dicts: Mapping[str, Sequence[str]] | None = None,
+    extra_options: Mapping[str, Sequence[str]] | None = None,
 ) -> list[str]:
     q = (keyword or "").strip().lower()
     option_cols = spec.option_columns()
@@ -306,6 +317,9 @@ async def search_option_values(
 
     if dict_key := spec.codebook_option_map.get(field):
         merged = merge_unique(_dict_values(dicts, dict_key), db_matches)
+        return [v for v in merged if not q or q in v.lower()][:SEARCH_LIMIT]
+    if extra_options and field in extra_options:
+        merged = merge_unique(extra_options[field], db_matches)
         return [v for v in merged if not q or q in v.lower()][:SEARCH_LIMIT]
     if static_vals := spec.static_options.get(field):
         merged = merge_unique(static_vals, db_matches)

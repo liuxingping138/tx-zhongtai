@@ -189,6 +189,8 @@ def test_library_repo_filter_sql_builders() -> None:
     )
     r_sql = " AND ".join(_sql_text(c) for c in r_conds)
     assert "thinktank_report_files.report_name ILIKE" in r_sql
+    assert "thinktank_report_files.delivery_dept = " in r_sql
+    assert "thinktank_report_files.delivery_dept LIKE " in r_sql
     assert "thinktank_report_files.is_defined IS true" in r_sql
     assert "thinktank_report_favorites.user_id" in r_sql
 
@@ -267,11 +269,12 @@ async def test_library_options_merge_codebooks(monkeypatch: pytest.MonkeyPatch) 
     )
     dicts = {"industries": ["党政", "教育"], "provinces": ["集团", "北京市"], "departments": ["政企部"]}
     monkeypatch.setattr(library_read, "get_thinktank_dicts", AsyncMock(return_value=dicts))
+    monkeypatch.setattr(library_read, "active_org_department_options", AsyncMock(return_value=["行业研究部", "研发部"]))
 
     r_opts = (await library_read.get_options(AsyncMock(), REPORT_SPEC))["options"]
     assert r_opts["industry_tags"]["items"] == ["党政", "教育", "医疗"]
     assert r_opts["region_tag"]["items"] == ["集团", "北京市", "浙江省"]
-    assert r_opts["delivery_dept"]["items"] == ["政企部", "自有部门"]
+    assert r_opts["delivery_dept"]["items"] == ["行业研究部", "研发部", "自有部门"]
     assert r_opts["is_temp_support"]["items"] == ["是", "否"]
     assert r_opts["tag_status"]["items"] == ["已定义", "未定义"]
     assert r_opts["favorite_only"]["items"] == ["仅看收藏"]
@@ -282,6 +285,10 @@ async def test_library_options_merge_codebooks(monkeypatch: pytest.MonkeyPatch) 
 
     monkeypatch.setattr(repo, "search_options", AsyncMock(return_value=["教育|医疗"]))
     assert await library_read.search_options(AsyncMock(), REPORT_SPEC, field="industry_tags", keyword="教") == ["教育"]
+    monkeypatch.setattr(repo, "search_options", AsyncMock(return_value=[]))
+    assert await library_read.search_options(AsyncMock(), REPORT_SPEC, field="delivery_dept", keyword="研究") == [
+        "行业研究部"
+    ]
     assert await library_read.search_options(AsyncMock(), PROPOSAL_SPEC, field="tag_status", keyword="已") == ["已定义"]
     with pytest.raises(KeyError):
         await library_read.search_options(AsyncMock(), PROPOSAL_SPEC, field="no_such", keyword=None)

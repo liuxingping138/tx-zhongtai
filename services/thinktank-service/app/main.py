@@ -17,6 +17,7 @@ from starlette.middleware.cors import CORSMiddleware
 
 from app.common.audit_emit import outbox_loop
 from app.common.codebook_client import close_codebook_client
+from app.common.iam_departments import close_iam_departments_client
 from app.common.security import get_authz_client
 from app.core.config import get_settings
 from app.core.database import check_database_ready, engine
@@ -47,6 +48,7 @@ async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
             await task
         await close_storage_client()
         await close_codebook_client()
+        await close_iam_departments_client()
         client = get_authz_client(settings)
         await client.aclose()
         await engine.dispose()

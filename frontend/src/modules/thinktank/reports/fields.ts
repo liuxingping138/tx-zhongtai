@@ -3,7 +3,6 @@ import type { DataColumn } from '@/components/dataColumns'
 import type { EditorGroup } from '@/components/editorGroups'
 import type { SharedMetaFieldSpec, SummaryFact } from '../shared/metaFieldSpec'
 import {
-  DEPARTMENT_FALLBACK,
   displayCategory,
   INDUSTRY_FALLBACK,
   joinWhoWhen,
@@ -147,7 +146,8 @@ export function buildReportMetaSpecs(options: ReportDynamicOptions = {}): Record
   const reportTypes = preferOptions(options.report_type, REPORT_TYPE_FALLBACK)
   const industries = preferOptions(options.industry_tags, INDUSTRY_FALLBACK)
   const regions = preferOptions(options.region_tag, PROVINCE_FALLBACK)
-  const depts = preferOptions(options.delivery_dept, DEPARTMENT_FALLBACK)
+  // 交付部门来自公司组织架构（iam_departments），不能回退到客户部门码表，也不允许手填自定义名称。
+  const depts = preferOptions(options.delivery_dept, [])
   const tempChoices = preferOptions(options.is_temp_support, YES_NO_OPTIONS)
   return {
     基本信息: [
@@ -159,7 +159,7 @@ export function buildReportMetaSpecs(options: ReportDynamicOptions = {}): Record
       { key: 'industry_tags', label: '行业赛道标签（可多选）', span: true, kind: 'multi', options: industries },
     ],
     交付信息: [
-      { key: 'delivery_dept', label: '交付部门', kind: 'select', options: depts, allowCreate: true },
+      { key: 'delivery_dept', label: '交付部门', kind: 'select', options: depts },
       { key: 'participants', label: '参与人员', kind: 'input', maxlength: 500 },
       { key: 'is_temp_support', label: '是否临时支撑', kind: 'select', options: tempChoices },
       { key: 'delivery_date', label: '交付日期', kind: 'date' },

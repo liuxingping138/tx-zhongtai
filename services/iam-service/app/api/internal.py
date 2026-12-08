@@ -80,6 +80,8 @@ async def authenticate(
 
 
 DIRECTORY_CALLERS = frozenset({"audit-service"})
+# 组织架构部门树（不含员工与角色信息）：审计筛选与智库报告库交付部门共用。
+DEPARTMENT_OPTIONS_CALLERS = frozenset({"audit-service", "thinktank-service"})
 
 
 @router.get("/users/directory")
@@ -117,9 +119,9 @@ async def department_options(
     session: AsyncSession = Depends(get_db_session, scope="function"),
     settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
-    """操作日志按部门筛选的下拉：整棵部门树（含停用的）。只给审计服务。"""
+    """部门树（含停用的）：供审计按部门筛选和智库报告库选择交付部门。"""
 
-    if require_internal_caller(request, settings) not in DIRECTORY_CALLERS:
+    if require_internal_caller(request, settings) not in DEPARTMENT_OPTIONS_CALLERS:
         raise PermissionDeniedError("这个服务不能读取部门")
     return success_json({"items": await departments.options(session)})
 

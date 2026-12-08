@@ -13,6 +13,7 @@ from platform_common.filters import Filters
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.audit_emit import enqueue_event
+from app.common.iam_departments import OrgDepartment, get_org_departments
 from app.common.upload_utils import (
     AMBIGUOUS_NAME_REASON,
     NAME_MATCH_LIMIT,
@@ -20,7 +21,11 @@ from app.common.upload_utils import (
     stale_version_reason,
 )
 from app.core.config import get_settings
-from app.library.application.library_write import normalize_library_values, validate_metadata_values
+from app.library.application.library_write import (
+    normalize_library_values,
+    validate_metadata_values,
+    validate_org_department,
+)
 from app.library.domain.specs import LibrarySpec
 from app.library.repositories import library as repo
 
@@ -132,6 +137,7 @@ async def _process_tag_row(
     row_dict: dict[str, str],
     actor: Actor,
     now: Any,
+    dept_cache: list[list[OrgDepartment]] | None = None,
 ) -> tuple[str, str | None]:
     raw_id = row_dict.get("id", "").strip()
     title = row_dict.get(spec.title_field, "").strip()
@@ -143,9 +149,20 @@ async def _process_tag_row(
 
     writable = {f: row_dict.get(f, "").strip() for f in spec.tag_writable_fields if f in row_dict}
     cleaned = normalize_library_values(spec, writable)
+    dept_field = spec.org_department_field
+    existing_dept = str(getattr(target, dept_field) or "") if dept_field else ""
+    dept_reasons: list[str] = []
+    if dept_field and cleaned.get(dept_field) and cleaned[dept_field] != existing_dept:
+        if dept_cache is not None:
+            if not dept_cache:
+                dept_cache.append(await get_org_departments(get_settings(), strict=True))
+            depts: list[OrgDepartment] | None = dept_cache[0]
+        else:
+            depts = None
+        dept_reasons = await validate_org_department(spec, cleaned, existing=existing_dept, departments=depts)
     changed = {f: v for f, v in cleaned.items() if str(getattr(target, f) or "") != v}
     # 导出之后别人又改过：整行回传会把别人的改动覆盖掉（编辑接口有乐观锁，这里同样要有）。没有改动的行不拦
-    reasons = validate_metadata_values(spec, cleaned)
+    reasons = [*validate_metadata_values(spec, cleaned), *dept_reasons]
     if (
         not reasons
         and changed
@@ -201,8 +218,11 @@ async def upload_tags(
     skipped_rows: list[dict[str, Any]] = []
     updated_names: list[str] = []
 
+    dept_cache: list[list[OrgDepartment]] = []
     for row_dict in sorted(rows, key=lambda item: _row_lock_sort_key(spec, item)):
-        status, reason = await _process_tag_row(session, spec, row_dict=row_dict, actor=actor, now=now)
+        status, reason = await _process_tag_row(
+            session, spec, row_dict=row_dict, actor=actor, now=now, dept_cache=dept_cache
+        )
         if status == "updated":
             updated += 1
             updated_names.append(row_dict.get(spec.title_field) or row_dict.get("id") or "")

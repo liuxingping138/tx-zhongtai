@@ -48,6 +48,10 @@ describe('报告库字段配置与校验', () => {
     expect(fallbackSpecs['内容摘要与来源']).toHaveLength(4)
     const regionSpec = fallbackSpecs['基本信息']!.find(s => s.key === 'region_tag')
     expect(regionSpec?.options).toContain('集团')
+    // 交付部门来源于公司组织架构，不回退客户部门码表且不允许手填
+    const deptSpec = fallbackSpecs['交付信息']!.find(s => s.key === 'delivery_dept')
+    expect(deptSpec?.options).toEqual([])
+    expect(deptSpec?.allowCreate).toBeUndefined()
   })
 
   it('构建报告编辑表单规格：优先采用后端动态选项', () => {
@@ -55,7 +59,7 @@ describe('报告库字段配置与校验', () => {
       report_type: ['定制报告'],
       industry_tags: ['能源'],
       region_tag: ['广东省'],
-      delivery_dept: ['政企部'],
+      delivery_dept: ['行业研究部', '研发部'],
       is_temp_support: ['是', '否'],
     })
     const basic = dynamicSpecs['基本信息']!
@@ -63,7 +67,7 @@ describe('报告库字段配置与校验', () => {
     expect(basic.find(s => s.key === 'report_type')?.options).toEqual(['定制报告'])
     expect(basic.find(s => s.key === 'industry_tags')?.options).toEqual(['能源'])
     expect(basic.find(s => s.key === 'region_tag')?.options).toEqual(['广东省'])
-    expect(delivery.find(s => s.key === 'delivery_dept')?.options).toEqual(['政企部'])
+    expect(delivery.find(s => s.key === 'delivery_dept')?.options).toEqual(['行业研究部', '研发部'])
   })
 
   it('校验报告名称必填与核心结论摘要≤100字', () => {
