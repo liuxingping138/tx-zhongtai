@@ -86,16 +86,35 @@ export function periodLabel(point: PeriodPoint, granularity: TenderGranularity):
   return isPartialPeriod(point) ? `${text}（${Number(start.slice(8))}–${Number(end.slice(8))}日，不满一月）` : text
 }
 
-/** 日均 / 周均 / 月均：周、月只拿完整的段算；一段完整的都没有时按日均折算成一整段。 */
-export function periodAverage(points: TenderPoint[], granularity: TenderGranularity): number {
+/**
+ * 日均 / 周均 / 月均：周、月只拿完整的段算；一段完整的都没有时按日均折算成一整段。
+ * `pick` 取每段要平均的数，默认招标 + 中标合计。
+ */
+export function periodAverage(
+  points: TenderPoint[],
+  granularity: TenderGranularity,
+  pick: (point: TenderPoint) => number = point => point.purchaser + point.winbid,
+): number {
   if (!points.length) return 0
-  const intake = (rows: TenderPoint[]) => rows.reduce((sum, item) => sum + item.purchaser + item.winbid, 0)
+  const intake = (rows: TenderPoint[]) => rows.reduce((sum, item) => sum + pick(item), 0)
   if (granularity === 'day') return Math.round(intake(points) / points.length)
   const full = points.filter(point => !isPartialPeriod(point))
   if (full.length) return Math.round(intake(full) / full.length)
   const days = points.reduce((sum, point) => sum + (point.days ?? 1), 0)
   const span = points.reduce((sum, point) => sum + (point.period_days ?? 1), 0) / points.length
   return Math.round((intake(points) / (days || 1)) * span)
+}
+
+function averageLine(avg: number, name: string, color: string, index: number) {
+  if (avg <= 0) return undefined
+  return {
+    silent: true,
+    symbol: 'none',
+    lineStyle: { color, type: 'dashed', width: 1.5, opacity: 0.7 },
+    // 两条线的标签一个靠右、一个靠左，均值接近时不叠在一起
+    label: { formatter: `${name} ${compactTick(avg)}`, position: index === 0 ? 'insideEndTop' : 'insideStartTop', color, fontSize: 12 },
+    data: [{ yAxis: avg }],
+  }
 }
 
 interface AxisTooltipItem { dataIndex: number; marker?: string; seriesName?: string; value?: unknown }
@@ -120,7 +139,6 @@ export function statisticsChart(
 
   const dates = points.map(point => periodAxisLabel(point, granularity))
   const avgPrefix = granularity === 'month' ? '月均' : (granularity === 'week' ? '周均' : '日均')
-  const avg = mode === 'intake' ? periodAverage(points, granularity) : 0
   // 提示框标题写完整起止和不满一段的天数；标签只由日期拼成，没有用户输入
   const tooltipFormatter = (params: unknown) => {
     const items = (Array.isArray(params) ? params : [params]) as AxisTooltipItem[]
@@ -153,7 +171,8 @@ export function statisticsChart(
       splitLine: { lineStyle: { color: palette.gridLine, type: 'dashed' } },
     },
     series: seriesSpecs.map((item, index) => {
-      const values = points.map(point => Number(point[item.key as keyof TenderPoint] ?? 0))
+      const pick = (point: TenderPoint) => Number(point[item.key as keyof TenderPoint] ?? 0)
+      const values = points.map(pick)
       if (chartType === 'line' && mode === 'intake') {
         return {
           name: item.name,
@@ -188,15 +207,8 @@ export function statisticsChart(
         barMaxWidth: 24,
         itemStyle: { color: item.color, borderRadius: [5, 5, 0, 0] },
         data,
-        markLine: mode === 'intake' && index === 0 && avg > 0
-          ? {
-              silent: true,
-              symbol: 'none',
-              lineStyle: { color: palette.primaryLight, type: 'dashed', width: 1.5 },
-              label: { formatter: `${avgPrefix} ${compactTick(avg)}`, position: 'insideEndTop', color: palette.primary, fontSize: 12 },
-              data: [{ yAxis: avg }],
-            }
-          : undefined,
+        // 柱子是招标、中标并排的，均线也各画各的：合计的均值比任何一根柱子都高，会落到画布外面，也没法和单根柱子比
+        markLine: mode === 'intake' ? averageLine(periodAverage(points, granularity, pick), `${item.name}${avgPrefix}`, item.color, index) : undefined,
       }
     }),
   }
