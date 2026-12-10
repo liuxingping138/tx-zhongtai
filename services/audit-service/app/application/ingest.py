@@ -14,6 +14,7 @@ from app.application.redact import redact
 from app.application.schemas import IngestRequest
 from app.domain.business_lines import business_line
 from app.domain.models import AuditEvent
+from app.domain.sources import module_allowed
 from app.repositories import events as event_repo
 
 
@@ -64,6 +65,9 @@ async def ingest_event(
 ) -> IngestResult:
     if payload_bytes(body) > max_bytes:
         raise ApiError("审计事件超过允许大小")
+    if not module_allowed(source_service, body.module_code or ""):
+        # 400：发件方 Outbox 直接置 dead，不反复重投；一般是新加了模块却没在 domain/sources.py 登记。
+        raise ApiError(f"{source_service} 不能写模块 {body.module_code} 的审计")
 
     session.add(build_event(source_service, body))
     try:

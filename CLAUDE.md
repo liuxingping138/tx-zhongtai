@@ -138,6 +138,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 - `project_status=0` 列表读 `bid_purchaser_info_dis_pro` / `bid_winbid_info_dis_pro`；`1` 列表读对应 `_dis_approval_pro` 交付表。不能用原始表冒充交付表的优化字段。
 - 统计只读原始表，按 `collect_date` 分日；状态 1 同时计入信息化标签、基础字段补充，场景工作量暂为 0。两项工序不能相加当作处理数据量（用户确认保持原始表口径）。
 - 正文按需：项目 ID 长度 <=13 时读 `bid_analyse.qlm_saas_content.infoid` 对应的 `infocontent`；其他读 `crawler2021.zhaobiao2021_prod.uid` 对应 `content`，必须同时限制 `create_time = 原始表.collect_date`（用户已确认 uid）。
+- 源库连接设 `max_execution_time` 等于读超时（`app/core/source.py`），这边超时断开后源库也终止那条 SELECT，不留孤儿查询。
 - 源库雪花 ID 序列化成字符串。全表精确计数在有界后台线程中执行，前端轮询；列表 LIMIT 多取一条判断下一页，不等待 COUNT。
 - 统计结果存进本服务自己的库 `tender_db`（2026-12-07 用户定的，原来只在内存）：`tender-worker` 每晚 23:00（任务调度页「招中标统计同步」`tender_stats`，`app/application/stat_sync.py`）把原始表按「采集日 × 省份」的入库数、已处理数写进 `tender_stat_daily`，`tender_stat_days` 记哪天统计过。
   统计页前天及更早读表，今天、昨天和表里还没有的天现查源库（按天缓存在内存）；表读不出来时整段退回现查。招中标业务数据（列表、详情、正文）不进平台库，源表仍只 SELECT。
@@ -334,6 +335,8 @@ IAM 在权限通过后由 `application/network_access.py` 核对：在 `IAM_OFFI
 再由 worker 投递到 audit-service。失败按指数退避重试（最长 15 分钟一次，默认 100 次，约一天），超上限置 dead；只有内容本身不合格（400/413/422）立即 dead，401/403（换密钥、容器重建有先后）照常重试。可用 `make outbox-replay` 重放（服务器上 `make SERVER=1 outbox-replay`）
 （覆盖 iam/policy/codebook/ai/thinktank/tender，`OUTBOX_SERVICES=policy-service` 只跑一个）。
 tender-service 的导出、查看正文仍同步上报审计，上报失败回 503；只有任务调度的改计划、手动执行走它的 Outbox（见 `docs/guides/招中标模块.md`）。
+
+审计服务入库时按来源服务核对模块（`app/domain/sources.py`）：IAM 不限，其他服务只能写自己那一类模块和 `system.scheduler`，对不上回 400、发件方直接置 dead。新服务、新模块前缀要在那里登记，`tests/test_ingest_sources.py` 会扫各服务的事件元数据拦漏登记的；这条约束要各服务写入密钥互不相同才有意义。
 
 认领时置 delivering 并写 `lease_until`，回写只在租约没被别人重新认领时生效。进程在投递途中重启，
 租约到期后会被重新认领，不会永远卡在 delivering。IAM 默认租约 120 秒（`IAM_WORKER_LEASE_SECONDS`，盖住一批 20 条 × 单次 5 秒超时），
