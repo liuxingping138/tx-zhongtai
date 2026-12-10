@@ -40,6 +40,7 @@ EXCLUDES=(
   '.DS_Store'
   '.claude/'
   '.cursor/'
+  '.idea/'
   '.env'
   '/.env.*'
   '*.bak'
