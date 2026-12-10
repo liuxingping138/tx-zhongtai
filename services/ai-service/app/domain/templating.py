@@ -13,8 +13,9 @@ CODE_TABLE_FIELD = "上传码表"
 _VAR_RE = re.compile(r"@【([^】]+)】")
 _JSON_START = re.compile(r"[\[{]")
 _OBJECT_ARRAY_START = re.compile(r"\[\s*\{")
-_THINK_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
-_FENCED_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)```", re.IGNORECASE)
+_THINK_OPEN = re.compile(r"<think>", re.IGNORECASE)
+_THINK_CLOSE = re.compile(r"</think>", re.IGNORECASE)
+_FENCE = "```"
 _MYID_BASE = 1_000_000
 
 
@@ -46,6 +47,46 @@ def fill_template(content: str, row: dict[str, str], code_text: str = "") -> str
     return _VAR_RE.sub(replace, content or "")
 
 
+def _strip_think(text: str) -> str:
+    """去掉 <think>…</think>（不区分大小写，最短匹配）。
+
+    原来用正则 `<think>[\\s\\S]*?</think>`：几千个 <think> 而没有结尾时，每个开头都扫到末尾，
+    耗时按平方增长，卡住 ai-worker 的事件循环。没有结尾时后面的开头也不会有结尾，直接停。
+    """
+
+    pieces: list[str] = []
+    position = 0
+    while opening := _THINK_OPEN.search(text, position):
+        closing = _THINK_CLOSE.search(text, opening.end())
+        if closing is None:
+            break
+        pieces.append(text[position : opening.start()])
+        position = closing.end()
+    pieces.append(text[position:])
+    return "".join(pieces)
+
+
+def _fenced_blocks(text: str) -> list[str]:
+    """Markdown 代码块内容（可带 json 标记），按出现顺序。
+
+    原来用正则 ```` ```(?:json)?\\s*([\\s\\S]*?)``` ````：开头后跟一长串空白而没有结尾时，
+    `\\s*` 逐个回退、每次都扫到末尾，耗时按平方增长。
+    """
+
+    blocks: list[str] = []
+    position = 0
+    while (start := text.find(_FENCE, position)) >= 0:
+        body = start + len(_FENCE)
+        if text[body : body + 4].lower() == "json":
+            body += 4
+        end = text.find(_FENCE, body)
+        if end < 0:
+            break
+        blocks.append(text[body:end].lstrip())
+        position = end + len(_FENCE)
+    return blocks
+
+
 def _clean_json(group: str) -> str:
     # 模型常输出 LaTeX 或未转义的反斜杠：多重反斜杠降一级，非法单反斜杠补成合法转义。
     group = group.replace("\\\\\\\\", "\\\\")
@@ -66,6 +107,10 @@ def _json_candidates(text: str) -> list[object]:
         while match := _JSON_START.search(source, position):
             try:
                 value, end = decoder.raw_decode(source, match.start())
+            except RecursionError:
+                # 嵌套几千层的括号：解码器递归超限。原来不捕获，整批任务记失败、这一行的费用也没记上。
+                # 再往后逐个位置重试每次都要递归到上限，直接放弃这一段。
+                break
             except json.JSONDecodeError:
                 if _OBJECT_ARRAY_START.match(source, match.start()):
                     broken_array = True
@@ -94,8 +139,8 @@ def parse_fields(text: str, fields: list[str]) -> list[dict[str, str]] | None:
 
     if not text or not fields:
         return None
-    visible = _THINK_RE.sub("", text).strip()
-    fenced = list(reversed(_FENCED_RE.findall(visible))) if visible else []
+    visible = _strip_think(text).strip()
+    fenced = list(reversed(_fenced_blocks(visible))) if visible else []
     sources = [*fenced, visible, text] if visible else [text]
     seen_sources: set[str] = set()
     for chunk in sources:

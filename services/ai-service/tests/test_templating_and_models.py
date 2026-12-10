@@ -178,3 +178,30 @@ def test_parse_fields_rejects_truncated_or_broken_multi_item_json_arrays() -> No
         {"行业": "政务", "客群": "政府"},
         {"行业": r"C:\alpha", "客群": "医疗"},
     ]
+
+
+def test_parse_fields_is_linear_on_unclosed_fence_and_think_tags() -> None:
+    """未闭合的代码块后跟长空白、成千上万个未闭合 <think>：原来正则回溯按平方增长，卡住 worker。"""
+
+    import time
+
+    from app.domain.templating import parse_fields
+
+    started = time.monotonic()
+    assert parse_fields("```\n" + " " * 200_000 + "x", ["a"]) is None
+    assert parse_fields("<think>" * 30_000 + "x" * 200_000, ["a"]) is None
+    assert time.monotonic() - started < 2
+
+
+def test_parse_fields_survives_deeply_nested_brackets() -> None:
+    from app.domain.templating import parse_fields
+
+    assert parse_fields("[" * 100_000, ["a"]) is None
+
+
+def test_parse_fields_keeps_fence_and_think_semantics() -> None:
+    from app.domain.templating import parse_fields
+
+    text = '<THINK>[{"a": "示例"}]</think>说明\n```JSON\n  [{"a": "1"}]\n```\n```json\n[{"a": "2"}]\n```'
+    assert parse_fields(text, ["a"]) == [{"a": "2"}]
+    assert parse_fields('<think>[{"a": "x"}]', ["a"]) == [{"a": "x"}]

@@ -28,6 +28,20 @@ def _new_chart_data() -> Any:
     return cast(Any, CategoryChartData)()
 
 
+def chart_label(name: object) -> str:
+    """图表类目名写进 PPT 内嵌的 xlsx 前先防公式。
+
+    python-pptx 经 xlsxwriter 写图表数据，`=` 开头的字符串存成公式、`{=…}` 存成数组公式；
+    类型名来自码表和上传标签，在 PowerPoint 里点「编辑数据」就成了活公式。
+    前面加一个零宽空格：图上看不出来，表格里也只是文本。
+    """
+
+    text = str(name)
+    if text.startswith(("=", "{")):
+        return "\u200b" + text
+    return text
+
+
 def _add_chart(slide: Slide, chart_type: XL_CHART_TYPE, box: Box, data: Any) -> Any:
     frame = cast(Any, slide.shapes).add_chart(
         chart_type,
@@ -58,7 +72,7 @@ def add_donut_chart(
         non_empty = [("暂无数据", 1, BORDER)]
 
     chart_data = _new_chart_data()
-    chart_data.categories = [name for name, _, _ in non_empty]
+    chart_data.categories = [chart_label(name) for name, _, _ in non_empty]
     chart_data.add_series("占比", [val for _, val, _ in non_empty])
 
     chart = _add_chart(slide, XL_CHART_TYPE.DOUGHNUT, box, chart_data)
@@ -85,7 +99,7 @@ def add_horizontal_bar_chart(
     """分类分布原生水平条形图：第一名在最上方，右侧直接标出数值，隐藏冗余坐标轴网格。"""
 
     chart_data = _new_chart_data()
-    chart_data.categories = [name for name, _ in items]
+    chart_data.categories = [chart_label(name) for name, _ in items]
     chart_data.add_series("数量", [val for _, val in items])
 
     chart = _add_chart(slide, XL_CHART_TYPE.BAR_CLUSTERED, box, chart_data)
@@ -121,7 +135,7 @@ def add_stacked_column_chart(slide: Slide, box: Box, trend: list[dict[str, Any]]
     """周期分库新增上传原生堆叠柱状图。"""
 
     chart_data = _new_chart_data()
-    chart_data.categories = [str(p["label"]) for p in trend]
+    chart_data.categories = [chart_label(p["label"]) for p in trend]
     chart_data.add_series("资料库", [int(p["knowledge_uploads"]) for p in trend])
     chart_data.add_series("报告库", [int(p["reports_uploads"]) for p in trend])
     chart_data.add_series("方案库", [int(p["proposals_uploads"]) for p in trend])

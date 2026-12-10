@@ -44,3 +44,14 @@ def clear_auth_cookies(response: Response, settings: Settings) -> None:
         samesite=samesite,
         httponly=False,
     )
+
+
+def clear_shadow_auth_cookies(response: Response, settings: Settings) -> None:
+    """删掉 cookie_path 各级上级路径（/、/api、/api/v1）下的同名 Cookie：那是别的来源写进来的。"""
+
+    samesite = cast(Literal["lax", "strict", "none"], settings.cookie_samesite)
+    parts = [part for part in settings.cookie_path.split("/") if part]
+    paths = ["/"] + ["/" + "/".join(parts[:index]) for index in range(1, len(parts))]
+    for path in paths:
+        for name in (settings.refresh_cookie_name, settings.csrf_cookie_name):
+            response.delete_cookie(name, path=path, secure=settings.cookie_secure, samesite=samesite)

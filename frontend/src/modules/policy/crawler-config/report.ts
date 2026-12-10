@@ -1,6 +1,7 @@
 import type { ConfigPeriod, ConfigProvinceCount, ConfigStatusRow, ConfigSyncStatus, ConfigUnit, CrawlerConfigReport } from '@/api/crawlerConfig'
 import { tooltipStyle, type ChartOption, type ChartPalette } from '@/components/charts/echarts'
 import { provinceShortName } from '../crawler-monitoring/charts'
+import { escapeHtml } from '@/utils/html'
 
 /** 后端把省份为空的记在这个名下；它不是信源表里的真实省份，不能拿去筛信源管理。 */
 export const BLANK_PROVINCE = '（未填省份）'
@@ -195,7 +196,7 @@ export function statusOption(rows: ConfigStatusRow[], palette: ChartPalette): Ch
         if (!row) return ''
         const share = row.total ? ((row.online / row.total) * 100).toFixed(1) : '0.0'
         return [
-          `<b>${row.province_name}</b>（共 ${row.total.toLocaleString()} 个）`,
+          `<b>${escapeHtml(row.province_name)}</b>（共 ${row.total.toLocaleString()} 个）`,
           `已爬 ${row.online.toLocaleString()}　未爬 ${row.pending.toLocaleString()}　异常 ${row.abnormal.toLocaleString()}`,
           `覆盖率 ${share}%`,
         ].join('<br/>')

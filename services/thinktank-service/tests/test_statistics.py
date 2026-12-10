@@ -451,3 +451,28 @@ async def test_export_filenames_include_custom_date_range(monkeypatch: pytest.Mo
         actor=_actor(), session=session, query=preset_q, visible=lambda *_: True
     )
     assert "智库统计简报_all_7d.xlsx" in unquote(xlsx_preset.headers["Content-Disposition"])
+
+
+def test_ppt_chart_categories_are_not_written_as_formulas() -> None:
+    """类型名以 = 开头时，python-pptx 经 xlsxwriter 把它存成图表内嵌表格里的公式。"""
+
+    import zipfile
+
+    from pptx import Presentation
+
+    from app.statistics.application.ppt_charts import add_horizontal_bar_chart
+    from app.statistics.application.ppt_theme import Box
+
+    prs = Presentation()
+    slide = prs.slides.add_slide(prs.slide_layouts[6])
+    add_horizontal_bar_chart(
+        slide, Box(0.5, 0.5, 6, 4), [('=HYPERLINK("http://x","点")', 3), ("{=1+1}", 2), ("政策", 1)]
+    )
+    buffer = BytesIO()
+    prs.save(buffer)
+    with zipfile.ZipFile(buffer) as deck:
+        embedded = [name for name in deck.namelist() if name.endswith(".xlsx")]
+        assert embedded
+        with zipfile.ZipFile(BytesIO(deck.read(embedded[0]))) as book:
+            sheet = book.read("xl/worksheets/sheet1.xml").decode()
+    assert "<f>" not in sheet and "<f " not in sheet

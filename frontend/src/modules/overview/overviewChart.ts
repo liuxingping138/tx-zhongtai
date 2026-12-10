@@ -2,6 +2,7 @@
 import { tooltipStyle, type ChartOption, type ChartPalette } from '@/components/charts/echarts'
 import type { OverviewTrendPoint } from '@/api/overview'
 import { formatDuration, type TrendMetricKey } from './overview'
+import { escapeHtml } from '@/utils/html'
 
 interface MetricMeta {
   label: string
@@ -37,9 +38,6 @@ const METRIC_META: Record<TrendMetricKey, MetricMeta> = {
   },
 }
 
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-}
 
 function buildTooltipHtml(
   point: OverviewTrendPoint,

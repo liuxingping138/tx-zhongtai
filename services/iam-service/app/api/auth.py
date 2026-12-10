@@ -4,19 +4,20 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, Response
-from platform_common.errors import UnauthenticatedError
+from platform_common.errors import ErrorCode, UnauthenticatedError
 from platform_common.http_utils import client_ip
 from platform_common.logging_setup import get_logger
 from platform_common.request_context import get_request_id
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.cookies import clear_auth_cookies, set_csrf_cookie, set_refresh_cookie
+from app.api.cookies import clear_auth_cookies, clear_shadow_auth_cookies, set_csrf_cookie, set_refresh_cookie
 from app.api.schemas import CsrfPayload, LoginRequest, MePayload, PasswordChangeRequest, TokenPayload
 from app.api.security import (
     CurrentPrincipal,
     check_csrf,
     check_origin,
     classified,
+    has_duplicate_auth_cookies,
     require_authenticated,
     require_restricted_or_authenticated,
 )
@@ -142,6 +143,20 @@ async def refresh(
     settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
     check_origin(request, settings)
+    if has_duplicate_auth_cookies(request, settings):
+        # 不能挑一个用：挑哪个都可能是伪造的。回 401 让人重新登录，顺手删掉别的路径下的那份，
+        # 否则它一直留着，之后每次刷新都被拒。
+        response = JSONResponse(
+            status_code=401,
+            content={
+                "code": ErrorCode.AUTH_UNAUTHENTICATED,
+                "message": "登录凭据异常，请重新登录",
+                "data": None,
+                "request_id": get_request_id(),
+            },
+        )
+        clear_shadow_auth_cookies(response, settings)
+        return response
     check_csrf(request, settings)
     raw = request.cookies.get(settings.refresh_cookie_name)
     if not raw:

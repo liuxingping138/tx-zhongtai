@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import asyncio
+
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
-from platform_common.errors import PermissionDeniedError
+from platform_common.errors import DependencyUnavailableError, PermissionDeniedError
 from platform_common.internal_calls import verify_internal_caller
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -41,19 +43,25 @@ async def authorize(
     settings: Settings = Depends(get_settings),
 ) -> JSONResponse:
     caller = require_internal_caller(request, settings)
-    principal = await principal_from_access_token(body.access_token, session, settings)
-    data = await authorize_access_context(
-        session,
-        principal.user,
-        body.resource,
-        body.action,
-        scope_prefixes=body.scope_prefixes,
-    )
-    if not data["allowed"]:
-        await audit_service_denial(redis_client, principal.user, data, caller)
-    else:
-        # 权限够了再看网络：限定公司网络的模块（智库），不在公司网络又没有这个人的有效白名单就回 403 NETWORK_DENIED。
-        await assert_network_allowed(session, settings, principal.user.id, body.resource, body.client_ip)
+    try:
+        async with asyncio.timeout(settings.authorize_deadline_seconds):
+            principal = await principal_from_access_token(body.access_token, session, settings)
+            data = await authorize_access_context(
+                session,
+                principal.user,
+                body.resource,
+                body.action,
+                scope_prefixes=body.scope_prefixes,
+            )
+            if not data["allowed"]:
+                await audit_service_denial(redis_client, principal.user, data, caller)
+            else:
+                # 权限够了再看网络：限定公司网络的模块（智库），
+                # 不在公司网络又没有这个人的有效白名单就回 403 NETWORK_DENIED。
+                await assert_network_allowed(session, settings, principal.user.id, body.resource, body.client_ip)
+    except TimeoutError as exc:
+        # 调用方此时已经按 503 放弃了；不再占着主池连接排队，免得一阵并发过后积压几十秒才恢复。
+        raise DependencyUnavailableError("鉴权服务繁忙，请稍后重试") from exc
     return success_json(data)
 
 

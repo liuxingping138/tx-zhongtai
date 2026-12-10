@@ -20,6 +20,15 @@ class ColumnSpec:
     searchable: bool = False
 
 
+def pg_text(value: object) -> str:
+    """外部库读来的文本写进 PostgreSQL 前去掉 NUL：text/varchar 不收 \\x00，一个字符就让整批写入回滚。
+
+    MySQL 收得下 NUL，爬虫和招中标源库里出现一次，同步就会每天同样失败。
+    """
+
+    return str(value or "").replace("\x00", "")
+
+
 def string_lengths(model: type) -> dict[str, int]:
     """ORM 模型里每个定长文本列的上限。导入、新建前按它校验：超长的值撞到库里是 DataError，用户只看到 500。"""
 

@@ -21,7 +21,7 @@ from app.common.iam_departments import close_iam_departments_client
 from app.common.security import get_authz_client
 from app.core.config import get_settings
 from app.core.database import check_database_ready, engine
-from app.core.storage import close_storage_client
+from app.core.storage_pools import close_storage_client
 from app.favorites.api.routes import router as favorites_router
 from app.knowledge.api.routes import router as knowledge_router
 from app.library.api.routes import proposals_router, reports_router

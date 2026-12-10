@@ -16,6 +16,8 @@ from urllib.parse import quote, urlparse
 import httpx
 from platform_common.logging_setup import get_logger
 
+from app.core.storage_pools import download_client, storage_client
+
 logger = get_logger(__name__)
 
 ALLOWED_SUFFIXES: frozenset[str] = frozenset({"PDF", "XLS", "XLSX", "DOC", "DOCX", "PPT", "PPTX", "TXT", "CSV", "MD"})
@@ -85,7 +87,6 @@ def media_type_for_file(filename: str, suffix: str, storage_path: str = "") -> s
 
 _HTTP_NOT_FOUND = 404
 _HTTP_DELETE_OK = frozenset({200, 204, 404})
-_storage_client: httpx.AsyncClient | None = None
 
 
 class StorageUnavailableError(RuntimeError):
@@ -96,20 +97,6 @@ def _build_timeout(settings: StorageSettings) -> httpx.Timeout:
     connect = float(getattr(settings, "minio_timeout_seconds", 5.0) or 5.0)
     io_timeout = float(getattr(settings, "minio_io_timeout_seconds", max(connect, 60.0)) or max(connect, 60.0))
     return httpx.Timeout(connect=connect, read=io_timeout, write=io_timeout, pool=5.0)
-
-
-def _get_storage_client() -> httpx.AsyncClient:
-    global _storage_client  # noqa: PLW0603  进程级连接池复用，lifespan 关闭时释放
-    if _storage_client is None or _storage_client.is_closed:
-        _storage_client = httpx.AsyncClient(limits=httpx.Limits(max_connections=32, max_keepalive_connections=16))
-    return _storage_client
-
-
-async def close_storage_client() -> None:
-    global _storage_client  # noqa: PLW0603  lifespan 关闭时释放进程级连接池
-    if _storage_client is not None and not _storage_client.is_closed:
-        await _storage_client.aclose()
-    _storage_client = None
 
 
 def legacy_object_key(filename: str, size_bytes: int, ext_lower: str) -> str:
@@ -253,9 +240,7 @@ async def save_object(
     if _use_minio(settings):
         url, headers = _sign_s3_headers(settings, "PUT", rel_path, payload=content, content_type=content_type)
         try:
-            resp = await _get_storage_client().put(
-                url, content=content, headers=headers, timeout=_build_timeout(settings)
-            )
+            resp = await storage_client().put(url, content=content, headers=headers, timeout=_build_timeout(settings))
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             logger.warning("minio_save_failed", path=rel_path, error=str(exc))
@@ -277,7 +262,7 @@ async def read_object(
     if _use_minio(settings):
         url, headers = _sign_s3_headers(settings, "GET", rel_path)
         try:
-            resp = await _get_storage_client().get(url, headers=headers, timeout=_build_timeout(settings))
+            resp = await storage_client().get(url, headers=headers, timeout=_build_timeout(settings))
             if resp.status_code == _HTTP_NOT_FOUND:
                 return None
             resp.raise_for_status()
@@ -346,6 +331,7 @@ async def stream_object(
     rel_path: str,
     *,
     chunk_size: int = 65536,
+    client_facing: bool = False,  # 流直接下发给浏览器（下载、文本原文）时走单独的池
 ) -> tuple[AsyncIterator[bytes], int | None] | None:
     if not rel_path:
         return None
@@ -353,7 +339,7 @@ async def stream_object(
     minio_error: httpx.HTTPError | None = None
     if _use_minio(settings):
         url, headers = _sign_s3_headers(settings, "GET", rel_path)
-        client = _get_storage_client()
+        client = download_client() if client_facing else storage_client()
         try:
             req = client.build_request("GET", url, headers=headers, timeout=_build_timeout(settings))
             resp = await client.send(req, stream=True)
@@ -383,7 +369,7 @@ async def delete_object(settings: StorageSettings, rel_path: str) -> None:
     if _use_minio(settings):
         url, headers = _sign_s3_headers(settings, "DELETE", rel_path)
         try:
-            resp = await _get_storage_client().delete(url, headers=headers, timeout=_build_timeout(settings))
+            resp = await storage_client().delete(url, headers=headers, timeout=_build_timeout(settings))
             if resp.status_code not in _HTTP_DELETE_OK:
                 resp.raise_for_status()
         except httpx.HTTPError as exc:

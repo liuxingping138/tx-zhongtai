@@ -283,3 +283,11 @@ def test_country_province_is_stored_as_nationwide() -> None:
     new = dict(_source_row("国家数据局", 3, None, None), province_name="国家")
     rows = sync.merge_day_rows(TODAY, [old, new])
     assert [(row["province_name"], row["row_count"]) for row in rows] == [("全国", 5)]
+
+
+def test_nul_bytes_in_source_text_are_dropped() -> None:
+    """PostgreSQL 不收 \x00：采集总表里出现一次，整次同步失败、水位不前移，每天如此。"""
+
+    row = {**_source_row("市财\x00政局", 1, None, None), "city_name": "惠州\x00市"}
+    rows = sync.merge_day_rows(TODAY, [row])
+    assert (rows[0]["site_name"], rows[0]["city_name"]) == ("市财政局", "惠州市")

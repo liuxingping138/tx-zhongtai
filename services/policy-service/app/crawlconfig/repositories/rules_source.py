@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from datetime import date, datetime
 from typing import Any, cast
 
+from platform_common.columns import pg_text
+
 from app.common.mysql_source import mysql_connect, retry_mysql_read
 from app.core.config import get_settings
 from app.crawlconfig.domain.expand import ColumnRule
@@ -53,7 +55,7 @@ def read_rule_codes(expand_from: date | None = None) -> RuleCodes:
         rows = cast(list[dict[str, Any]], cursor.fetchall())
     result = RuleCodes(rows=len(rows))
     for row in rows:
-        code = str(row["site_code"] or "").strip()
+        code = pg_text(row["site_code"]).strip()
         day = _day(row["create_time"])
         if not code or day is None:
             result.blank_rows += 1
@@ -68,6 +70,6 @@ def read_rule_codes(expand_from: date | None = None) -> RuleCodes:
 
 
 def _column(row: dict[str, Any], code: str, day: date) -> ColumnRule:
-    module = str(row.get("site_module_name") or "").strip()
-    link = str(row.get("site_link") or "").strip()
-    return ColumnRule(rule_id=str(row["id"]).strip(), site_code=code, module=module, link=link, day=day)
+    module = pg_text(row.get("site_module_name")).strip()
+    link = pg_text(row.get("site_link")).strip()
+    return ColumnRule(rule_id=pg_text(row["id"]).strip(), site_code=code, module=module, link=link, day=day)

@@ -17,7 +17,7 @@ from platform_common.route_audit import iter_api_routes
 from sqlalchemy.dialects import postgresql
 
 from app.common import codebook_client
-from app.core import storage
+from app.core import storage, storage_pools
 from app.core.database import get_db_session
 from app.knowledge.api import content_response
 from app.knowledge.api import routes as knowledge_routes
@@ -261,7 +261,7 @@ async def test_minio_http_and_codebook_client_http(monkeypatch: pytest.MonkeyPat
     )
     _FakeHttpClient.calls = []
 
-    await storage.close_storage_client()
+    await storage_pools.close_storage_client()
     monkeypatch.setattr(storage.httpx, "AsyncClient", _FakeHttpClient)
     await storage.save_object(minio_cfg, "knowledgeBase/a.pdf", b"pdf-bytes", content_type="application/pdf")
     assert await storage.read_object(minio_cfg, "knowledgeBase/a.pdf") == b"pdf-bytes"
@@ -269,7 +269,7 @@ async def test_minio_http_and_codebook_client_http(monkeypatch: pytest.MonkeyPat
     with pytest.raises(storage.StorageUnavailableError):
         await storage.read_object(minio_cfg, "knowledgeBase/boom.pdf", raise_on_error=True)
     await storage.delete_object(minio_cfg, "knowledgeBase/a.pdf")
-    await storage.close_storage_client()
+    await storage_pools.close_storage_client()
     assert [m for m, _ in _FakeHttpClient.calls] == ["PUT", "GET", "GET", "GET", "DELETE"]
 
     await codebook_client.close_codebook_client()

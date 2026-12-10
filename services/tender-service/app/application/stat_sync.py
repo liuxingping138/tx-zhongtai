@@ -23,6 +23,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, cast
 
 from platform_common.clock import BEIJING, utcnow
+from platform_common.columns import pg_text
 from platform_common.errors import DependencyUnavailableError
 from platform_common.logging_setup import get_logger
 from platform_common.scheduler import UserFacingError
@@ -80,7 +81,7 @@ def province_rows(rows: list[Row]) -> list[tuple[str, int, int]]:
     """源库分组结果 → (省份, 入库数, 已处理数)。NULL 和空串页面上都是「未填写省份」，合成一行。"""
     merged: dict[str, list[int]] = {}
     for row in rows:
-        counts = merged.setdefault(str(row["province"] or ""), [0, 0])
+        counts = merged.setdefault(pg_text(row["province"]), [0, 0])
         counts[0] += int(row["total"] or 0)
         counts[1] += int(row["processed"] or 0)
     return [(province, total, processed) for province, (total, processed) in merged.items()]

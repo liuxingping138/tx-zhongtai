@@ -58,6 +58,9 @@ class Settings(BaseServiceSettings):
     online_window_seconds: int = 30 * 60
     # 「最近活跃」每台设备最多隔这么久写一次库，不是每个请求都写。
     session_touch_seconds: int = 60
+    # authorize 的服务端时限：业务服务等 2 秒（iam_authorize_timeout_seconds）就按 503 放弃，
+    # 这边原来还会在主池里排最多 30 秒、把没人要的结果算完，积压拖长恢复。比调用方略短，到点放弃。
+    authorize_deadline_seconds: float = 1.8
 
     # 内部调用方：service_name -> 共享密钥。生产环境字段名含 secret，会被演示值检查拦截。
     internal_caller_secrets: dict[str, str] = Field(default_factory=dict)

@@ -106,6 +106,14 @@ describe('配置数量图和汇报表', () => {
     expect(option.tooltip.formatter([])).toBe('')
   })
 
+  it('提示框里的省份名按文本显示：信源导入的省份可能带标签', () => {
+    const rows = statusRows([{ province_name: '<img src=x onerror=alert(1)>省', total: 1, online: 1, pending: 0, abnormal: 0 }])
+    const option = statusOption(rows, chartPalette()) as { tooltip: { formatter: (params: { dataIndex: number }[]) => string } }
+    const html = option.tooltip.formatter([{ dataIndex: 0 }])
+    expect(html).toContain('&lt;img src=x onerror=alert(1)&gt;省')
+    expect(html).not.toContain('<img')
+  })
+
   it('复制出来就是「省份 / 配置网站数量 / 总计」，制表符分列', () => {
     expect(provinceTableText([{ province_name: '浙江省', new: 66 }, { province_name: '全国', new: 3 }], 69))
       .toBe('省份\t配置网站数量\n浙江省\t66\n全国\t3\n总计\t69')

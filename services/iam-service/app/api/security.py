@@ -68,7 +68,28 @@ def check_origin(request: Request, settings: Settings) -> None:
         raise PermissionDeniedError("请求来源不被允许")
 
 
+def has_duplicate_auth_cookies(request: Request, settings: Settings) -> bool:
+    """原始 Cookie 头里刷新或 CSRF Cookie 出现不止一次。
+
+    同一主机的其他来源（8091 明文、同机 443 站点）能写同名、路径更短的 Cookie；浏览器把它排在后面，
+    Starlette 重名取最后一个，于是伪造的 CSRF 值能通过双提交、伪造的刷新令牌会被当成受害者的。
+    我们自己只在 cookie_path 一个路径下写这两个 Cookie，出现两份一定有一份不是我们写的。
+    """
+
+    names = {settings.refresh_cookie_name, settings.csrf_cookie_name}
+    seen: set[str] = set()
+    for part in (request.headers.get("cookie") or "").split(";"):
+        name = part.split("=", 1)[0].strip()
+        if name in names:
+            if name in seen:
+                return True
+            seen.add(name)
+    return False
+
+
 def check_csrf(request: Request, settings: Settings) -> None:
+    if has_duplicate_auth_cookies(request, settings):
+        raise PermissionDeniedError("登录凭据异常，请重新登录")
     header = request.headers.get(settings.csrf_header_name)
     cookie = request.cookies.get(settings.csrf_cookie_name)
     if not header or not cookie or not hmac.compare_digest(header, cookie):

@@ -49,3 +49,35 @@ def test_file_responses_close_the_stream_in_the_background() -> None:
     assert response.background is not None
     assert response.background.func is knowledge.close_file_stream
     assert response.background.args == (result,)
+
+
+async def test_client_facing_streams_use_their_own_pool(monkeypatch, tmp_path) -> None:  # type: ignore[no-untyped-def]
+    """下载流的连接占多久由读者决定：和上传、预览取源共用一个池时，三十来个慢读者就让全体 503。"""
+
+    from types import SimpleNamespace
+
+    used: list[str] = []
+
+    def client(name: str) -> httpx.AsyncClient:
+        def handler(_request: httpx.Request) -> httpx.Response:
+            used.append(name)
+            return httpx.Response(200, content=b"x")
+
+        return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(storage, "storage_client", lambda: client("shared"))
+    monkeypatch.setattr(storage, "download_client", lambda: client("download"))
+    settings = SimpleNamespace(
+        storage_dir=str(tmp_path),
+        minio_endpoint="http://127.0.0.1:9",
+        minio_bucket="b",
+        minio_access_key="k",
+        minio_secret_key="s",
+        minio_region="us-east-1",
+        minio_timeout_seconds=1.0,
+    )
+    for client_facing in (True, False):
+        opened = await storage.stream_object(settings, "k/a.txt", client_facing=client_facing)  # type: ignore[arg-type]
+        assert opened is not None
+        await storage.close_stream(opened[0])
+    assert used == ["download", "shared"]

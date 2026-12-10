@@ -17,7 +17,6 @@ from io import BytesIO
 from typing import IO, TYPE_CHECKING, Any
 
 from anyio import CapacityLimiter, to_thread
-from defusedxml.ElementTree import iterparse as safe_iterparse
 from openpyxl import Workbook, load_workbook
 from openpyxl.cell.cell import Cell
 from openpyxl.utils.cell import coordinate_to_tuple
@@ -26,7 +25,7 @@ from openpyxl.worksheet.worksheet import Worksheet
 from platform_common.clock import format_beijing
 from platform_common.columns import AUDIT_EXPORT_COLUMNS, ColumnSpec, header_exactness, header_to_field
 from platform_common.errors import ApiError, ErrorCode
-from platform_common.xlsx_parts import sheet_parts_to_check
+from platform_common.xlsx_parts import check_part_elements, sheet_parts_to_check, streamed_elements
 from platform_common.xlsx_writer import sanitize_cell_text, write_text_xlsx
 
 if TYPE_CHECKING:
@@ -132,20 +131,16 @@ def _element_extent(element: Element, tag: str, row_count: int, cell_count: int)
 
 
 def _check_sheet_coordinates(source: IO[bytes], *, max_rows: int, max_columns: int) -> None:
-    """按工作表 XML 的实际坐标限制行列数，不相信声明的 dimension，也挡住稀疏行放大解析量。
-
-    上传文件不可信，用 defusedxml 解析：禁止实体展开和外部实体。
-    """
+    """按工作表 XML 的实际坐标限制行列数，不相信声明的 dimension，也挡住稀疏行放大解析量。"""
 
     row_count = cell_count = 0
-    for _, element in safe_iterparse(source, events=("end",)):
+    for element in streamed_elements(source):
         tag = element.tag.rsplit("}", 1)[-1]
         row, col, row_count, cell_count = _element_extent(element, tag, row_count, cell_count)
         if row and row > max_rows + 1:
             raise ApiError("Excel 行数超过上限", code=ErrorCode.VALIDATION_ERROR, http_status=422)
         if col and col > max_columns:
             raise ApiError("Excel 列数超过上限", code=ErrorCode.VALIDATION_ERROR, http_status=422)
-        element.clear()
 
 
 def iter_workbook_rows(
@@ -159,6 +154,7 @@ def iter_workbook_rows(
     try:
         _reject_oversized_workbook(content, max_uncompressed_bytes=max_uncompressed_bytes)
         with zipfile.ZipFile(BytesIO(content)) as archive:
+            check_part_elements(archive)
             # 只读第一张表，就只按它的行列数拦：说明页、码表页超过上限不该把整份文件挡回去。
             for name in sheet_parts_to_check(archive):
                 with archive.open(name) as source:

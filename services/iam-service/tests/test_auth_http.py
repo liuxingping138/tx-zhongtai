@@ -367,3 +367,24 @@ def test_production_origin_hardening() -> None:
         SimpleNamespace(headers={"origin": "https://app.example.com", "host": "app.example.com"}),  # type: ignore[arg-type]
         https_only,
     )
+
+
+def test_refresh_rejects_duplicate_credential_cookies(client: TestClient, service: MagicMock) -> None:
+    """同机别的来源写进一份路径更短的同名 Cookie：重名取最后一个会用上伪造的刷新令牌和 CSRF 值。"""
+
+    cookie = "refresh_token=refresh-victim; csrf_token=csrf-victim; refresh_token=refresh-attacker; csrf_token=csrf-x"
+    response = client.post(
+        "/api/v1/auth/refresh",
+        headers={"Cookie": cookie, SETTINGS.csrf_header_name: "csrf-x"},
+    )
+    assert response.status_code == 401
+    service.refresh.assert_not_called()
+    cleared = response.headers.get_list("set-cookie")
+    assert any("refresh_token=" in item and "Path=/api;" in item for item in cleared)
+    assert any("csrf_token=" in item and "Path=/;" in item for item in cleared)
+
+
+def test_logout_rejects_duplicate_csrf_cookie(client: TestClient) -> None:
+    cookie = "csrf_token=csrf-victim; csrf_token=csrf-x"
+    response = client.post("/api/v1/auth/logout", headers={"Cookie": cookie, SETTINGS.csrf_header_name: "csrf-x"})
+    assert response.status_code in (401, 403)

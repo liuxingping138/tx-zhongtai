@@ -219,3 +219,44 @@ def test_first_sheet_outside_worksheets_dir_is_still_checked(monkeypatch: pytest
             dst.writestr("xl/sheet1.xml" if name == "xl/worksheets/sheet1.xml" else name, data)
     with pytest.raises(ApiError, match="行数超过上限"):
         parse_sheet(moved.getvalue(), _COLUMNS, max_rows=20)
+
+
+def _with_part(raw: bytes, name: str, data: bytes) -> bytes:
+    patched = io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(raw)) as src, zipfile.ZipFile(patched, "w", zipfile.ZIP_DEFLATED) as dst:
+        for item in src.namelist():
+            dst.writestr(item, data if item == name else src.read(item))
+    return patched.getvalue()
+
+
+def test_sheet_check_does_not_keep_finished_elements() -> None:
+    """只 clear() 不摘掉，清空的元素仍挂在父元素上：几十 KB 的 <a/> 序列能建出上千万个对象。"""
+
+    import tracemalloc
+
+    from platform_common.excel import _check_sheet_coordinates
+
+    sheet = b"<worksheet>" + b"<a/>" * 300_000 + b"</worksheet>"
+    tracemalloc.start()
+    try:
+        _check_sheet_coordinates(io.BytesIO(sheet), max_rows=10, max_columns=10)
+        _, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    # 原来每个元素都留着，30 万个要二三十 MB；摘掉后只和嵌套深度有关。
+    assert peak < 4 * 1024 * 1024
+
+
+def test_too_many_elements_in_a_fully_parsed_part_are_rejected(monkeypatch: pytest.MonkeyPatch) -> None:
+    from platform_common import xlsx_parts
+
+    monkeypatch.setattr(xlsx_parts, "EXCEL_MAX_PART_ELEMENTS", 1_000)
+    styles = b"<styleSheet>" + b"<a/>" * 2_000 + b"</styleSheet>"
+    with pytest.raises(ApiError, match="内部结构过于复杂"):
+        parse_sheet(_with_part(_sheet(1), "xl/styles.xml", styles), _COLUMNS)
+
+
+def test_deeply_nested_xml_is_rejected() -> None:
+    sheet = b"<worksheet>" + b"<a>" * 200 + b"</a>" * 200 + b"</worksheet>"
+    with pytest.raises(ApiError, match="嵌套过深"):
+        parse_sheet(_with_part(_sheet(1), "xl/worksheets/sheet1.xml", sheet), _COLUMNS)

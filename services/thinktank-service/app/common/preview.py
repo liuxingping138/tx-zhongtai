@@ -231,7 +231,7 @@ async def open_storage_or_summary(
     fallback_bytes: Callable[[], bytes],
 ) -> tuple[AsyncIterator[bytes], str, str, int | None, str | None]:
     try:
-        opened = await storage.stream_object(settings, subject.storage_path)
+        opened = await storage.stream_object(settings, subject.storage_path, client_facing=True)
     except storage.StorageUnavailableError as exc:
         raise _storage_unavailable(exc) from exc
     if opened is not None:

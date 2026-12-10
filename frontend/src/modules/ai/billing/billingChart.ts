@@ -1,6 +1,7 @@
 /** 每日费用堆叠柱：按天动态顶段圆角、自适应柱宽、日均虚线基准与结构化财务悬浮卡。 */
 import { tooltipStyle, type ChartOption, type ChartPalette } from '@/components/charts/echarts'
 import { money } from './billing'
+import { escapeHtml } from '@/utils/html'
 
 interface Series {
   name: string
@@ -24,9 +25,6 @@ function dayWithWeekday(isoDate: string): string {
   return `${isoDate} ${WEEKDAYS[new Date(ts).getUTCDay()] ?? ''}`
 }
 
-function escapeHtml(text: string): string {
-  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-}
 
 function formatTooltip(
   rawParams: TooltipParam | TooltipParam[],

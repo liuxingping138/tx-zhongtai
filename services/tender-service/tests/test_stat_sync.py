@@ -263,3 +263,10 @@ async def test_a_failed_write_stops_the_rest_and_surfaces_the_error(monkeypatch,
     with pytest.raises(OSError, match="库连不上"):
         await stat_sync.run(None)
     assert store["commits"] == 0
+
+
+def test_nul_bytes_in_source_province_are_dropped():
+    """PostgreSQL 不收 \x00：源库省份里带一个，这一天每晚都写库失败、后面排队的天一起被取消。"""
+
+    rows = [{"province": "北京\x00", "total": 1, "processed": 0}, {"province": "北京", "total": 2, "processed": 1}]
+    assert stat_sync.province_rows(rows) == [("北京", 3, 1)]

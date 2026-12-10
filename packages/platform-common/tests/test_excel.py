@@ -156,3 +156,11 @@ def test_parse_sheet_with_fields_reports_only_columns_in_header() -> None:
     assert present == frozenset({"site_name", "remark"})
     assert items == [{"site_name": "某网站", "url": "", "remark": "改了备注", "skip_reason": ""}]
     assert parse_sheet(buffer.getvalue(), columns) == items
+
+
+def test_pg_text_drops_nul_and_none() -> None:
+    from platform_common.columns import pg_text
+
+    assert pg_text("a\x00b") == "ab"
+    assert pg_text(None) == ""
+    assert pg_text(12) == "12"

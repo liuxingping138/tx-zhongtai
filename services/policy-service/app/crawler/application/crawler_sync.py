@@ -25,6 +25,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
 from platform_common.clock import BEIJING
+from platform_common.columns import pg_text
 from sqlalchemy import CursorResult, delete, func, select, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -102,9 +103,9 @@ def merge_day_rows(day: date, rows: list[dict[str, Any]]) -> list[dict[str, Any]
     merged: dict[tuple[str, str, str], dict[str, Any]] = {}
     for row in rows:
         key = (
-            str(row["site_name"] or "")[:255],
-            stored_province(row["province_name"])[:64],
-            str(row["city_name"] or "")[:64],
+            pg_text(row["site_name"])[:255],
+            stored_province(pg_text(row["province_name"]))[:64],
+            pg_text(row["city_name"])[:64],
         )
         created = _source_time(row["last_created"]) if row["last_created"] else None
         published = _published(row["last_published"])
