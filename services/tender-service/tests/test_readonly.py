@@ -617,8 +617,6 @@ async def test_forbidden_sql_and_source_pool(monkeypatch) -> None:
     dead_conn.close.assert_called_once()
     # 换上的新连接重新设成只读，不靠驱动重连（重连的会话丢了只读设置）
     fresh_cur.execute.assert_any_call("SET SESSION TRANSACTION READ ONLY")
-    # 源库按同一时限自己终止 SELECT，这边超时断开后不留孤儿查询
-    fresh_cur.execute.assert_any_call("SET SESSION max_execution_time = %s", (20_000,))
     # 业务异常（如 NotFoundError）不污染健康连接，连接归还池中
     with pytest.raises(NotFoundError, match="missing"), source.source_reader():
         raise NotFoundError("missing")
@@ -955,3 +953,19 @@ def test_source_reader_turns_socket_oserror_into_503(monkeypatch):
         reader.select("SELECT 1")
     assert err2.value.http_status == 503
     conn.close.assert_called_once()
+
+
+def test_source_selects_carry_the_execution_time_hint() -> None:
+    """这边读超时断开后源库也要终止那条 SELECT；经 ShardingSphere 只有语句里的提示有效。"""
+
+    from unittest.mock import MagicMock
+
+    from app.core.source import Reader as SourceReader
+
+    conn = MagicMock()
+    cursor = conn.cursor.return_value.__enter__.return_value
+    cursor.fetchall.return_value = []
+    SourceReader(conn, max_execution_ms=20_000).select("  SELECT id FROM t WHERE a = %s", (1,))
+    cursor.execute.assert_called_once_with("SELECT /*+ MAX_EXECUTION_TIME(20000) */ id FROM t WHERE a = %s", (1,))
+    with pytest.raises(ValueError, match="只读"):
+        SourceReader(conn, max_execution_ms=20_000).select("UPDATE t SET a = 1")

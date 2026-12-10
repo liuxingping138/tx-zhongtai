@@ -138,7 +138,7 @@ policy-service 内部再按领域分成 `policy/`、`crawler/`、`scheduler/`、
 - `project_status=0` 列表读 `bid_purchaser_info_dis_pro` / `bid_winbid_info_dis_pro`；`1` 列表读对应 `_dis_approval_pro` 交付表。不能用原始表冒充交付表的优化字段。
 - 统计只读原始表，按 `collect_date` 分日；状态 1 同时计入信息化标签、基础字段补充，场景工作量暂为 0。两项工序不能相加当作处理数据量（用户确认保持原始表口径）。
 - 正文按需：项目 ID 长度 <=13 时读 `bid_analyse.qlm_saas_content.infoid` 对应的 `infocontent`；其他读 `crawler2021.zhaobiao2021_prod.uid` 对应 `content`，必须同时限制 `create_time = 原始表.collect_date`（用户已确认 uid）。
-- 源库连接设 `max_execution_time` 等于读超时（`app/core/source.py`），这边超时断开后源库也终止那条 SELECT，不留孤儿查询。
+- 源库的每条 SELECT 都带 `/*+ MAX_EXECUTION_TIME(读超时) */` 提示（`app/core/source.Reader`），这边超时断开后源库也终止，不留孤儿查询。源库前面是 ShardingSphere，`SET SESSION max_execution_time` 收下却不生效，别改回去；提示按分片各自计时。
 - 源库雪花 ID 序列化成字符串。全表精确计数在有界后台线程中执行，前端轮询；列表 LIMIT 多取一条判断下一页，不等待 COUNT。
 - 统计结果存进本服务自己的库 `tender_db`（2026-12-07 用户定的，原来只在内存）：`tender-worker` 每晚 23:00（任务调度页「招中标统计同步」`tender_stats`，`app/application/stat_sync.py`）把原始表按「采集日 × 省份」的入库数、已处理数写进 `tender_stat_daily`，`tender_stat_days` 记哪天统计过。
   统计页前天及更早读表，今天、昨天和表里还没有的天现查源库（按天缓存在内存）；表读不出来时整段退回现查。招中标业务数据（列表、详情、正文）不进平台库，源表仍只 SELECT。

@@ -59,12 +59,23 @@ def clear_pool() -> None:
 
 
 class Reader:
-    def __init__(self, connection: pymysql.connections.Connection[pymysql.cursors.DictCursor]) -> None:
+    def __init__(
+        self,
+        connection: pymysql.connections.Connection[pymysql.cursors.DictCursor],
+        *,
+        max_execution_ms: int = 0,
+    ) -> None:
         self._connection = connection
+        self._max_execution_ms = max_execution_ms
 
     def select(self, sql: str, params: tuple[object, ...] = ()) -> list[Row]:
         if not sql.lstrip().upper().startswith("SELECT ") or ";" in sql or _FORBIDDEN_SQL.search(sql):
             raise ValueError("招中标数据源仅允许单条只读 SELECT 查询")
+        if self._max_execution_ms > 0:
+            # 读超时只是这边不等了：连接一断，源库上的 SELECT 照样跑完，反复点查询、导出会在共享源库上叠出孤儿重查询。
+            # 源库前面是 ShardingSphere 代理，SET SESSION max_execution_time 它收下却不生效；
+            # 语句里的优化器提示会透传到各分片，每个分片到点自己终止（2026-12-09 在服务器上实测）。
+            sql = f"SELECT /*+ MAX_EXECUTION_TIME({self._max_execution_ms}) */ {sql.lstrip()[len('SELECT ') :]}"
         with self._connection.cursor() as cursor:
             cursor.execute(sql, params)
             return list(cursor.fetchall())
@@ -101,10 +112,6 @@ def _acquire_connection(
     )
     with contextlib.suppress(pymysql.MySQLError), connection.cursor() as cur:
         cur.execute("SET SESSION TRANSACTION READ ONLY")
-    # read_timeout 只是这边不等了：连接一断，源库上的那条 SELECT 照样跑完。人一遍遍点「查询」、导出，
-    # 共享源库上会叠一堆没人要的重查询。让源库在同一时刻自己终止（只作用于 SELECT；不支持这个变量的就算了）。
-    with contextlib.suppress(pymysql.MySQLError), connection.cursor() as cur:
-        cur.execute("SET SESSION max_execution_time = %s", (read_timeout * 1000,))
     return connection
 
 
@@ -124,7 +131,7 @@ def source_reader(*, counting: bool = False) -> Iterator[Reader]:
     try:
         connection = _acquire_connection(bucket, read_timeout=read_timeout)
         try:
-            yield Reader(connection)
+            yield Reader(connection, max_execution_ms=read_timeout * 1000)
         except (pymysql.MySQLError, OSError):
             broken = True
             raise
